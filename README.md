@@ -21,15 +21,24 @@ An external edit of `examples/engine-direction.md` while the window is open:
 
 ## Views
 
-Outline, board, notes, and graph. The window opens `examples/engine-direction.md` (the old `Data/` outlines and `bpproj.md` are in `examples/` too). Keys `1`–`4` switch views. Ctrl+S saves. If the file changes on disk while you have unsaved edits, the app asks before replacing them.
+Outline, board, graph, checklists, calendar, and notes. The window opens `examples/engine-direction.md`. Keys `1`–`6` switch those views. Edits save themselves after a short pause, through the same atomic writer, so the app does not reload its own save.
 
-![Board](docs/screenshots/board.png)
+The look is the old app. Tokens and component rules are in `STYLE.md`. Side-by-side shots of the same Engine direction outline:
 
-![Notes](docs/screenshots/notes.png)
+| View | Old | New |
+| --- | --- | --- |
+| Outline | ![Old outline](docs/screenshots/old-outline.png) | ![New outline](docs/screenshots/new-outline.png) |
+| Board | ![Old board](docs/screenshots/old-board.png) | ![New board](docs/screenshots/new-board.png) |
+| Graph | ![Old graph](docs/screenshots/old-graph.png) | ![New graph](docs/screenshots/new-graph.png) |
+| Checklists | ![Old checklists](docs/screenshots/old-checklists.png) | ![New checklists](docs/screenshots/new-checklists.png) |
+| Calendar | ![Old calendar](docs/screenshots/old-calendar.png) | ![New calendar](docs/screenshots/new-calendar.png) |
+| Notes | ![Old notes](docs/screenshots/old-notes.png) | ![New notes](docs/screenshots/new-notes.png) |
 
-![Graph](docs/screenshots/graph.png)
+The graph is the old force simulation (push, pull, spacing, center, flow), with the same Forces, Jostle, Edges, and group controls. Pins are kept. A short recording of a jostle:
 
-Dragging a card between board columns, checking a task, and editing a note or description stay in memory until you save. The save rewrites the markdown file.
+![Force graph moving](docs/screenshots/new-graph-motion.gif)
+
+Due dates, graph pins, force-slider values, and custom checklists are not in the `bpmanager-outline v2` dialect. They are stored in `name.md.bpp.json` beside the markdown file. That file is written with the same temp, fsync, and rename path, and the watcher only applies it after the JSON parses. It does not repeat task names or descriptions.
 
 ## Build and run
 
@@ -55,11 +64,11 @@ Set `BPP_EXAMPLES` to point the sample list at another directory of `.md` outlin
 
 | Crate | Job |
 | --- | --- |
-| `bpp-model` | Groups, tasks, notes, edges, and a `FlowProgram` slot |
-| `bpp-markdown` | Parse and serialize `bpmanager-outline v2` |
-| `bpp-store` | Atomic writes and the settled watcher |
+| `bpp-model` | Groups, tasks, notes, edges, checklists, graph pins, and a `FlowProgram` slot |
+| `bpp-markdown` | Parse and serialize `bpmanager-outline v2` (not pins, due dates, or checklists) |
+| `bpp-store` | Atomic writes and the settled watcher, for the markdown file and the sidecar |
 | `src-tauri` | Open, save, and one `project-settled` event |
-| `ui` | React views. It does not watch the disk |
+| `ui` | The old React views. They do not watch the disk |
 
 The dialect matches the old files: a `#` title, `_Format: bpmanager-outline v2_`, `##` groups, tasks with `` `active` `` or `` `done` `` and a `t_` id, trailing `Depends:` / `Uses:` / `May use:`, and a `## Notes` section with `Linked groups|tasks|tags`. `` `in_progress` `` is an extra status tick so the middle board column survives a round-trip. Theme and window state stay out of the file. Intro text and `_Version:` lines are kept, so a save does not erase them.
 
@@ -77,4 +86,4 @@ The dialect matches the old files: a `#` title, `_Format: bpmanager-outline v2_`
 
 ## Not in this pass
 
-Pomodoro, gallery, stories and timelines, custom checklists, calendar, and merging layers. The graph is laid out in the view; positions are not written back into the file. The flow designer is only the model slot described above.
+Relationships, gallery, pomodoro, settings, and the project switcher stay out. Group and tag editor dialogs and the outline-import wizard are still the old buttons, but they do not open a working dialog yet. The flow designer is only the `FlowProgram` slot. Appearance (theme, accent, tint, brightness, chrome) stays out of both the markdown file and the sidecar.
