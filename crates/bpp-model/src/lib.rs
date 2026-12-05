@@ -36,6 +36,16 @@ pub enum KanbanColumn {
     Done,
 }
 
+/// Child group tint relative to its parent. The outline dialect has no color,
+/// so this lives in the sidecar with the group's own color.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColorOffset {
+    pub h: f64,
+    pub s: f64,
+    pub l: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Group {
@@ -54,6 +64,9 @@ pub struct Group {
     pub graph_x: Option<f64>,
     #[serde(default)]
     pub graph_y: Option<f64>,
+    /// HSL delta from the parent group. Sidecar only.
+    #[serde(default)]
+    pub color_offset: Option<ColorOffset>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +102,16 @@ pub struct Task {
     pub graph_x: Option<f64>,
     #[serde(default)]
     pub graph_y: Option<f64>,
+    /// Gallery image. Data URL. Sidecar only.
+    #[serde(default)]
+    pub completion_image: Option<String>,
+    /// Pomodoro seconds accumulated on this task. Sidecar only.
+    #[serde(default)]
+    pub focus_seconds: u64,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub completed_at: Option<String>,
 }
 
 impl Task {
@@ -111,6 +134,10 @@ pub struct Note {
     pub task_ids: Vec<String>,
     pub group_ids: Vec<String>,
     pub tag_ids: Vec<String>,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
 }
 
 /// One outline document. This is the in-memory shape of a `bpmanager-outline v2`
@@ -186,6 +213,10 @@ pub struct OutlineExtras {
     #[serde(default)]
     pub groups: Vec<GroupExtra>,
     #[serde(default)]
+    pub tags: Vec<TagExtra>,
+    #[serde(default)]
+    pub notes: Vec<NoteExtra>,
+    #[serde(default)]
     pub checklists: Vec<Checklist>,
     #[serde(default)]
     pub graph: GraphPreferences,
@@ -201,6 +232,14 @@ pub struct TaskExtra {
     pub graph_x: Option<f64>,
     #[serde(default)]
     pub graph_y: Option<f64>,
+    #[serde(default)]
+    pub completion_image: Option<String>,
+    #[serde(default)]
+    pub focus_seconds: u64,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub completed_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -211,6 +250,28 @@ pub struct GroupExtra {
     pub graph_x: Option<f64>,
     #[serde(default)]
     pub graph_y: Option<f64>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub color_offset: Option<ColorOffset>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagExtra {
+    pub id: String,
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteExtra {
+    pub id: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -281,16 +342,42 @@ pub fn apply_extras(outline: &mut Outline, extras: &OutlineExtras) {
     for group in &mut outline.groups {
         group.graph_x = None;
         group.graph_y = None;
+        group.color_offset = None;
     }
     for task in &mut outline.tasks {
         task.graph_x = None;
         task.graph_y = None;
         task.due_date = None;
+        task.completion_image = None;
+        task.focus_seconds = 0;
+        task.created_at.clear();
+        task.completed_at = None;
+    }
+    for note in &mut outline.notes {
+        note.created_at.clear();
+        note.updated_at.clear();
     }
     for extra in &extras.groups {
         if let Some(group) = outline.groups.iter_mut().find(|group| group.id == extra.id) {
             group.graph_x = extra.graph_x;
             group.graph_y = extra.graph_y;
+            if let Some(color) = &extra.color {
+                group.color = color.clone();
+            }
+            group.color_offset = extra.color_offset.clone();
+        }
+    }
+    for extra in &extras.tags {
+        if let Some(tag) = outline.tags.iter_mut().find(|tag| tag.id == extra.id) {
+            if let Some(color) = &extra.color {
+                tag.color = color.clone();
+            }
+        }
+    }
+    for extra in &extras.notes {
+        if let Some(note) = outline.notes.iter_mut().find(|note| note.id == extra.id) {
+            note.created_at = extra.created_at.clone();
+            note.updated_at = extra.updated_at.clone();
         }
     }
     for extra in &extras.tasks {
@@ -298,6 +385,10 @@ pub fn apply_extras(outline: &mut Outline, extras: &OutlineExtras) {
             task.due_date = extra.due_date.clone();
             task.graph_x = extra.graph_x;
             task.graph_y = extra.graph_y;
+            task.completion_image = extra.completion_image.clone();
+            task.focus_seconds = extra.focus_seconds;
+            task.created_at = extra.created_at.clone();
+            task.completed_at = extra.completed_at.clone();
         }
     }
     outline.checklists = extras
@@ -316,23 +407,52 @@ pub fn extract_extras(outline: &Outline) -> OutlineExtras {
             .tasks
             .iter()
             .filter(|task| {
-                task.due_date.is_some() || task.graph_x.is_some() || task.graph_y.is_some()
+                task.due_date.is_some()
+                    || task.graph_x.is_some()
+                    || task.graph_y.is_some()
+                    || task.completion_image.is_some()
+                    || task.focus_seconds > 0
+                    || !task.created_at.is_empty()
+                    || task.completed_at.is_some()
             })
             .map(|task| TaskExtra {
                 id: task.id.clone(),
                 due_date: task.due_date.clone(),
                 graph_x: task.graph_x,
                 graph_y: task.graph_y,
+                completion_image: task.completion_image.clone(),
+                focus_seconds: task.focus_seconds,
+                created_at: task.created_at.clone(),
+                completed_at: task.completed_at.clone(),
             })
             .collect(),
         groups: outline
             .groups
             .iter()
-            .filter(|group| group.graph_x.is_some() || group.graph_y.is_some())
             .map(|group| GroupExtra {
                 id: group.id.clone(),
                 graph_x: group.graph_x,
                 graph_y: group.graph_y,
+                color: Some(group.color.clone()),
+                color_offset: group.color_offset.clone(),
+            })
+            .collect(),
+        tags: outline
+            .tags
+            .iter()
+            .map(|tag| TagExtra {
+                id: tag.id.clone(),
+                color: Some(tag.color.clone()),
+            })
+            .collect(),
+        notes: outline
+            .notes
+            .iter()
+            .filter(|note| !note.created_at.is_empty() || !note.updated_at.is_empty())
+            .map(|note| NoteExtra {
+                id: note.id.clone(),
+                created_at: note.created_at.clone(),
+                updated_at: note.updated_at.clone(),
             })
             .collect(),
         checklists: outline.checklists.clone(),

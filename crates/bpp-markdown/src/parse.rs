@@ -239,6 +239,7 @@ pub fn parse_outline(text: &str) -> Result<Outline, OutlineParseError> {
             order: 0,
             graph_x: None,
             graph_y: None,
+            color_offset: None,
         });
         if !body.is_empty() {
             let task_id = builder.mint.next("t_");
@@ -257,6 +258,10 @@ pub fn parse_outline(text: &str) -> Result<Outline, OutlineParseError> {
                 due_date: None,
                 graph_x: None,
                 graph_y: None,
+                completion_image: None,
+                focus_seconds: 0,
+                created_at: String::new(),
+                completed_at: None,
             });
         }
     } else {
@@ -373,6 +378,7 @@ fn emit_group(
         order,
         graph_x: None,
         graph_y: None,
+        color_offset: None,
     });
     builder.remember(&node.name, &id);
     builder.remember(&id, &id);
@@ -412,6 +418,10 @@ fn emit_task(node: &MdNode, group_id: &str, builder: &mut Builder, pending: &mut
         due_date: None,
         graph_x: None,
         graph_y: None,
+        completion_image: None,
+        focus_seconds: 0,
+        created_at: String::new(),
+        completed_at: None,
     });
     builder.remember(&node.name, &id);
     builder.remember(&id, &id);
@@ -452,6 +462,8 @@ fn push_note(node: &MdNode, builder: &mut Builder) {
         task_ids,
         group_ids,
         tag_ids,
+        created_at: String::new(),
+        updated_at: String::new(),
     });
 }
 

@@ -364,3 +364,209 @@ fn fingerprint(bytes: &[u8]) -> u64 {
 fn notify_to_io(error: notify::Error) -> io::Error {
     io::Error::new(ErrorKind::Other, error)
 }
+
+/// Watches the workspace tree, plus any extra parent directories that hold a
+/// bound outline. Emits a path only after the file settles and parses.
+/// Bytes passed to [`DirectoryWatch::expect`] are the app's own saves.
+pub struct DirectoryWatch {
+    gate: Arc<OwnWriteGate>,
+    stop: Arc<AtomicBool>,
+    join: Option<JoinHandle<()>>,
+    watcher: Mutex<RecommendedWatcher>,
+}
+
+impl DirectoryWatch {
+    pub fn start(
+        directory: impl Into<PathBuf>,
+        config: WatchConfig,
+    ) -> io::Result<(Self, Receiver<PathBuf>)> {
+        let directory = directory.into();
+        fs::create_dir_all(&directory)?;
+        let (notify_sender, notify_receiver) = mpsc::channel::<Result<Event, notify::Error>>();
+        let mut watcher = RecommendedWatcher::new(notify_sender, notify::Config::default())
+            .map_err(notify_to_io)?;
+        watcher
+            .watch(&directory, RecursiveMode::Recursive)
+            .map_err(notify_to_io)?;
+
+        let (settled_sender, settled_receiver) = mpsc::channel();
+        let gate = Arc::new(OwnWriteGate::new());
+        let gate_for_thread = Arc::clone(&gate);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_for_thread = Arc::clone(&stop);
+        let join = thread::spawn(move || {
+            directory_loop(directory, config, notify_receiver, settled_sender, gate_for_thread, stop_for_thread);
+        });
+        Ok((
+            Self {
+                gate,
+                stop,
+                join: Some(join),
+                watcher: Mutex::new(watcher),
+            },
+            settled_receiver,
+        ))
+    }
+
+    pub fn expect(&self, bytes: &[u8]) {
+        self.gate.expect(bytes);
+    }
+
+    pub fn cancel(&self, bytes: &[u8]) {
+        self.gate.cancel(bytes);
+    }
+
+    /// Watch the parent of a bound outline that lives outside the workspace tree.
+    pub fn watch_path(&self, path: &Path) {
+        let parent = parent_directory(path);
+        let Ok(mut watcher) = self.watcher.lock() else {
+            return;
+        };
+        let _ = watcher.watch(&parent, RecursiveMode::NonRecursive);
+    }
+}
+
+impl Drop for DirectoryWatch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+fn directory_loop(
+    directory: PathBuf,
+    config: WatchConfig,
+    notify_receiver: Receiver<Result<Event, notify::Error>>,
+    settled_sender: mpsc::Sender<PathBuf>,
+    gate: Arc<OwnWriteGate>,
+    stop: Arc<AtomicBool>,
+) {
+    let mut last_fingerprint: HashMap<PathBuf, u64> = HashMap::new();
+    seed_fingerprints(&directory, &mut last_fingerprint);
+    let mut deadlines: HashMap<PathBuf, Instant> = HashMap::new();
+
+    while !stop.load(Ordering::Relaxed) {
+        let timeout = deadlines
+            .values()
+            .map(|when| when.saturating_duration_since(Instant::now()))
+            .min()
+            .unwrap_or(Duration::from_millis(200));
+        match notify_receiver.recv_timeout(timeout) {
+            Ok(Ok(event)) => {
+                if !is_content_event(event.kind) {
+                    continue;
+                }
+                for path in event.paths {
+                    if let Some(target) = settle_target(&path) {
+                        deadlines.insert(target, Instant::now() + config.debounce);
+                    }
+                }
+            }
+            Ok(Err(_)) => {}
+            Err(RecvTimeoutError::Timeout) => {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let now = Instant::now();
+                let due: Vec<PathBuf> = deadlines
+                    .iter()
+                    .filter(|(_, when)| **when <= now)
+                    .map(|(path, _)| path.clone())
+                    .collect();
+                for path in due {
+                    deadlines.remove(&path);
+                    match try_settle(&path, config.stability, &stop) {
+                        SettleRead::Stopped => return,
+                        SettleRead::Unstable => {
+                            deadlines.insert(path, Instant::now() + config.debounce);
+                        }
+                        SettleRead::Stable(bytes) => {
+                            if gate.consume_if_expected(&bytes) {
+                                last_fingerprint.insert(path, fingerprint(&bytes));
+                                continue;
+                            }
+                            let hash = fingerprint(&bytes);
+                            if last_fingerprint.get(&path) == Some(&hash) {
+                                continue;
+                            }
+                            if !acceptable(&path, &bytes) {
+                                continue;
+                            }
+                            last_fingerprint.insert(path.clone(), hash);
+                            if settled_sender.send(path).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+}
+
+fn seed_fingerprints(directory: &Path, fingerprints: &mut HashMap<PathBuf, u64>) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            seed_fingerprints(&path, fingerprints);
+            continue;
+        }
+        if !is_workspace_file(&path) {
+            continue;
+        }
+        if let Ok(bytes) = fs::read(&path) {
+            fingerprints.insert(path, fingerprint(&bytes));
+        }
+    }
+}
+
+fn settle_target(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_str()?;
+    if let Some(index) = name.find(".tmp") {
+        let real = &name[..index];
+        if is_workspace_name(real) {
+            return Some(path.with_file_name(real));
+        }
+        return None;
+    }
+    if is_workspace_name(name) {
+        Some(path.to_path_buf())
+    } else {
+        None
+    }
+}
+
+fn is_workspace_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(is_workspace_name)
+}
+
+fn is_workspace_name(name: &str) -> bool {
+    name == "bpp-workspace.json" || name.ends_with(".md") || name.ends_with(".bpp.json")
+}
+
+fn acceptable(path: &Path, bytes: &[u8]) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    if name.ends_with(".bpp.json") {
+        return parse_extras(text).is_ok();
+    }
+    if name == "bpp-workspace.json" {
+        return !text.trim().is_empty();
+    }
+    if name.ends_with(".md") {
+        return parse_outline(text).is_ok();
+    }
+    false
+}

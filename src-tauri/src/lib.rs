@@ -1,6 +1,8 @@
 //! Thin Tauri shell. File IO, parsing, and the watcher live in the workspace
 //! crates. The webview only renders and sends edits back.
 
+mod workspace;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -12,13 +14,16 @@ use bpp_markdown::{parse_outline, serialize_outline};
 use bpp_model::{
     apply_extras, extract_extras, extras_path, parse_extras, serialize_extras, Outline,
 };
-use bpp_store::{write_atomically, OutlineWatch, SettledExtras, SettledOutline, WatchConfig};
+use bpp_store::{
+    write_atomically, DirectoryWatch, OutlineWatch, SettledExtras, SettledOutline, WatchConfig,
+};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 struct Session {
     watch: Option<OutlineWatch>,
     extras_watch: Option<OutlineWatch>,
+    directory_watch: Option<DirectoryWatch>,
     emit_thread: Option<JoinHandle<()>>,
     extras_thread: Option<JoinHandle<()>>,
     path: Option<String>,
@@ -34,6 +39,7 @@ impl Default for AppState {
             session: Mutex::new(Session {
                 watch: None,
                 extras_watch: None,
+                directory_watch: None,
                 emit_thread: None,
                 extras_thread: None,
                 path: None,
@@ -229,7 +235,7 @@ fn save_outline(state: State<'_, AppState>, path: String, outline: Outline) -> R
     write_atomically(&sidecar, extras_text.as_bytes()).map_err(|error| error.to_string())
 }
 
-fn examples_directory() -> Option<PathBuf> {
+pub(crate) fn examples_directory() -> Option<PathBuf> {
     if let Ok(from_env) = std::env::var("BPP_EXAMPLES") {
         let path = PathBuf::from(from_env);
         if path.is_dir() {
@@ -262,14 +268,155 @@ fn examples_directory() -> Option<PathBuf> {
     None
 }
 
+#[tauri::command]
+fn load_workspace() -> Result<Option<String>, String> {
+    workspace::load_workspace_payload()
+}
+
+#[tauri::command]
+fn save_workspace(state: State<'_, AppState>, payload: String) -> Result<(), String> {
+    let session = state
+        .session
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let written = if let Some(watch) = session.directory_watch.as_ref() {
+        let written = workspace::save_workspace_payload(
+            &payload,
+            &mut |bytes| watch.expect(bytes),
+            &mut |bytes| watch.cancel(bytes),
+        )?;
+        for path in &written {
+            watch.watch_path(path);
+        }
+        written
+    } else {
+        workspace::save_workspace_payload(&payload, &mut |_| {}, &mut |_| {})?
+    };
+    let _ = written;
+    Ok(())
+}
+
+#[tauri::command]
+fn workspace_directory() -> String {
+    workspace::workspace_directory().display().to_string()
+}
+
+#[tauri::command]
+fn read_text_file(path: String) -> Result<String, String> {
+    fs::read_to_string(&path).map_err(|error| format!("could not read {path}: {error}"))
+}
+
+#[tauri::command]
+fn write_text_file(path: String, content: String) -> Result<(), String> {
+    let file = PathBuf::from(&path);
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    write_atomically(&file, content.as_bytes()).map_err(|error| error.to_string())
+}
+
+fn file_path_string(file: tauri_plugin_dialog::FilePath) -> Result<String, String> {
+    file.into_path()
+        .map(|path| path.display().to_string())
+        .map_err(|error| error.to_string())
+}
+
+fn paths_from_env(name: &str) -> Option<Vec<String>> {
+    let value = std::env::var(name).ok()?;
+    let paths: Vec<String> = value
+        .split('\n')
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
+        .collect();
+    if paths.is_empty() { None } else { Some(paths) }
+}
+
+#[tauri::command]
+async fn pick_open_files(app: tauri::AppHandle, multiple: bool) -> Result<Vec<String>, String> {
+    if let Some(paths) = paths_from_env("BPP_PICK_OPEN") {
+        return Ok(if multiple { paths } else { paths.into_iter().take(1).collect() });
+    }
+    use tauri_plugin_dialog::DialogExt;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let dialog = app
+        .dialog()
+        .file()
+        .add_filter("Markdown", &["md", "markdown", "txt"]);
+    if multiple {
+        dialog.pick_files(move |picked| {
+            let _ = sender.send(picked.unwrap_or_default());
+        });
+    } else {
+        dialog.pick_file(move |picked| {
+            let _ = sender.send(picked.into_iter().collect());
+        });
+    }
+    let picked = tauri::async_runtime::spawn_blocking(move || receiver.recv())
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    picked.into_iter().map(file_path_string).collect()
+}
+
+#[tauri::command]
+async fn pick_save_path(app: tauri::AppHandle, suggested_name: String) -> Result<Option<String>, String> {
+    if let Some(path) = paths_from_env("BPP_PICK_SAVE").and_then(|paths| paths.into_iter().next()) {
+        return Ok(Some(path));
+    }
+    use tauri_plugin_dialog::DialogExt;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    app.dialog()
+        .file()
+        .add_filter("Markdown", &["md"])
+        .set_file_name(&suggested_name)
+        .save_file(move |picked| {
+            let _ = sender.send(picked);
+        });
+    let picked = tauri::async_runtime::spawn_blocking(move || receiver.recv())
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    picked.map(file_path_string).transpose()
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        .setup(|app| {
+            let directory = workspace::workspace_directory();
+            let _ = fs::create_dir_all(directory.join("projects"));
+            if let Ok((watch, receiver)) = DirectoryWatch::start(&directory, WatchConfig::default()) {
+                for path in workspace::bound_source_paths() {
+                    watch.watch_path(&path);
+                }
+                let handle = app.handle().clone();
+                thread::spawn(move || {
+                    while let Ok(path) = receiver.recv() {
+                        let _ = handle.emit("workspace-settled", path.display().to_string());
+                    }
+                });
+                let state = app.state::<AppState>();
+                let mut session = state
+                    .session
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                session.directory_watch = Some(watch);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             workspace_snapshot,
             open_outline,
-            save_outline
+            save_outline,
+            load_workspace,
+            save_workspace,
+            workspace_directory,
+            pick_open_files,
+            pick_save_path,
+            read_text_file,
+            write_text_file
         ])
         .run(tauri::generate_context!())
         .expect("BPP failed to start");
