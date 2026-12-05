@@ -1,337 +1,182 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { onProjectSettled, openOutline, pickMarkdownFile, saveOutline, workspaceSnapshot } from "./api";
-import type { ExampleFile, KanbanColumn, Outline, ViewName } from "./types";
-import { mapTask, preferNote, preferTask, withColumn } from "./types";
-import { BoardView } from "./views/BoardView";
-import { GraphView } from "./views/GraphView";
-import { NotesView } from "./views/NotesView";
-import { OutlineView, TaskDetail } from "./views/OutlineView";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { ResizableRails } from "@/components/ui/resizable-rails";
+import { Sidebar } from "@/components/layout/sidebar";
+import { Topbar } from "@/components/layout/topbar";
+import { TaskList } from "@/components/tasks/task-list";
+import { TaskDetail } from "@/components/tasks/task-detail";
+import { UncompleteWarningDialog } from "@/components/uncomplete-warning-dialog";
+import { applyThemeColors } from "@/lib/color";
+import { useStore } from "@/lib/store";
+import { SIDEBAR_RAIL_BASE_REM, SIDEBAR_RAIL_MAX_REM, SIDE_PANEL_RAIL_BASE_REM, SIDE_PANEL_RAIL_MAX_REM, type ViewType } from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { onProjectSettled, openOutline, saveOutline, workspaceSnapshot } from "./api";
+import { applyRustOutline, storeToRustOutline } from "./bridge";
 
-const VIEWS: { id: ViewName; label: string; key: string }[] = [
-  { id: "outline", label: "Outline", key: "1" },
-  { id: "board", label: "Board", key: "2" },
-  { id: "notes", label: "Notes", key: "3" },
-  { id: "graph", label: "Graph", key: "4" },
-];
-
-type Banner =
-  | { kind: "conflict"; path: string; outline: Outline }
-  | { kind: "switch"; path: string };
+const KanbanView = lazy(() => import("@/components/views/kanban-view").then((m) => ({ default: m.KanbanView })));
+const GraphView = lazy(() => import("@/components/views/graph-view").then((m) => ({ default: m.GraphView })));
+const ChecklistsView = lazy(() => import("@/components/views/checklists-view").then((m) => ({ default: m.ChecklistsView })));
+const CalendarView = lazy(() => import("@/components/views/calendar-view").then((m) => ({ default: m.CalendarView })));
+const NotesView = lazy(() => import("@/components/views/notes-view").then((m) => ({ default: m.NotesView })));
 
 export function App() {
-  const [view, setView] = useState<ViewName>("outline");
-  const [examples, setExamples] = useState<ExampleFile[]>([]);
+  const view = useStore((s) => s.activeView);
+  const projects = useStore((s) => s.projects);
+  const theme = useStore((s) => s.settings.theme);
+  const accent = useStore((s) => s.settings.accent);
+  const customAccent = useStore((s) => s.settings.customAccent);
+  const tintStrength = useStore((s) => s.settings.tintStrength);
+  const brightness = useStore((s) => s.settings.brightness);
+  const chromeStyle = useStore((s) => s.settings.chromeStyle);
+  const sidebarWidth = useStore((s) => s.settings.sidebarWidth);
+  const sidePanelWidth = useStore((s) => s.settings.sidePanelWidth);
+  const updateSettings = useStore((s) => s.updateSettings);
+  const selectedTaskId = useStore((s) => s.selectedTaskId);
   const [path, setPath] = useState<string | null>(null);
-  const [outline, setOutline] = useState<Outline | null>(null);
-  const [dirty, setDirty] = useState(false);
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
-  const [banner, setBanner] = useState<Banner | null>(null);
+  const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const live = useRef({ path, dirty });
-  live.current = { path, dirty };
-
-  const applyLoaded = useCallback((nextPath: string, next: Outline, message: string | null) => {
-    setPath(nextPath);
-    setOutline(next);
-    setDirty(false);
-    setBanner(null);
-    setError(null);
-    setSelectedTaskId((current) => preferTask(next, current));
-    setSelectedNoteId((current) => preferNote(next, current));
-    if (message) setFlash(message);
-  }, []);
-
-  const loadPath = useCallback(
-    async (nextPath: string, message: string | null) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const opened = await openOutline(nextPath);
-        applyLoaded(opened.path, opened.outline, message);
-        setExamples((current) => ensureExample(current, opened.path));
-      } catch (caught) {
-        setError(caught instanceof Error ? caught.message : String(caught));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [applyLoaded],
-  );
 
   useEffect(() => {
-    let cancelled = false;
+    const root = document.documentElement;
+    root.dataset.theme = theme;
+    root.classList.toggle("dark", theme === "dark");
+    root.dataset.accent = customAccent ? "custom" : accent;
+    root.dataset.chrome = chromeStyle === "classic" ? "classic" : "sheet";
+    root.style.setProperty("--side-panel-rail", `${sidePanelWidth}rem`);
+    applyThemeColors({
+      theme,
+      accent,
+      customAccent,
+      tintStrength: tintStrength ?? 28,
+      brightness: brightness ?? 50,
+    });
+  }, [theme, accent, customAccent, tintStrength, brightness, chromeStyle, sidePanelWidth]);
+
+  useEffect(() => {
+    let cancel = false;
     workspaceSnapshot()
-      .then((snapshot) => {
-        if (cancelled) return;
-        setExamples(snapshot.examples);
-        if (snapshot.suggestedPath) {
-          return loadPath(snapshot.suggestedPath, null);
+      .then(async (snapshot) => {
+        if (cancel || !snapshot.suggestedPath) {
+          setReady(true);
+          return;
         }
-        setLoading(false);
+        const opened = await openOutline(snapshot.suggestedPath);
+        if (cancel) return;
+        applyRustOutline(opened.outline, opened.path);
+        setPath(opened.path);
+        setReady(true);
       })
       .catch((caught) => {
-        if (cancelled) return;
-        setError(caught instanceof Error ? caught.message : String(caught));
-        setLoading(false);
+        if (!cancel) setError(caught instanceof Error ? caught.message : String(caught));
+        setReady(true);
       });
     return () => {
-      cancelled = true;
+      cancel = true;
     };
-  }, [loadPath]);
+  }, []);
+
+  useEffect(() => {
+    if (!path) return;
+    let timer = 0;
+    const stop = useStore.subscribe((state, previous) => {
+      if (state.diskRevision === previous.diskRevision) return;
+      window.clearTimeout(timer);
+      const revision = state.diskRevision;
+      const savingPath = path;
+      timer = window.setTimeout(() => {
+        void saveOutline(savingPath, storeToRustOutline()).catch((caught) => {
+          setError(caught instanceof Error ? caught.message : String(caught));
+        });
+        void revision;
+      }, 350);
+    });
+    return () => {
+      stop();
+      window.clearTimeout(timer);
+    };
+  }, [path]);
 
   useEffect(() => {
     const pending = onProjectSettled((event) => {
-      if (event.path !== live.current.path) return;
-      if (live.current.dirty) {
-        setBanner({ kind: "conflict", path: event.path, outline: event.outline });
-        return;
-      }
-      applyLoaded(event.path, event.outline, "Updated from disk");
+      if (event.path !== path) return;
+      applyRustOutline(event.outline, event.path);
     });
     return () => {
-      void pending.then((stop) => stop());
+      void pending.then((unlisten) => unlisten());
     };
-  }, [applyLoaded]);
-
-  useEffect(() => {
-    if (!flash) return;
-    const timer = window.setTimeout(() => setFlash(null), 2400);
-    return () => window.clearTimeout(timer);
-  }, [flash]);
-
-  const edit = useCallback((update: (current: Outline) => Outline) => {
-    setOutline((current) => (current ? update(current) : current));
-    setDirty(true);
-  }, []);
-
-  const save = useCallback(async (): Promise<boolean> => {
-    if (!path || !outline) return false;
-    try {
-      await saveOutline(path, outline);
-      setDirty(false);
-      setBanner(null);
-      setFlash("Saved");
-      setError(null);
-      return true;
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
-      return false;
-    }
-  }, [path, outline]);
+  }, [path]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      const typing = !!target?.closest("input, textarea, select");
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        void save();
-        return;
-      }
-      if (typing) return;
-      const next = VIEWS.find((item) => item.key === event.key);
-      if (next) setView(next.id);
+      if (target?.closest("input, textarea, select")) return;
+      const views: ViewType[] = ["list", "kanban", "graph", "checklists", "calendar", "notes"];
+      const index = Number(event.key) - 1;
+      if (index >= 0 && index < views.length) useStore.getState().setView(views[index]!);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [save]);
+  }, []);
 
-  const requestPath = (nextPath: string) => {
-    if (nextPath === path) return;
-    if (dirty) {
-      setBanner({ kind: "switch", path: nextPath });
-      return;
-    }
-    void loadPath(nextPath, null);
-  };
+  if (!ready) {
+    return (
+      <div className="flex h-dvh items-center justify-center bg-background text-muted-foreground">
+        <p className="text-sm">Loading…</p>
+      </div>
+    );
+  }
 
-  const openOther = async () => {
-    const picked = await pickMarkdownFile();
-    if (picked) requestPath(picked);
-  };
-
-  const doneCount = outline?.tasks.filter((task) => task.status === "completed").length ?? 0;
-  const totalCount = outline?.tasks.length ?? 0;
-  const fileName = path ? path.split(/[/\\]/).pop() ?? path : "No file";
+  const showDetail = projects.length > 0 && !!selectedTaskId && view !== "notes" && view !== "checklists";
+  const pane = (id: ViewType, node: React.ReactNode) => (
+    <div className={cn("min-h-0 min-w-0 flex-1 flex-col overflow-hidden", view === id ? "flex" : "hidden")}>{node}</div>
+  );
 
   return (
-    <div className="shell" data-flash={flash === "Updated from disk" ? "disk" : undefined}>
-      <header className="topbar">
-        <div className="brand">
-          <span className="wordmark">BPP</span>
-          <div className="project">
-            <strong>{outline?.projectName ?? "Outline"}</strong>
-            <span>{fileName}</span>
+    <TooltipProvider delayDuration={300}>
+      <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
+        {error ? <p className="bg-destructive/15 px-3 py-1 text-xs text-destructive">{error}</p> : null}
+        <div className="flex min-h-0 flex-1">
+          <div className="md:hidden">
+            <Sidebar />
           </div>
-        </div>
-        <nav className="views">
-          {VIEWS.map((item) => (
-            <button
-              key={item.id}
-              id={`view-${item.id}`}
-              type="button"
-              className={view === item.id ? "active" : ""}
-              onClick={() => setView(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
-        <div className="top-actions">
-          <span className="stat">
-            {doneCount}/{totalCount} done
-          </span>
-          <select
-            id="file-select"
-            value={path ?? ""}
-            onChange={(event) => requestPath(event.target.value)}
-          >
-            {examples.map((example) => (
-              <option key={example.path} value={example.path}>
-                {example.fileName}
-              </option>
-            ))}
-            {path && !examples.some((example) => example.path === path) ? (
-              <option value={path}>{fileName}</option>
-            ) : null}
-          </select>
-          <button type="button" className="ghost" onClick={() => void openOther()}>
-            Open
-          </button>
-          <button id="save-button" type="button" className="primary" onClick={() => void save()} disabled={!outline}>
-            Save
-          </button>
-          <span id="disk-flash" className={statusClass(dirty, flash)}>
-            {dirty ? "Unsaved" : flash ?? "Watching"}
-          </span>
-        </div>
-      </header>
-
-      {banner ? (
-        <div className="banner" role="status">
-          {banner.kind === "conflict" ? (
-            <>
-              <p>The file changed on disk while you have unsaved edits.</p>
-              <div>
-                <button type="button" onClick={() => applyLoaded(banner.path, banner.outline, "Loaded disk version")}>
-                  Load disk version
-                </button>
-                <button type="button" className="ghost" onClick={() => setBanner(null)}>
-                  Keep mine
-                </button>
+          <ResizableRails
+            left={{
+              desktopOnly: true,
+              spec: { id: "sidebar", baseRem: SIDEBAR_RAIL_BASE_REM, maxRem: SIDEBAR_RAIL_MAX_REM },
+              widthRem: sidebarWidth,
+              onWidthRem: (rem) => updateSettings({ sidebarWidth: rem }),
+              children: <Sidebar />,
+            }}
+            main={
+              <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                <Topbar />
+                <div className="flex min-h-0 flex-1 overflow-hidden">
+                  <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+                    {pane("list", <TaskList />)}
+                    {pane("kanban", <Suspense fallback={null}><KanbanView /></Suspense>)}
+                    {pane("graph", <Suspense fallback={null}><GraphView active={view === "graph"} /></Suspense>)}
+                    {pane("checklists", <Suspense fallback={null}><ChecklistsView /></Suspense>)}
+                    {pane("calendar", <Suspense fallback={null}><CalendarView /></Suspense>)}
+                    {pane("notes", <Suspense fallback={null}><NotesView /></Suspense>)}
+                  </main>
+                </div>
               </div>
-            </>
-          ) : (
-            <>
-              <p>Save or discard edits before opening another outline.</p>
-              <div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void save().then((saved) => {
-                      if (saved) return loadPath(banner.path, null);
-                      return undefined;
-                    });
-                  }}
-                >
-                  Save and switch
-                </button>
-                <button type="button" className="ghost" onClick={() => void loadPath(banner.path, null)}>
-                  Discard
-                </button>
-                <button type="button" className="ghost" onClick={() => setBanner(null)}>
-                  Cancel
-                </button>
-              </div>
-            </>
-          )}
+            }
+            right={{
+              open: showDetail,
+              spec: { id: "side-panel", baseRem: SIDE_PANEL_RAIL_BASE_REM, maxRem: SIDE_PANEL_RAIL_MAX_REM },
+              widthRem: sidePanelWidth,
+              onWidthRem: (rem) => updateSettings({ sidePanelWidth: rem }),
+              children: (
+                <div data-side-panel className="relative z-[70] h-full min-h-0">
+                  <TaskDetail />
+                </div>
+              ),
+            }}
+          />
         </div>
-      ) : null}
-      {error ? <div className="banner error">{error}</div> : null}
-
-      <main className={view === "outline" ? "workspace split" : "workspace"}>
-        {loading && !outline ? <p className="empty">Opening outline…</p> : null}
-        {!loading && !outline ? (
-          <p className="empty">Open a markdown outline. Sample files live in examples/.</p>
-        ) : null}
-        {outline && view === "outline" ? (
-          <>
-            <OutlineView
-              outline={outline}
-              selectedTaskId={selectedTaskId}
-              onSelect={setSelectedTaskId}
-              onToggle={(taskId) =>
-                edit((current) =>
-                  mapTask(current, taskId, (task) =>
-                    withColumn(task, task.status === "completed" ? "todo" : "done"),
-                  ),
-                )
-              }
-            />
-            <TaskDetail
-              outline={outline}
-              taskId={selectedTaskId}
-              onRename={(name) => edit((current) => mapTask(current, selectedTaskId ?? "", (task) => ({ ...task, name })))}
-              onDescribe={(description) =>
-                edit((current) => mapTask(current, selectedTaskId ?? "", (task) => ({ ...task, description })))
-              }
-              onColumn={(column: KanbanColumn) =>
-                edit((current) => mapTask(current, selectedTaskId ?? "", (task) => withColumn(task, column)))
-              }
-            />
-          </>
-        ) : null}
-        {outline && view === "board" ? (
-          <BoardView
-            outline={outline}
-            selectedTaskId={selectedTaskId}
-            onSelect={setSelectedTaskId}
-            onMove={(taskId, column) => edit((current) => mapTask(current, taskId, (task) => withColumn(task, column)))}
-          />
-        ) : null}
-        {outline && view === "notes" ? (
-          <NotesView
-            outline={outline}
-            selectedNoteId={selectedNoteId}
-            onSelect={setSelectedNoteId}
-            onTitle={(title) =>
-              edit((current) => ({
-                ...current,
-                notes: current.notes.map((note) =>
-                  note.id === selectedNoteId ? { ...note, title } : note,
-                ),
-              }))
-            }
-            onContent={(content) =>
-              edit((current) => ({
-                ...current,
-                notes: current.notes.map((note) =>
-                  note.id === selectedNoteId ? { ...note, content } : note,
-                ),
-              }))
-            }
-          />
-        ) : null}
-        {outline && view === "graph" ? (
-          <GraphView outline={outline} selectedTaskId={selectedTaskId} onSelect={setSelectedTaskId} />
-        ) : null}
-      </main>
-    </div>
+        <UncompleteWarningDialog />
+      </div>
+    </TooltipProvider>
   );
-}
-
-function statusClass(dirty: boolean, flash: string | null): string {
-  if (dirty) return "status unsaved";
-  if (flash === "Updated from disk") return "status disk";
-  if (flash) return "status saved";
-  return "status";
-}
-
-function ensureExample(examples: ExampleFile[], filePath: string): ExampleFile[] {
-  if (examples.some((example) => example.path === filePath)) return examples;
-  const fileName = filePath.split(/[/\\]/).pop() ?? filePath;
-  return [...examples, { fileName, path: filePath }];
 }

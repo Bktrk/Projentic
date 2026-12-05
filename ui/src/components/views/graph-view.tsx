@@ -1,0 +1,3276 @@
+import { useMemo, useRef, useState, useEffect, useCallback, useLayoutEffect, useId, type ReactNode } from "react";
+import { useStore } from "@/lib/store";
+import { useLayerTasks, useLayerGroups, useOnLayerProjects } from "@/lib/selectors";
+import type { Task, TaskGroup } from "@/lib/types";
+import { groupColor, projectColor } from "@/lib/types";
+import {
+  graphFadedIds,
+  layoutPredIds,
+  computeCardLayers,
+  maxCardLayer,
+  graphDepthOpacity,
+  DEPTH_REACH_BACK,
+  DEPTH_REACH_AHEAD,
+  DEPTH_REACH_SET_MAX,
+} from "@/lib/deps";
+import { layoutAllNodes, layoutAllNodesByProject, type ProjectRegion } from "@/lib/graph-layout";
+import {
+  DEFAULT_FORCE_PARAMS,
+  DEFAULT_JOSTLE_PARAMS,
+  FORCE_SLEEP_ENERGY,
+  FORCE_SLEEP_FRAMES,
+  createForceScratch,
+  normalizeForceParams,
+  normalizeJostleParams,
+  reorientLayout,
+  runQuietTicksByPads,
+  snapshotBodies,
+  stepForcesByPads,
+  jostleBodiesByPads,
+  type ForceBody,
+  type ForceEdge,
+  type ForceGrowDir,
+  type ForceParams,
+  type JostleParams,
+} from "@/lib/graph-forces";
+import { GraphForcePanel } from "@/components/views/graph-force-panel";
+import { GraphJostlePanel } from "@/components/views/graph-jostle-panel";
+import { GraphEdgePanel } from "@/components/views/graph-edge-panel";
+import {
+  GraphGroupLegend,
+  buildLegendRows,
+} from "@/components/views/graph-group-legend";
+import { groupChildren, groupPath } from "@/lib/group-tree";
+import { cn } from "@/lib/utils";
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  Dices,
+  Network,
+  RefreshCw,
+  SlidersHorizontal,
+  Minus,
+  ZoomIn,
+  ZoomOut,
+  Search,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { ListTodo } from "lucide-react";
+
+const NODE_W = 152;
+const NODE_H = 48;
+const CX = 400;
+const CY = 300;
+const SCALE_MIN = 0.25;
+const SCALE_MAX = 2.4;
+
+function killSelection() {
+  const sel = window.getSelection?.();
+  if (sel && sel.rangeCount) sel.removeAllRanges();
+}
+
+type DrawNode = {
+  id: string;
+  x: number;
+  y: number;
+  task: Task | null;
+  group: TaskGroup | null;
+  kind: "task" | "center" | "subgroup";
+  label: string;
+  badgeColor: string | null;
+  /** Project tint for card background */
+  projectTint: string | null;
+  pinned: boolean;
+};
+
+type Edge = {
+  from: string;
+  to: string;
+  kind?: "dep" | "utilize" | "mayUtilize";
+};
+
+function dedupe(nodes: DrawNode[]): DrawNode[] {
+  const seen = new Set<string>();
+  const out: DrawNode[] = [];
+  for (const n of nodes) {
+    if (seen.has(n.id)) continue;
+    seen.add(n.id);
+    out.push(n);
+  }
+  return out;
+}
+
+function rectEdge(
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  hw: number,
+  hh: number,
+  pad = 2,
+): { x: number; y: number } {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (dx === 0 && dy === 0) return { x: to.x, y: to.y };
+  const ax = Math.abs(dx) || 1e-6;
+  const ay = Math.abs(dy) || 1e-6;
+  const t = Math.min((hw + pad) / ax, (hh + pad) / ay);
+  return { x: to.x - dx * t, y: to.y - dy * t };
+}
+
+/** Visual AABB after `translate(x-hw,y-hh+ty) scale(sc)` from the top-left. */
+function depthVisualRect(
+  x: number,
+  y: number,
+  depth?: { scale: number; ty: number } | null,
+): { cx: number; cy: number; hw: number; hh: number } {
+  const ty = depth?.ty ?? 0;
+  const sc = depth?.scale ?? 1;
+  const hw = (NODE_W / 2) * sc;
+  const hh = (NODE_H / 2) * sc;
+  return {
+    cx: x - NODE_W / 2 + hw,
+    cy: y - NODE_H / 2 + ty + hh,
+    hw,
+    hh,
+  };
+}
+
+function rectsOverlap(
+  ax: number,
+  ay: number,
+  aw: number,
+  ah: number,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number,
+) {
+  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+}
+
+/** Snap force / pin coords to ints (settle collapse). */
+function snapInt(n: number) {
+  return Math.round(n);
+}
+
+
+type PaintEdge = {
+  line: SVGLineElement;
+  grad: SVGLinearGradientElement | null;
+  from: string;
+  to: string;
+};
+
+type PaintCache = {
+  svg: SVGSVGElement | null;
+  nodes: { el: SVGGElement; id: string }[];
+  edges: PaintEdge[];
+};
+
+function rebuildPaintCache(svg: SVGSVGElement | null): PaintCache {
+  const cache: PaintCache = { svg, nodes: [], edges: [] };
+  if (!svg) return cache;
+  const nodeGs = svg.querySelectorAll<SVGGElement>("g[data-nid]");
+  for (let i = 0; i < nodeGs.length; i++) {
+    const el = nodeGs[i];
+    const id = el.dataset.nid;
+    if (id) cache.nodes.push({ el, id });
+  }
+  const lines = svg.querySelectorAll<SVGLineElement>("line[data-from]");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const from = line.dataset.from;
+    const to = line.dataset.to;
+    if (!from || !to) continue;
+    const gid = line.dataset.gid;
+    const grad = gid
+      ? (svg.querySelector(`#${CSS.escape(gid)}`) as SVGLinearGradientElement | null)
+      : null;
+    cache.edges.push({ line, grad, from, to });
+  }
+  return cache;
+}
+
+function paintForceSvg(
+  cache: PaintCache,
+  bodies: Map<string, ForceBody>,
+  depthOf?: (id: string) => { scale: number; ty: number },
+) {
+  const nodes = cache.nodes;
+  for (let i = 0; i < nodes.length; i++) {
+    const item = nodes[i];
+    const b = bodies.get(item.id);
+    if (!b) continue;
+    const depth = depthOf?.(item.id);
+    const ty = depth?.ty ?? 0;
+    const sc = depth?.scale ?? 1;
+    if (sc !== 1) {
+      item.el.setAttribute(
+        "transform",
+        `translate(${b.x - NODE_W / 2} ${b.y - NODE_H / 2 + ty}) scale(${sc})`,
+      );
+    } else {
+      item.el.setAttribute(
+        "transform",
+        `translate(${b.x - NODE_W / 2} ${b.y - NODE_H / 2 + ty})`,
+      );
+    }
+  }
+  const edges = cache.edges;
+  for (let i = 0; i < edges.length; i++) {
+    const item = edges[i];
+    const a = bodies.get(item.from);
+    const b = bodies.get(item.to);
+    if (!a || !b) continue;
+    const va = depthVisualRect(a.x, a.y, depthOf?.(item.from));
+    const vb = depthVisualRect(b.x, b.y, depthOf?.(item.to));
+    const start = rectEdge(
+      { x: vb.cx, y: vb.cy },
+      { x: va.cx, y: va.cy },
+      va.hw,
+      va.hh,
+    );
+    const end = rectEdge(
+      { x: va.cx, y: va.cy },
+      { x: vb.cx, y: vb.cy },
+      vb.hw,
+      vb.hh,
+    );
+    item.line.setAttribute("x1", String(start.x));
+    item.line.setAttribute("y1", String(start.y));
+    item.line.setAttribute("x2", String(end.x));
+    item.line.setAttribute("y2", String(end.y));
+    if (item.grad) {
+      item.grad.setAttribute("x1", String(start.x));
+      item.grad.setAttribute("y1", String(start.y));
+      item.grad.setAttribute("x2", String(end.x));
+      item.grad.setAttribute("y2", String(end.y));
+    }
+  }
+}
+
+function nodesWorldBounds(nodes: { x: number; y: number }[], pad: number) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const n of nodes) {
+    minX = Math.min(minX, n.x - NODE_W / 2);
+    minY = Math.min(minY, n.y - NODE_H / 2);
+    maxX = Math.max(maxX, n.x + NODE_W / 2);
+    maxY = Math.max(maxY, n.y + NODE_H / 2);
+  }
+  if (!Number.isFinite(minX)) {
+    return { minX: CX - pad, minY: CY - pad, maxX: CX + pad, maxY: CY + pad };
+  }
+  return {
+    minX: minX - pad,
+    minY: minY - pad,
+    maxX: maxX + pad,
+    maxY: maxY + pad,
+  };
+}
+
+function seedEgo(
+  center: Task,
+  deps: Task[],
+  dependents: Task[],
+): Map<string, { x: number; y: number }> {
+  const out = new Map<string, { x: number; y: number }>();
+  out.set(center.id, { x: CX, y: CY });
+  const col = 220;
+  deps.forEach((t, i) => {
+    const n = deps.length;
+    out.set(t.id, {
+      x: CX - col,
+      y: CY + (i - (n - 1) / 2) * 70,
+    });
+  });
+  dependents.forEach((t, i) => {
+    const n = dependents.length;
+    out.set(t.id, {
+      x: CX + col,
+      y: CY + (i - (n - 1) / 2) * 70,
+    });
+  });
+  return out;
+}
+
+const REGION_FRAME_PAD = 48;
+const REGION_LABEL_H = 24;
+
+function computeRegionsFromPositions(
+  positions: Map<string, { x: number; y: number }>,
+  taskProjectMap: Map<string, string>,
+  projects: { id: string }[],
+): ProjectRegion[] {
+  const byProject = new Map<string, { x: number; y: number }[]>();
+  for (const [id, p] of positions) {
+    const pid = taskProjectMap.get(id);
+    if (!pid) continue;
+    if (!byProject.has(pid)) byProject.set(pid, []);
+    byProject.get(pid)!.push(p);
+  }
+  const regions: ProjectRegion[] = [];
+  for (const p of projects) {
+    const pts = byProject.get(p.id);
+    if (!pts?.length) continue;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const pt of pts) {
+      minX = Math.min(minX, pt.x - NODE_W / 2);
+      maxX = Math.max(maxX, pt.x + NODE_W / 2);
+      minY = Math.min(minY, pt.y - NODE_H / 2);
+      maxY = Math.max(maxY, pt.y + NODE_H / 2);
+    }
+    regions.push({
+      projectId: p.id,
+      minX: minX - REGION_FRAME_PAD,
+      minY: minY - REGION_FRAME_PAD - REGION_LABEL_H,
+      maxX: maxX + REGION_FRAME_PAD,
+      maxY: maxY + REGION_FRAME_PAD,
+    });
+  }
+  return regions;
+}
+
+function clampBodyToRegion(
+  body: ForceBody,
+  projectId: string | undefined,
+  regions: ProjectRegion[],
+) {
+  if (!projectId) return;
+  const region = regions.find((r) => r.projectId === projectId);
+  if (!region) return;
+  const hw = NODE_W / 2;
+  const hh = NODE_H / 2;
+  body.x = Math.max(region.minX + hw, Math.min(region.maxX - hw, body.x));
+  body.y = Math.max(region.minY + hh, Math.min(region.maxY - hh, body.y));
+}
+
+function clampAllBodies(
+  bodies: Map<string, ForceBody>,
+  taskProjectMap: Map<string, string>,
+  regions: ProjectRegion[],
+) {
+  if (!regions.length) return;
+  for (const [id, body] of bodies) {
+    if (id.startsWith("g:")) continue;
+    clampBodyToRegion(body, taskProjectMap.get(id), regions);
+  }
+}
+
+export function GraphView({ active = true }: { active?: boolean }) {
+  const paintId = useId().replace(/:/g, "");
+  const projectId = useStore((s) => s.activeProjectId);
+  const layerProjects = useOnLayerProjects();
+  const allProjects = useStore((s) => s.projects);
+  const layerFolders = useStore((s) => s.layerFolders ?? []);
+  const allTasks = useLayerTasks();
+  const groups = useLayerGroups();
+  const selectTask = useStore((s) => s.selectTask);
+  const selectTasks = useStore((s) => s.selectTasks);
+  const toggleTaskSelection = useStore((s) => s.toggleTaskSelection);
+  const clearTaskSelection = useStore((s) => s.clearTaskSelection);
+  const selectedId = useStore((s) => s.selectedTaskId);
+  const selectedTaskIds = useStore((s) => s.selectedTaskIds);
+  const selectedSet = useMemo(() => new Set(selectedTaskIds), [selectedTaskIds]);
+  const hasSel = selectedSet.size > 0;
+  const setTaskGraphPos = useStore((s) => s.setTaskGraphPos);
+  const setGroupGraphPos = useStore((s) => s.setGroupGraphPos);
+  const updateTask = useStore((s) => s.updateTask);
+  const updateGroup = useStore((s) => s.updateGroup);
+  const scopeGroupId = useStore((s) => s.graphScopeGroupId);
+  const setScopeGroupId = useStore((s) => s.setGraphScopeGroupId);
+  const egoTaskId = useStore((s) => s.graphEgoTaskId);
+  const setEgoTaskId = useStore((s) => s.setGraphEgoTaskId);
+  const openEditOutline = useStore((s) => s.openEditOutline);
+  const graphLayout = useStore((s) => s.settings.graphLayout ?? "force");
+  const graphGrow = useStore((s) => s.settings.graphGrow ?? "right");
+  const lockOnMove = useStore((s) => s.settings.graphLockOnMove ?? false);
+  const graphViewLayer = useStore((s) => s.settings.graphViewLayer ?? 0);
+  const graphDepthReachBack = useStore(
+    (s) => s.settings.graphDepthReachBack ?? DEPTH_REACH_BACK,
+  );
+  const graphDepthReachAhead = useStore(
+    (s) => s.settings.graphDepthReachAhead ?? DEPTH_REACH_AHEAD,
+  );
+  const updateSettings = useStore((s) => s.updateSettings);
+  const showAll = useStore((s) => s.graphShowAll);
+  const setShowAll = useStore((s) => s.setGraphShowAll);
+  const isForce = graphLayout === "force";
+  const growRef = useRef<ForceGrowDir>(graphGrow);
+  growRef.current = graphGrow;
+  const lockOnMoveRef = useRef(lockOnMove);
+  lockOnMoveRef.current = lockOnMove;
+  const [pinRev, setPinRev] = useState(0);
+  const [reachTip, setReachTip] = useState<ReactNode>(null);
+  const reachTipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flashReachTip = (
+    backDesired: number,
+    backMax: number,
+    aheadDesired: number,
+    aheadMax: number,
+  ) => {
+    const backCut = Math.max(0, backDesired - backMax);
+    const aheadCut = Math.max(0, aheadDesired - aheadMax);
+    setReachTip(
+      <>
+        ↑<span className="font-bold">{backDesired}</span>
+        {backCut > 0 && <span className="text-red-500">−{backCut}</span>}
+        {"  "}
+        ↓<span className="font-bold">{aheadDesired}</span>
+        {aheadCut > 0 && <span className="text-red-500">−{aheadCut}</span>}
+      </>,
+    );
+    if (reachTipTimer.current) clearTimeout(reachTipTimer.current);
+    reachTipTimer.current = setTimeout(() => setReachTip(null), 900);
+  };
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const containerRectRef = useRef({ left: 0, top: 0, width: 0, height: 0 });
+  const refreshContainerRect = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    containerRectRef.current = {
+      left: r.left,
+      top: r.top,
+      width: r.width,
+      height: r.height,
+    };
+  }, []);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const panRef = useRef({ x: 0, y: 0 });
+  const scaleRef = useRef(1);
+  const cameraGRef = useRef<SVGGElement | null>(null);
+  const zoomSliderRef = useRef<HTMLInputElement | null>(null);
+  const cameraRafRef = useRef(0);
+  /**
+   * Zoom/pan/pinch active — ref only (no React setState).
+   * Previously setCameraGesturing toggled edge gradient/marker LOD and ran
+   * useLayoutEffect→rebuildPaintCache on every gesture start/end; discrete
+   * wheel notches (>150ms apart) remounted all edges twice per tick → lag.
+   */
+  const cameraGesturingRef = useRef(false);
+  const gestureEndTimerRef = useRef(0);
+  const beginCameraGesture = useCallback(() => {
+    if (cameraGesturingRef.current) return;
+    refreshContainerRect();
+    cameraGesturingRef.current = true;
+  }, [refreshContainerRect]);
+  const endCameraGestureSoon = useCallback((ms = 150) => {
+    if (gestureEndTimerRef.current) clearTimeout(gestureEndTimerRef.current);
+    gestureEndTimerRef.current = window.setTimeout(() => {
+      gestureEndTimerRef.current = 0;
+      cameraGesturingRef.current = false;
+    }, ms);
+  }, []);
+  const endCameraGestureNow = useCallback(() => {
+    if (gestureEndTimerRef.current) {
+      clearTimeout(gestureEndTimerRef.current);
+      gestureEndTimerRef.current = 0;
+    }
+    cameraGesturingRef.current = false;
+  }, []);
+  const writeCameraDom = useCallback(() => {
+    const g = cameraGRef.current;
+    const p = panRef.current;
+    const sc = scaleRef.current;
+    // Attribute transform stays correct on WebKitGTK; will-change is on the <g>.
+    if (g) g.setAttribute("transform", `translate(${p.x} ${p.y}) scale(${sc})`);
+    const sl = zoomSliderRef.current;
+    if (sl) sl.value = String(sc);
+  }, []);
+  /** Immediate camera write (layout / fit / gesture end). */
+  const flushCamera = useCallback(() => {
+    if (cameraRafRef.current) {
+      cancelAnimationFrame(cameraRafRef.current);
+      cameraRafRef.current = 0;
+    }
+    writeCameraDom();
+  }, [writeCameraDom]);
+  /** rAF-coalesced camera write (wheel / pinch / pan storms). */
+  const applyCamera = useCallback(() => {
+    if (cameraRafRef.current) return;
+    cameraRafRef.current = requestAnimationFrame(() => {
+      cameraRafRef.current = 0;
+      writeCameraDom();
+    });
+  }, [writeCameraDom]);
+  useEffect(
+    () => () => {
+      if (cameraRafRef.current) cancelAnimationFrame(cameraRafRef.current);
+      if (gestureEndTimerRef.current) clearTimeout(gestureEndTimerRef.current);
+    },
+    [],
+  );
+  const pointersRef = useRef(new Map<number, { x: number; y: number }>());
+  const pinchRef = useRef<{
+    dist: number;
+    scale: number;
+    panX: number;
+    panY: number;
+    midX: number;
+    midY: number;
+  } | null>(null);
+  const dragPan = useRef<{
+    x: number;
+    y: number;
+    px: number;
+    py: number;
+  } | null>(null);
+  const dragNode = useRef<{
+    id: string;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    moved: boolean;
+    wasPinned: boolean;
+  } | null>(null);
+  const marqueeRef = useRef<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+    base: string[];
+    hit: Set<string>;
+    seedId: string | null;
+    moved: boolean;
+  } | null>(null);
+  const [marqueeBox, setMarqueeBox] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
+  const selectedIdsRef = useRef(selectedTaskIds);
+  selectedIdsRef.current = selectedTaskIds;
+  const [livePos, setLivePos] = useState<Map<string, { x: number; y: number }>>(
+    new Map(),
+  );
+  const settledKey = useRef("");
+  const [layoutTick, setLayoutTick] = useState(0);
+  const [altHeld, setAltHeld] = useState(false);
+  const [ctrlHeld, setCtrlHeld] = useState(false);
+  // Sync refs for wheel routing — e.altKey can stick on Windows after Alt+scroll.
+  const altHeldRef = useRef(false);
+  const ctrlHeldRef = useRef(false);
+  const [allNodesPos, setAllNodesPos] = useState<
+    Map<string, { x: number; y: number }>
+  >(() => new Map());
+  const [allLayoutGen, setAllLayoutGen] = useState(0);
+  const bodiesRef = useRef(new Map<string, ForceBody>());
+  const pinnedRef = useRef(new Set<string>());
+  const scratchRef = useRef(createForceScratch());
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const paintCacheRef = useRef<PaintCache>({ svg: null, nodes: [], edges: [] });
+  const edgeSigRef = useRef("");
+  const simRunningRef = useRef(false);
+  const quietFrames = useRef(0);
+  const forceParamsRef = useRef<ForceParams>(
+    normalizeForceParams(useStore.getState().settings.graphForces),
+  );
+  const jostleParamsRef = useRef<JostleParams>(
+    normalizeJostleParams(useStore.getState().settings.graphJostle),
+  );
+  const [showForces, setShowForces] = useState(false);
+  const [showJostle, setShowJostle] = useState(false);
+  const [showEdges, setShowEdges] = useState(false);
+  const [hiddenGroupIds, setHiddenGroupIds] = useState(() => new Set<string>());
+  const [simRunning, setSimRunning] = useState(false);
+  const [edgeStyle, setEdgeStyle] = useState(() => {
+    const s = useStore.getState().settings;
+    return {
+      width: s.graphEdgeWidth ?? 36,
+      fade: s.graphEdgeFade ?? 72,
+      groupColor: s.graphEdgeGroupColor ?? false,
+    };
+  });
+  const onEdgeStyle = useCallback(
+    (next: { width: number; fade: number; groupColor: boolean }) =>
+      setEdgeStyle(next),
+    [],
+  );
+  const [findQ, setFindQ] = useState("");
+  const [findOpen, setFindOpen] = useState(false);
+  const [findHi, setFindHi] = useState(0);
+  const [findId, setFindId] = useState<string | null>(null);
+  const findWrapRef = useRef<HTMLDivElement>(null);
+  const [algoPos, setAlgoPos] = useState<Map<string, { x: number; y: number }>>(
+    () => new Map(),
+  );
+  const algoPosRef = useRef(algoPos);
+  algoPosRef.current = algoPos;
+
+  useEffect(() => {
+    return useStore.subscribe((s) => {
+      forceParamsRef.current = normalizeForceParams(s.settings.graphForces);
+      jostleParamsRef.current = normalizeJostleParams(s.settings.graphJostle);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    const el = containerRef.current;
+    // Never fall back to document — that kills Relationships tab grip-drag
+    // while Graph stays mounted (hidden) after first visit.
+    if (!el) return;
+    const block = (ev: Event) => ev.preventDefault();
+    el.addEventListener("selectstart", block);
+    el.addEventListener("dragstart", block);
+    return () => {
+      el.removeEventListener("selectstart", block);
+      el.removeEventListener("dragstart", block);
+    };
+  }, [projectId, active]);
+
+  useEffect(() => {
+    if (!active) return;
+    const isAlt = (e: KeyboardEvent) =>
+      e.key === "Alt" || e.code === "AltLeft" || e.code === "AltRight";
+    const isCtrl = (e: KeyboardEvent) =>
+      e.key === "Control" ||
+      e.key === "Meta" ||
+      e.code === "ControlLeft" ||
+      e.code === "ControlRight" ||
+      e.code === "MetaLeft" ||
+      e.code === "MetaRight";
+
+    const clearMods = () => {
+      altHeldRef.current = false;
+      ctrlHeldRef.current = false;
+      setAltHeld(false);
+      setCtrlHeld(false);
+    };
+
+    const down = (e: KeyboardEvent) => {
+      // Arm only on the modifier key itself (never e.altKey on other keys).
+      // preventDefault on bare Alt stops Windows menu-bar focus steal, which
+      // otherwise drops Alt keyup and leaves reach-ahead latched like a toggle.
+      // Ctrl has no menu steal — same arm/clear path otherwise.
+      if (isAlt(e)) {
+        if (!e.repeat) e.preventDefault();
+        altHeldRef.current = true;
+        setAltHeld(true);
+      }
+      if (isCtrl(e)) {
+        ctrlHeldRef.current = true;
+        setCtrlHeld(true);
+      }
+    };
+    const up = (e: KeyboardEvent) => {
+      if (isAlt(e)) {
+        altHeldRef.current = false;
+        setAltHeld(false);
+      }
+      if (isCtrl(e)) {
+        ctrlHeldRef.current = false;
+        setCtrlHeld(false);
+      }
+    };
+    // Capture so we still see keyup if focus flickers; blur/visibility clear both.
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keyup", up, true);
+    window.addEventListener("blur", clearMods);
+    document.addEventListener("visibilitychange", clearMods);
+    return () => {
+      window.removeEventListener("keydown", down, true);
+      window.removeEventListener("keyup", up, true);
+      window.removeEventListener("blur", clearMods);
+      document.removeEventListener("visibilitychange", clearMods);
+    };
+  }, [active]);
+
+  const rootSections = useMemo(() => {
+    const showLabels = layerProjects.length > 1;
+    return layerProjects
+      .map((p) => ({
+        project: p,
+        label: showLabels ? p.name : "",
+        roots: groupChildren(groups, null, p.id),
+      }))
+      .filter((s) => s.roots.length > 0);
+  }, [layerProjects, groups]);
+
+  const rootGroups = useMemo(
+    () => rootSections.flatMap((s) => s.roots),
+    [rootSections],
+  );
+
+  const activeGroupId = useMemo(() => {
+    if (egoTaskId) return null;
+    if (scopeGroupId && groups.some((g) => g.id === scopeGroupId)) {
+      return scopeGroupId;
+    }
+    return rootGroups[0]?.id ?? groups[0]?.id ?? null;
+  }, [scopeGroupId, groups, egoTaskId, rootGroups]);
+
+  const activeGroup = useMemo(
+    () => groups.find((g) => g.id === activeGroupId) ?? null,
+    [groups, activeGroupId],
+  );
+
+  useEffect(() => {
+    if (showAll || egoTaskId || scopeGroupId || !rootGroups[0]) return;
+    setScopeGroupId(rootGroups[0].id);
+  }, [showAll, egoTaskId, scopeGroupId, rootGroups, setScopeGroupId]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      refreshContainerRect();
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w < 2 || h < 2) return;
+      setSize({ w, h });
+    });
+    ro.observe(el);
+    refreshContainerRect();
+    if (el.clientWidth >= 2 && el.clientHeight >= 2) {
+      setSize({ w: el.clientWidth, h: el.clientHeight });
+    }
+    return () => ro.disconnect();
+  }, [refreshContainerRect]);
+
+  // Re-measure when the graph tab becomes visible (layout may have shifted).
+  useEffect(() => {
+    if (!active) return;
+    refreshContainerRect();
+  }, [active, refreshContainerRect]);
+
+  const egoCenter = useMemo(
+    () => (egoTaskId ? allTasks.find((t) => t.id === egoTaskId) ?? null : null),
+    [egoTaskId, allTasks],
+  );
+
+  const egoDeps = useMemo(() => {
+    if (!egoCenter) return [] as Task[];
+    const ids = layoutPredIds(egoCenter);
+    return ids
+      .map((id) => allTasks.find((t) => t.id === id))
+      .filter((t): t is Task => !!t);
+  }, [egoCenter, allTasks]);
+
+  const egoDependents = useMemo(() => {
+    if (!egoCenter) return [] as Task[];
+    const seen = new Set<string>();
+    const out: Task[] = [];
+    for (const t of allTasks) {
+      if (t.id === egoCenter.id) continue;
+      const hard = t.dependsOnIds.includes(egoCenter.id);
+      const utilize = !hard && (t.utilizeIds ?? []).includes(egoCenter.id);
+      const soft =
+        !hard && !utilize && (t.mayUtilizeIds ?? []).includes(egoCenter.id);
+      if (!hard && !utilize && !soft) continue;
+      if (seen.has(t.id)) continue;
+      seen.add(t.id);
+      out.push(t);
+    }
+    return out;
+  }, [egoCenter, allTasks]);
+
+  const layerTasks = useMemo(() => {
+    if (!activeGroupId) return [] as Task[];
+    return allTasks.filter((t) => t.groupId === activeGroupId);
+  }, [allTasks, activeGroupId]);
+
+  const layerSubgroups = useMemo(() => {
+    if (!activeGroupId) return [] as TaskGroup[];
+    const pid =
+      groups.find((g) => g.id === activeGroupId)?.projectId ?? projectId;
+    if (!pid) return [] as TaskGroup[];
+    return groupChildren(groups, activeGroupId, pid);
+  }, [groups, activeGroupId, projectId]);
+
+  const allMode = showAll && !egoTaskId;
+  const layeredAllMode = allMode && layerProjects.length >= 2;
+  const depthActive = allMode && !egoTaskId;
+  const sceneTasks = allMode ? allTasks : layerTasks;
+  const sceneSubgroups = allMode ? ([] as TaskGroup[]) : layerSubgroups;
+  const useTaskPins = allMode || !activeGroup?.parentId;
+  const useTaskPinsRef = useRef(useTaskPins);
+  useTaskPinsRef.current = useTaskPins;
+  const sceneSpace = `${allMode ? "all" : "layer"}:${egoTaskId ?? activeGroupId ?? ""}`;
+  const sceneSpaceRef = useRef(sceneSpace);
+
+  const taskProjectMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const t of sceneTasks) m.set(t.id, t.projectId);
+    return m;
+  }, [sceneTasks]);
+  const taskProjectMapRef = useRef(taskProjectMap);
+  taskProjectMapRef.current = taskProjectMap;
+  const layeredAllModeRef = useRef(layeredAllMode);
+  layeredAllModeRef.current = layeredAllMode;
+  const layerProjectsRef = useRef(layerProjects);
+  layerProjectsRef.current = layerProjects;
+  const projectRegionsRef = useRef<ProjectRegion[]>([]);
+  const [projectRegions, setProjectRegions] = useState<ProjectRegion[]>([]);
+
+  const breadcrumb = useMemo(
+    () => (activeGroupId ? groupPath(groups, activeGroupId) : []),
+    [groups, activeGroupId],
+  );
+
+  const sceneNodeIds = useMemo(() => {
+    if (egoCenter) {
+      const ids = [egoCenter.id];
+      for (const t of [...egoDeps, ...egoDependents]) {
+        if (t.id !== egoCenter.id) ids.push(t.id);
+      }
+      return ids;
+    }
+    return [
+      ...sceneTasks.map((t) => t.id),
+      ...sceneSubgroups.map((g) => `g:${g.id}`),
+    ];
+  }, [egoCenter, egoDeps, egoDependents, sceneTasks, sceneSubgroups]);
+
+  const nodeIdSig = sceneNodeIds.join(",");
+
+  const forceEdges = useMemo<ForceEdge[]>(() => {
+    if (egoCenter) {
+      const es: ForceEdge[] = [];
+      const hardFrom = new Set(egoCenter.dependsOnIds ?? []);
+      const utilFrom = new Set(egoCenter.utilizeIds ?? []);
+      for (const d of egoDeps) {
+        const kind = hardFrom.has(d.id)
+          ? "dep"
+          : utilFrom.has(d.id)
+            ? "utilize"
+            : "mayUtilize";
+        es.push({ from: d.id, to: egoCenter.id, kind });
+      }
+      for (const d of egoDependents) {
+        const kind = d.dependsOnIds.includes(egoCenter.id)
+          ? "dep"
+          : (d.utilizeIds ?? []).includes(egoCenter.id)
+            ? "utilize"
+            : "mayUtilize";
+        es.push({ from: egoCenter.id, to: d.id, kind });
+      }
+      return es;
+    }
+    const visible = new Set(sceneTasks.map((t) => t.id));
+    const subgroupIds = new Set(sceneSubgroups.map((g) => g.id));
+    const nodeId = (id: string) =>
+      visible.has(id) ? id : subgroupIds.has(id) ? `g:${id}` : null;
+    const es: ForceEdge[] = [];
+    for (const t of sceneTasks) {
+      for (const dep of t.dependsOnIds) {
+        const from = nodeId(dep);
+        if (from) es.push({ from, to: t.id, kind: "dep" });
+      }
+      for (const id of t.utilizeIds ?? []) {
+        if (visible.has(id) && !(t.dependsOnIds ?? []).includes(id)) {
+          es.push({ from: id, to: t.id, kind: "utilize" });
+        }
+      }
+      for (const id of t.mayUtilizeIds ?? []) {
+        if (
+          visible.has(id) &&
+          !(t.dependsOnIds ?? []).includes(id) &&
+          !(t.utilizeIds ?? []).includes(id)
+        ) {
+          es.push({ from: id, to: t.id, kind: "mayUtilize" });
+        }
+      }
+    }
+    for (const g of sceneSubgroups) {
+      const to = `g:${g.id}`;
+      for (const dep of g.dependsOnIds ?? []) {
+        const from = nodeId(dep);
+        if (from) es.push({ from, to, kind: "dep" });
+      }
+    }
+    if (layeredAllMode) {
+      const pidOf = (id: string) => {
+        if (id.startsWith("g:")) {
+          const g = sceneSubgroups.find((x) => `g:${x.id}` === id);
+          return g?.projectId;
+        }
+        return sceneTasks.find((t) => t.id === id)?.projectId;
+      };
+      return es.filter((e) => {
+        const pf = pidOf(e.from);
+        const pt = pidOf(e.to);
+        return pf && pt && pf === pt;
+      });
+    }
+    return es;
+  }, [egoCenter, egoDeps, egoDependents, sceneTasks, sceneSubgroups, layeredAllMode]);
+
+  const edgeSig = forceEdges.map((e) => `${e.from}>${e.to}:${e.kind ?? ""}`).join(",");
+  const forceEdgesRef = useRef(forceEdges);
+  forceEdgesRef.current = forceEdges;
+  edgeSigRef.current = edgeSig;
+
+  const selectedTask = useMemo(() => {
+    if (selectedTaskIds.length !== 1 || !selectedId) return null;
+    return allTasks.find((t) => t.id === selectedId) ?? null;
+  }, [selectedId, selectedTaskIds.length, allTasks]);
+
+  const relatedNeedsGroups = useMemo(() => {
+    if (!selectedTask) return [] as { groupId: string; names: string[] }[];
+    const map = new Map<string, string[]>();
+    for (const id of selectedTask.dependsOnIds) {
+      const t = allTasks.find((x) => x.id === id);
+      if (!t) continue;
+      if (!map.has(t.groupId)) map.set(t.groupId, []);
+      map.get(t.groupId)!.push(t.name);
+    }
+    return [...map.entries()].map(([groupId, names]) => ({ groupId, names }));
+  }, [selectedTask, allTasks]);
+
+  const relatedNeededByGroups = useMemo(() => {
+    if (!selectedTask) return [] as { groupId: string; names: string[] }[];
+    const map = new Map<string, string[]>();
+    for (const t of allTasks) {
+      if (!t.dependsOnIds.includes(selectedTask.id)) continue;
+      if (!map.has(t.groupId)) map.set(t.groupId, []);
+      map.get(t.groupId)!.push(t.name);
+    }
+    return [...map.entries()].map(([groupId, names]) => ({ groupId, names }));
+  }, [selectedTask, allTasks]);
+
+  const seedRef = useRef<() => Map<string, { x: number; y: number }>>(() => new Map());
+  seedRef.current = () => {
+    if (egoCenter) {
+      return reorientLayout(
+        seedEgo(egoCenter, egoDeps, egoDependents),
+        "right",
+        growRef.current,
+        CX,
+        CY,
+      );
+    }
+    const layoutTasks = sceneTasks.map((t) => ({
+      id: t.id,
+      name: t.name,
+      order: t.order,
+      dependsOnIds: t.dependsOnIds,
+      utilizeIds: t.utilizeIds,
+      mayUtilizeIds: t.mayUtilizeIds,
+    }));
+    for (const g of sceneSubgroups) {
+      layoutTasks.push({
+        id: `g:${g.id}`,
+        name: g.name,
+        order: g.order,
+        dependsOnIds: (g.dependsOnIds ?? []).map((id) =>
+          sceneTasks.some((t) => t.id === id) ? id : `g:${id}`,
+        ),
+        utilizeIds: [],
+        mayUtilizeIds: [],
+      });
+    }
+    if (layeredAllModeRef.current) {
+      const tasksByProject = new Map<string, typeof layoutTasks>();
+      for (const p of layerProjectsRef.current) tasksByProject.set(p.id, []);
+      for (const lt of layoutTasks) {
+        const pid = taskProjectMapRef.current.get(lt.id);
+        if (!pid) continue;
+        tasksByProject.get(pid)?.push(lt);
+      }
+      const { positions: raw } = layoutAllNodesByProject(
+        tasksByProject,
+        layerProjectsRef.current.map((p) => p.id),
+        { x: CX, y: CY },
+      );
+      const oriented = reorientLayout(raw, "right", growRef.current, CX, CY);
+      projectRegionsRef.current = computeRegionsFromPositions(
+        oriented,
+        taskProjectMapRef.current,
+        layerProjectsRef.current,
+      );
+      return oriented;
+    }
+    projectRegionsRef.current = [];
+    const raw = layoutAllNodes(layoutTasks, { x: CX, y: CY });
+    return reorientLayout(raw, "right", growRef.current, CX, CY);
+  };
+
+  const allTasksRef = useRef(allTasks);
+  allTasksRef.current = allTasks;
+  const cardLayersRef = useRef(new Map<string, number>());
+  const depthActiveRef = useRef(false);
+  const sceneSubgroupsRef = useRef(sceneSubgroups);
+  sceneSubgroupsRef.current = sceneSubgroups;
+
+  useEffect(() => {
+    const ids = nodeIdSig ? nodeIdSig.split(",") : [];
+    const seed = seedRef.current();
+    setProjectRegions(
+      layeredAllModeRef.current ? [...projectRegionsRef.current] : [],
+    );
+    const tasks = allTasksRef.current;
+    const subs = sceneSubgroupsRef.current;
+
+    const placedOf = (id: string) => {
+      if (id.startsWith("g:")) {
+        const g = subs.find((s) => `g:${s.id}` === id);
+        if (g?.graphX != null && g.graphY != null) return { x: g.graphX, y: g.graphY };
+      } else if (useTaskPinsRef.current) {
+        const t = tasks.find((task) => task.id === id);
+        if (t?.graphX != null && t.graphY != null) return { x: t.graphX, y: t.graphY };
+      }
+      return seed.get(id) ?? { x: CX, y: CY };
+    };
+
+    if (!isForce) {
+      simRunningRef.current = false;
+      setSimRunning(false);
+      bodiesRef.current.clear();
+      pinnedRef.current.clear();
+      const drawn = new Map<string, { x: number; y: number }>();
+      for (const id of ids) drawn.set(id, placedOf(id));
+      algoPosRef.current = seed;
+      setAlgoPos(seed);
+      setLivePos(drawn);
+      setAllNodesPos(drawn);
+      sceneSpaceRef.current = sceneSpace;
+      return;
+    }
+
+    const bodies = bodiesRef.current;
+    const pinned = pinnedRef.current;
+    const idSet = new Set(ids);
+
+    if (sceneSpaceRef.current !== sceneSpace) {
+      bodies.clear();
+      pinned.clear();
+      sceneSpaceRef.current = sceneSpace;
+    }
+
+    for (const id of [...bodies.keys()]) {
+      if (!idSet.has(id)) bodies.delete(id);
+    }
+
+    for (const id of ids) {
+      if (bodies.has(id)) continue;
+      const p = placedOf(id);
+      let pin = false;
+      if (id.startsWith("g:")) {
+        const g = subs.find((s) => `g:${s.id}` === id);
+        if (g?.graphX != null && g.graphY != null) pin = true;
+      } else if (useTaskPinsRef.current) {
+        const t = tasks.find((task) => task.id === id);
+        if (t?.graphX != null && t.graphY != null) pin = true;
+      }
+      bodies.set(id, { id, x: p.x, y: p.y, vx: 0, vy: 0 });
+      if (pin) pinned.add(id);
+    }
+
+    const reduce =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    runQuietTicksByPads(
+      bodies,
+      forceEdgesRef.current,
+      pinned,
+      CX,
+      CY,
+      reduce ? 160 : 70,
+      forceParamsRef.current,
+      growRef.current,
+      scratchRef.current,
+      edgeSigRef.current,
+      projectRegionsRef.current,
+      taskProjectMapRef.current,
+    );
+    clampAllBodies(bodies, taskProjectMapRef.current, projectRegionsRef.current);
+    algoPosRef.current = snapshotBodies(bodies);
+    setAlgoPos(algoPosRef.current);
+    setLivePos(snapshotBodies(bodies));
+    setAllNodesPos(snapshotBodies(bodies));
+    quietFrames.current = 0;
+    simRunningRef.current = true;
+    setSimRunning(true);
+  }, [nodeIdSig, edgeSig, layoutTick, allLayoutGen, egoTaskId, isForce, sceneSpace]);
+
+  useEffect(() => {
+    if (!isForce) return;
+    quietFrames.current = 0;
+    simRunningRef.current = true;
+    setSimRunning(true);
+  }, [graphGrow, isForce, edgeSig]);
+
+  const depthOfForPaint = () =>
+    depthActiveRef.current
+      ? (id: string) => {
+          const task = allTasksRef.current.find((t) => t.id === id);
+          if (!task) return { scale: 1, ty: 0 };
+          const cl = cardLayersRef.current.get(task.id) ?? 0;
+          return { scale: 1 - 0.02 * cl, ty: cl * 2 };
+        }
+      : undefined;
+
+  const paintNow = useCallback(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    if (
+      paintCacheRef.current.svg !== svg ||
+      paintCacheRef.current.nodes.length === 0
+    ) {
+      paintCacheRef.current = rebuildPaintCache(svg);
+    }
+    paintForceSvg(paintCacheRef.current, bodiesRef.current, depthOfForPaint());
+  }, []);
+
+  const wakeSim = useCallback(() => {
+    quietFrames.current = 0;
+    if (simRunningRef.current) return;
+    simRunningRef.current = true;
+    setSimRunning(true);
+  }, []);
+
+  useEffect(() => {
+    if (!active || !simRunning || !isForce) return;
+    let raf = 0;
+    const loop = () => {
+      // Skip force work while zoom/pan/pinch so camera rAF isn't competing.
+      if (cameraGesturingRef.current) {
+        raf = requestAnimationFrame(loop);
+        return;
+      }
+      const dragId = dragNode.current?.id;
+      if (dragId) pinnedRef.current.add(dragId);
+      const energy = stepForcesByPads(
+        bodiesRef.current,
+        forceEdgesRef.current,
+        pinnedRef.current,
+        CX,
+        CY,
+        forceParamsRef.current,
+        growRef.current,
+        scratchRef.current,
+        edgeSigRef.current,
+        projectRegionsRef.current,
+        taskProjectMapRef.current,
+      );
+      clampAllBodies(
+        bodiesRef.current,
+        taskProjectMapRef.current,
+        projectRegionsRef.current,
+      );
+      paintNow();
+      const asleep = energy < FORCE_SLEEP_ENERGY && !dragNode.current;
+      if (asleep) {
+        quietFrames.current += 1;
+        if (quietFrames.current >= FORCE_SLEEP_FRAMES) {
+          simRunningRef.current = false;
+          // Fixed-point collapse: snap bodies to ints, rewrite existing pins as ints.
+          const snap = new Map<string, { x: number; y: number }>();
+          for (const b of bodiesRef.current.values()) {
+            b.x = snapInt(b.x);
+            b.y = snapInt(b.y);
+            b.vx = 0;
+            b.vy = 0;
+            snap.set(b.id, { x: b.x, y: b.y });
+          }
+          for (const id of pinnedRef.current) {
+            const p = snap.get(id);
+            if (!p) continue;
+            if (id.startsWith("g:")) {
+              setGroupGraphPos(id.slice(2), p.x, p.y);
+            } else if (useTaskPinsRef.current) {
+              setTaskGraphPos(id, p.x, p.y);
+            }
+          }
+          algoPosRef.current = snap;
+          setLivePos(snap);
+          if (allMode) setAllNodesPos(snap);
+          paintNow();
+          setSimRunning(false);
+          return;
+        }
+      } else {
+        quietFrames.current = 0;
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [
+    active,
+    simRunning,
+    isForce,
+    allMode,
+    paintNow,
+    setTaskGraphPos,
+    setGroupGraphPos,
+  ]);
+
+  const unlockNode = useCallback(
+    (id: string) => {
+      pinnedRef.current.delete(id);
+      if (id.startsWith("g:")) setGroupGraphPos(id.slice(2), null, null);
+      else setTaskGraphPos(id, null, null);
+      const body = bodiesRef.current.get(id);
+      if (body) {
+        body.vx = 0;
+        body.vy = 0;
+      }
+      setPinRev((n) => n + 1);
+      wakeSim();
+    },
+    [setGroupGraphPos, setTaskGraphPos, wakeSim],
+  );
+
+  const graphPosSig = useMemo(() => {
+    const parts: string[] = [];
+    for (const t of sceneTasks) {
+      if (t.graphX != null && t.graphY != null) {
+        parts.push(`${t.id}:${t.graphX},${t.graphY}`);
+      }
+    }
+    for (const g of sceneSubgroups) {
+      if (g.graphX != null && g.graphY != null) {
+        parts.push(`g:${g.id}:${g.graphX},${g.graphY}`);
+      }
+    }
+    return parts.join("|");
+  }, [sceneTasks, sceneSubgroups]);
+
+  useEffect(() => {
+    const dragId = dragNode.current?.id;
+    const tasks = allTasksRef.current;
+    const subs = sceneSubgroupsRef.current;
+    const pinned = pinnedRef.current;
+    const want = new Set<string>();
+    let moved = false;
+    if (useTaskPins) {
+      for (const t of tasks) {
+        if (!sceneTasks.some((s) => s.id === t.id)) continue;
+        if (t.graphX == null || t.graphY == null) continue;
+        want.add(t.id);
+        const b = bodiesRef.current.get(t.id);
+        if (b && dragId !== t.id && (b.x !== t.graphX || b.y !== t.graphY)) {
+          b.x = t.graphX;
+          b.y = t.graphY;
+          b.vx = 0;
+          b.vy = 0;
+          moved = true;
+        }
+      }
+    }
+    for (const g of subs) {
+      if (g.graphX == null || g.graphY == null) continue;
+      const id = `g:${g.id}`;
+      want.add(id);
+      const b = bodiesRef.current.get(id);
+      if (b && dragId !== id && (b.x !== g.graphX || b.y !== g.graphY)) {
+        b.x = g.graphX;
+        b.y = g.graphY;
+        b.vx = 0;
+        b.vy = 0;
+        moved = true;
+      }
+    }
+    if (dragId) want.add(dragId);
+    pinned.clear();
+    for (const id of want) pinned.add(id);
+    if (moved) {
+      paintNow();
+    }
+    setPinRev((n) => n + 1);
+    if (moved && isForce) {
+      quietFrames.current = 0;
+      simRunningRef.current = true;
+      setSimRunning(true);
+    }
+  }, [graphPosSig, sceneTasks, allMode, isForce, useTaskPins]);
+
+  const relayout = useCallback(() => {
+    pinnedRef.current.clear();
+    bodiesRef.current.clear();
+    settledKey.current = "";
+    if (useTaskPins) {
+      for (const t of sceneTasks) {
+        if (t.graphX != null || t.graphY != null) {
+          updateTask(t.id, { graphX: null, graphY: null });
+        }
+      }
+    }
+    for (const g of sceneSubgroups) {
+      if (g.graphX != null || g.graphY != null) {
+        updateGroup(g.id, { graphX: null, graphY: null });
+      }
+    }
+    setLivePos(new Map());
+    if (showAll && !egoTaskId) setAllLayoutGen((n) => n + 1);
+    else setLayoutTick((n) => n + 1);
+  }, [
+    showAll,
+    egoTaskId,
+    sceneTasks,
+    sceneSubgroups,
+    updateTask,
+    updateGroup,
+    useTaskPins,
+  ]);
+
+  const jostle = useCallback(() => {
+    const { kick, dir } = jostleParamsRef.current;
+    const n = jostleBodiesByPads(
+      bodiesRef.current,
+      pinnedRef.current,
+      kick,
+      dir,
+      forceEdgesRef.current,
+      projectRegionsRef.current,
+      taskProjectMapRef.current,
+    );
+    if (n === 0) return;
+    clampAllBodies(
+      bodiesRef.current,
+      taskProjectMapRef.current,
+      projectRegionsRef.current,
+    );
+    paintNow();
+    wakeSim();
+  }, [wakeSim, paintNow]);
+
+  const enterAllNodes = () => {
+    setEgoTaskId(null);
+    setShowAll(true);
+    settledKey.current = "";
+    setLivePos(new Map());
+    dragNode.current = null;
+    setAllLayoutGen((n) => n + 1);
+  };
+
+  const exitAllNodes = () => {
+    setShowAll(false);
+    setLivePos(new Map());
+    dragNode.current = null;
+  };
+
+  const enterGroupLayer = useCallback(
+    (groupId: string) => {
+      setShowAll(false);
+      setEgoTaskId(null);
+      setScopeGroupId(groupId);
+      settledKey.current = "";
+      dragNode.current = null;
+      setLivePos(new Map());
+      setLayoutTick((n) => n + 1);
+    },
+    [setEgoTaskId, setScopeGroupId, setShowAll],
+  );
+
+  const findHits = useMemo(() => {
+    const q = findQ.trim().toLowerCase();
+    if (!q) return [] as { id: string; label: string; project?: string }[];
+    const projectName = (pid: string) =>
+      layerProjects.length > 1
+        ? layerProjects.find((p) => p.id === pid)?.name
+        : undefined;
+    const out: { id: string; label: string; project?: string }[] = [];
+    const seen = new Set<string>();
+    const add = (id: string, label: string, pid?: string) => {
+      if (seen.has(id) || !label.toLowerCase().includes(q)) return;
+      seen.add(id);
+      out.push({
+        id,
+        label,
+        project: pid ? projectName(pid) : undefined,
+      });
+    };
+    if (egoCenter) {
+      add(egoCenter.id, egoCenter.name, egoCenter.projectId);
+      for (const t of [...egoDeps, ...egoDependents])
+        add(t.id, t.name, t.projectId);
+    } else {
+      for (const t of sceneTasks) add(t.id, t.name, t.projectId);
+      for (const g of sceneSubgroups) add(`g:${g.id}`, g.name, g.projectId);
+    }
+    out.sort((a, b) => {
+      const al = a.label.toLowerCase();
+      const bl = b.label.toLowerCase();
+      return Number(bl.startsWith(q)) - Number(al.startsWith(q)) || al.localeCompare(bl);
+    });
+    return out.slice(0, 12);
+  }, [
+    findQ,
+    sceneTasks,
+    sceneSubgroups,
+    egoCenter,
+    egoDeps,
+    egoDependents,
+    layerProjects,
+  ]);
+
+  const jumpToNode = useCallback((id: string) => {
+    const p = bodiesRef.current.get(id);
+    if (p) {
+      const s = scaleRef.current;
+      const next = {
+        x: size.w / 2 - p.x * s,
+        y: size.h / 2 - p.y * s,
+      };
+      panRef.current = next;
+      flushCamera();
+    }
+    setFindId(id);
+    setFindOpen(false);
+    setFindQ("");
+    setFindHi(0);
+  }, [size.w, size.h, flushCamera]);
+
+  useEffect(() => {
+    if (!findId) return;
+    const t = window.setTimeout(() => setFindId(null), 2000);
+    return () => window.clearTimeout(t);
+  }, [findId]);
+
+  useEffect(() => {
+    const close = (e: MouseEvent) => {
+      if (!findWrapRef.current?.contains(e.target as Node)) setFindOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, []);
+
+  const sceneKey = egoTaskId
+    ? `ego:${egoTaskId}`
+    : allMode
+      ? `all:${allLayoutGen}`
+      : `layer:${activeGroupId}:${layoutTick}`;
+
+  const fadedIds = useMemo(() => graphFadedIds(allTasks), [allTasks]);
+
+  const cardLayers = useMemo(
+    () => (depthActive ? computeCardLayers(allTasks) : new Map<string, number>()),
+    [depthActive, allTasks],
+  );
+  const maxWave = useMemo(() => maxCardLayer(cardLayers), [cardLayers]);
+  cardLayersRef.current = cardLayers;
+  depthActiveRef.current = depthActive;
+
+  useEffect(() => {
+    if (!depthActive) return;
+    if (graphViewLayer > maxWave) {
+      updateSettings({ graphViewLayer: maxWave });
+    }
+  }, [depthActive, graphViewLayer, maxWave, updateSettings]);
+
+  // Effective headroom at current Z (opacity clamp).
+  const reachBackMax = Math.max(0, graphViewLayer);
+  const reachAheadMax = Math.max(0, maxWave - graphViewLayer);
+  // How high you may *set* desired (preset even at Z=0) — full stack height.
+  const reachBackSetMax = Math.max(0, maxWave);
+  const reachAheadSetMax = Math.max(0, maxWave);
+  // Desired ↑ defaults to set-max (maxWave). Stored DEPTH_REACH_SET_MAX
+  // means "stay pinned to max" as the stack grows.
+  const rawBack = Number(graphDepthReachBack);
+  const reachBackDesired = Math.max(
+    0,
+    Math.min(
+      reachBackSetMax,
+      !Number.isFinite(rawBack) || rawBack >= DEPTH_REACH_SET_MAX
+        ? reachBackSetMax
+        : Math.round(rawBack),
+    ),
+  );
+  const reachAheadDesired = Math.max(
+    0,
+    Math.min(reachAheadSetMax, Number(graphDepthReachAhead) || 0),
+  );
+  // −n = how much desired is clipped by current headroom.
+  const reachBackCut = Math.max(0, reachBackDesired - reachBackMax);
+  const reachAheadCut = Math.max(0, reachAheadDesired - reachAheadMax);
+  const reachBack = reachBackDesired - reachBackCut; // effective
+  const reachAhead = reachAheadDesired - reachAheadCut;
+
+  // Live depth knobs for wheel bursts — step from pending, not stale store.
+  const depthLiveRef = useRef({
+    viewLayer: graphViewLayer,
+    reachBackDesired,
+    reachAheadDesired,
+    reachBackMax,
+    reachAheadMax,
+    reachBackSetMax,
+    reachAheadSetMax,
+    maxWave,
+  });
+  const depthPendingRef = useRef<{
+    graphViewLayer?: number;
+    graphDepthReachBack?: number;
+    graphDepthReachAhead?: number;
+  } | null>(null);
+  const depthRafRef = useRef(0);
+  {
+    const pending = depthPendingRef.current;
+    const live = depthLiveRef.current;
+    live.reachBackMax = reachBackMax;
+    live.reachAheadMax = reachAheadMax;
+    live.reachBackSetMax = reachBackSetMax;
+    live.reachAheadSetMax = reachAheadSetMax;
+    live.maxWave = maxWave;
+    if (!pending) {
+      live.viewLayer = graphViewLayer;
+      live.reachBackDesired = reachBackDesired;
+      live.reachAheadDesired = reachAheadDesired;
+    }
+  }
+  const scheduleDepthSettings = useCallback(
+    (partial: {
+      graphViewLayer?: number;
+      graphDepthReachBack?: number;
+      graphDepthReachAhead?: number;
+    }) => {
+      depthPendingRef.current = { ...depthPendingRef.current, ...partial };
+      if (depthRafRef.current) return;
+      depthRafRef.current = requestAnimationFrame(() => {
+        depthRafRef.current = 0;
+        const pending = depthPendingRef.current;
+        depthPendingRef.current = null;
+        if (pending && Object.keys(pending).length) updateSettings(pending);
+      });
+    },
+    [updateSettings],
+  );
+  useEffect(
+    () => () => {
+      if (depthRafRef.current) cancelAnimationFrame(depthRafRef.current);
+      const pending = depthPendingRef.current;
+      depthPendingRef.current = null;
+      if (pending && Object.keys(pending).length) updateSettings(pending);
+    },
+    [updateSettings],
+  );
+
+  const depthOpacityOf = useCallback(
+    (task: Task | null | undefined) => {
+      if (!depthActive || !task) return 1;
+      const layer = cardLayers.get(task.id) ?? 0;
+      return graphDepthOpacity(
+        layer,
+        graphViewLayer,
+        maxWave,
+        reachBack,
+        reachAhead,
+      );
+    },
+    [
+      depthActive,
+      cardLayers,
+      graphViewLayer,
+      reachBack,
+      reachAhead,
+      maxWave,
+    ],
+  );
+
+  useEffect(() => {
+    if (!depthActive || !isForce) return;
+    paintNow();
+  }, [
+    depthActive,
+    isForce,
+    graphViewLayer,
+    reachBack,
+    reachAhead,
+    cardLayers,
+    paintNow,
+  ]);
+
+  const tintByProjectId = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const p of allProjects) m.set(p.id, projectColor(p, layerFolders));
+    return m;
+  }, [allProjects, layerFolders]);
+
+  const { nodes, edges } = useMemo(() => {
+    const posOf = (id: string) => {
+      const body = bodiesRef.current.get(id);
+      if (body) return { x: body.x, y: body.y };
+      return livePos.get(id) ?? { x: CX, y: CY };
+    };
+    const tintOf = (projectId: string | null | undefined) =>
+      (projectId && tintByProjectId.get(projectId)) || null;
+    try {
+      if (egoCenter) {
+        const ns: DrawNode[] = [];
+        const p0 = posOf(egoCenter.id);
+        ns.push({
+          id: egoCenter.id,
+          x: p0.x,
+          y: p0.y,
+          task: egoCenter,
+          group: null,
+          kind: "center",
+          label: egoCenter.name,
+          badgeColor: groupColor(egoCenter.groupId, groups),
+          projectTint: tintOf(egoCenter.projectId),
+          pinned: pinnedRef.current.has(egoCenter.id),
+        });
+        for (const t of [...egoDeps, ...egoDependents]) {
+          if (t.id === egoCenter.id) continue;
+          const p = posOf(t.id);
+          ns.push({
+            id: t.id,
+            x: p.x,
+            y: p.y,
+            task: t,
+            group: null,
+            kind: "task",
+            label: t.name,
+            badgeColor: groupColor(t.groupId, groups),
+            projectTint: tintOf(t.projectId),
+            pinned: pinnedRef.current.has(t.id),
+          });
+        }
+        const es: Edge[] = forceEdges.map((e) => ({
+          from: e.from,
+          to: e.to,
+          kind: e.kind,
+        }));
+        return { nodes: dedupe(ns), edges: es };
+      }
+
+      const ns: DrawNode[] = [];
+      for (const t of sceneTasks) {
+        const p = posOf(t.id);
+        ns.push({
+          id: t.id,
+          x: p.x,
+          y: p.y,
+          task: t,
+          group: null,
+          kind: "task",
+          label: t.name,
+          badgeColor: groupColor(t.groupId, groups),
+          projectTint: tintOf(t.projectId),
+          pinned: pinnedRef.current.has(t.id),
+        });
+      }
+      for (const g of sceneSubgroups) {
+        const sid = `g:${g.id}`;
+        const p = posOf(sid);
+        ns.push({
+          id: sid,
+          x: p.x,
+          y: p.y,
+          task: null,
+          group: g,
+          kind: "subgroup",
+          label: g.name,
+          badgeColor: groupColor(g.id, groups),
+          projectTint: tintOf(g.projectId),
+          pinned: pinnedRef.current.has(sid),
+        });
+      }
+      const es: Edge[] = forceEdges.map((e) => ({
+        from: e.from,
+        to: e.to,
+        kind: e.kind,
+      }));
+      return { nodes: dedupe(ns), edges: es };
+    } catch {
+      return { nodes: [] as DrawNode[], edges: [] as Edge[] };
+    }
+  }, [
+    egoCenter,
+    egoDeps,
+    egoDependents,
+    sceneTasks,
+    sceneSubgroups,
+    livePos,
+    groups,
+    pinRev,
+    forceEdges,
+    tintByProjectId,
+  ]);
+
+  const toggleHiddenGroup = useCallback((groupId: string) => {
+    setHiddenGroupIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupId)) next.delete(groupId);
+      else next.add(groupId);
+      return next;
+    });
+  }, []);
+
+  const legendRows = useMemo(() => {
+    const ids = new Set<string>();
+    for (const t of sceneTasks) {
+      if (t.groupId) ids.add(t.groupId);
+    }
+    for (const g of sceneSubgroups) ids.add(g.id);
+    if (egoCenter?.groupId) ids.add(egoCenter.groupId);
+    for (const t of egoDeps) {
+      if (t.groupId) ids.add(t.groupId);
+    }
+    for (const t of egoDependents) {
+      if (t.groupId) ids.add(t.groupId);
+    }
+    return buildLegendRows(ids, groups);
+  }, [
+    sceneTasks,
+    sceneSubgroups,
+    egoCenter,
+    egoDeps,
+    egoDependents,
+    groups,
+  ]);
+
+  const isEffectivelyHidden = useCallback(
+    (groupId: string) => {
+      if (hiddenGroupIds.size === 0) return false;
+      const path = groupPath(groups, groupId);
+      return path.some((g) => hiddenGroupIds.has(g.id));
+    },
+    [groups, hiddenGroupIds],
+  );
+
+  const visibleNodes = useMemo(() => {
+    if (hiddenGroupIds.size === 0) return nodes;
+    return nodes.filter((n) => {
+      if (n.task?.groupId) return !isEffectivelyHidden(n.task.groupId);
+      if (n.group) return !isEffectivelyHidden(n.group.id);
+      return true;
+    });
+  }, [nodes, hiddenGroupIds, isEffectivelyHidden]);
+
+  const visibleNodeIds = useMemo(() => {
+    const s = new Set<string>();
+    for (const n of visibleNodes) s.add(n.id);
+    return s;
+  }, [visibleNodes]);
+
+  const visibleEdges = useMemo(() => {
+    if (hiddenGroupIds.size === 0) return edges;
+    return edges.filter(
+      (e) => visibleNodeIds.has(e.from) && visibleNodeIds.has(e.to),
+    );
+  }, [edges, visibleNodeIds, hiddenGroupIds]);
+
+  const nodeById = useMemo(() => {
+    const m = new Map<string, DrawNode>();
+    for (const n of visibleNodes) m.set(n.id, n);
+    return m;
+  }, [visibleNodes]);
+  const nodesRef = useRef(visibleNodes);
+  nodesRef.current = visibleNodes;
+
+  // Force paint caches live DOM handles. Hide/unhide remounts SVG nodes, so
+  // rebuild whenever the visible set changes (not only full scene nodeIdSig).
+  const visiblePaintSig = useMemo(() => {
+    const n = visibleNodes.map((v) => v.id).join(",");
+    const e = visibleEdges.map((v) => `${v.from}>${v.to}`).join(",");
+    return `${n}|${e}`;
+  }, [visibleNodes, visibleEdges]);
+
+  useLayoutEffect(() => {
+    if (isForce) {
+      paintCacheRef.current = rebuildPaintCache(svgRef.current);
+      paintForceSvg(paintCacheRef.current, bodiesRef.current, depthOfForPaint());
+    }
+    flushCamera();
+  }, [
+    isForce,
+    nodeIdSig,
+    edgeSig,
+    visiblePaintSig,
+    allLayoutGen,
+    showEdges,
+    layoutTick,
+    depthActive,
+    graphViewLayer,
+    reachBack,
+    reachAhead,
+    flushCamera,
+  ]);
+
+  useEffect(() => {
+    dragNode.current = null;
+  }, [activeGroupId, egoTaskId, allMode]);
+
+  const didFitZoom = useRef(false);
+  useEffect(() => {
+    if (size.w < 2 || size.h < 2 || !visibleNodes.length) return;
+    if (didFitZoom.current) return;
+    const b = nodesWorldBounds(visibleNodes, 80);
+    const bw = Math.max(1, b.maxX - b.minX);
+    const bh = Math.max(1, b.maxY - b.minY);
+    const midX = (b.minX + b.maxX) / 2;
+    const midY = (b.minY + b.maxY) / 2;
+    const fitScale = Math.min(
+      SCALE_MAX,
+      Math.max(SCALE_MIN, Math.min((size.w * 0.92) / bw, (size.h * 0.92) / bh)),
+    );
+    didFitZoom.current = true;
+    scaleRef.current = fitScale;
+    panRef.current = {
+      x: size.w / 2 - midX * fitScale,
+      y: size.h / 2 - midY * fitScale,
+    };
+    flushCamera();
+  }, [size.w, size.h, visibleNodes.length, flushCamera, visibleNodes]);
+
+  const hopGroup = useCallback(
+    (dir: -1 | 1) => {
+      if (!rootGroups.length) return;
+      const currentRoot = breadcrumb[0]?.id ?? activeGroupId;
+      const i = Math.max(
+        0,
+        rootGroups.findIndex((g) => g.id === currentRoot),
+      );
+      const next = rootGroups[(i + dir + rootGroups.length) % rootGroups.length];
+      setScopeGroupId(next.id);
+      setEgoTaskId(null);
+    },
+    [rootGroups, breadcrumb, activeGroupId, setScopeGroupId, setEgoTaskId],
+  );
+
+  const zoomTo = useCallback((next: number, origin?: { x: number; y: number }) => {
+    let cx: number;
+    let cy: number;
+    if (origin) {
+      cx = origin.x;
+      cy = origin.y;
+    } else {
+      const rect = containerRectRef.current;
+      cx = rect.width > 0 ? rect.width / 2 : size.w / 2;
+      cy = rect.height > 0 ? rect.height / 2 : size.h / 2;
+    }
+    const clamped = Math.min(SCALE_MAX, Math.max(SCALE_MIN, next));
+    const prev = scaleRef.current || 1;
+    if (Math.abs(clamped - prev) < 1e-6) return;
+    const wx = (cx - panRef.current.x) / prev;
+    const wy = (cy - panRef.current.y) / prev;
+    const pan = { x: cx - wx * clamped, y: cy - wy * clamped };
+    scaleRef.current = clamped;
+    panRef.current = pan;
+    applyCamera();
+  }, [size.w, size.h, applyCamera]);
+
+  const localPoint = (clientX: number, clientY: number) => {
+    const rect = containerRectRef.current;
+    return {
+      x: clientX - rect.left,
+      y: clientY - rect.top,
+    };
+  };
+
+  const clientToWorld = (clientX: number, clientY: number) => {
+    const rect = containerRectRef.current;
+    const s = scaleRef.current || 1;
+    return {
+      x: (clientX - rect.left - panRef.current.x) / s,
+      y: (clientY - rect.top - panRef.current.y) / s,
+    };
+  };
+
+  const applyMarqueeHits = () => {
+    const m = marqueeRef.current;
+    if (!m) return;
+    const x = Math.min(m.x0, m.x1);
+    const y = Math.min(m.y0, m.y1);
+    const w = Math.abs(m.x1 - m.x0);
+    const h = Math.abs(m.y1 - m.y0);
+    setMarqueeBox({ x, y, w, h });
+    if (!m.moved) return;
+    for (const n of nodesRef.current) {
+      if (!n.task) continue;
+      const p = bodiesRef.current.get(n.id) ?? n;
+      if (
+        rectsOverlap(
+          p.x - NODE_W / 2,
+          p.y - NODE_H / 2,
+          NODE_W,
+          NODE_H,
+          x,
+          y,
+          w,
+          h,
+        )
+      ) {
+        m.hit.add(n.id);
+      }
+    }
+    selectTasks([...new Set([...m.base, ...m.hit])]);
+  };
+
+  const beginMarquee = (e: React.PointerEvent, seedId: string | null) => {
+    e.preventDefault();
+    killSelection();
+    dragPan.current = null;
+    dragNode.current = null;
+    const p = clientToWorld(e.clientX, e.clientY);
+    marqueeRef.current = {
+      x0: p.x,
+      y0: p.y,
+      x1: p.x,
+      y1: p.y,
+      base: [...selectedIdsRef.current],
+      hit: new Set(),
+      seedId,
+      moved: false,
+    };
+    setMarqueeBox({ x: p.x, y: p.y, w: 0, h: 0 });
+    try {
+      containerRef.current?.setPointerCapture?.(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const onBgPointerDown = (e: React.PointerEvent) => {
+    // Always drop wheel-routing held refs on click (unstick). Marquee uses e.ctrlKey.
+    altHeldRef.current = false;
+    ctrlHeldRef.current = false;
+    if (altHeld) setAltHeld(false);
+    if (ctrlHeld) setCtrlHeld(false);
+    refreshContainerRect();
+
+    if (e.button !== 0 && e.pointerType !== "touch") return;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointersRef.current.size >= 2) {
+      e.preventDefault();
+      dragPan.current = null;
+      dragNode.current = null;
+      marqueeRef.current = null;
+      setMarqueeBox(null);
+      const pts = [...pointersRef.current.values()];
+      const dx = pts[0]!.x - pts[1]!.x;
+      const dy = pts[0]!.y - pts[1]!.y;
+      const mid = localPoint(
+        (pts[0]!.x + pts[1]!.x) / 2,
+        (pts[0]!.y + pts[1]!.y) / 2,
+      );
+      pinchRef.current = {
+        dist: Math.max(8, Math.hypot(dx, dy)),
+        scale: scaleRef.current,
+        panX: panRef.current.x,
+        panY: panRef.current.y,
+        midX: mid.x,
+        midY: mid.y,
+      };
+      beginCameraGesture();
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || ctrlHeld) {
+      beginMarquee(e, null);
+      return;
+    }
+    e.preventDefault();
+    killSelection();
+    beginCameraGesture();
+    dragPan.current = {
+      x: panRef.current.x,
+      y: panRef.current.y,
+      px: e.clientX,
+      py: e.clientY,
+    };
+    try {
+      (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const onNodePointerMove = (e: React.PointerEvent) => {
+    const drag = dragNode.current;
+    if (!drag) return;
+    e.preventDefault();
+    killSelection();
+    const s = scaleRef.current || 1;
+    const dx = (e.clientX - drag.startX) / s;
+    const dy = (e.clientY - drag.startY) / s;
+    if (Math.hypot(dx, dy) > 2) drag.moved = true;
+    const x = drag.origX + dx;
+    const y = drag.origY + dy;
+    const id = drag.id;
+    const body = bodiesRef.current.get(id);
+    if (body) {
+      body.x = x;
+      body.y = y;
+      clampBodyToRegion(
+        body,
+        taskProjectMapRef.current.get(id),
+        projectRegionsRef.current,
+      );
+      body.vx = 0;
+      body.vy = 0;
+    }
+    paintNow();
+  };
+
+  const onNodePointerUp = (e: React.PointerEvent) => {
+    const drag = dragNode.current;
+    if (!drag) return;
+    const s = scaleRef.current || 1;
+    const dx = (e.clientX - drag.startX) / s;
+    const dy = (e.clientY - drag.startY) / s;
+    const x = drag.origX + dx;
+    const y = drag.origY + dy;
+    const id = drag.id;
+    const moved = drag.moved || Math.hypot(dx, dy) > 2;
+    dragNode.current = null;
+    const persistPin = (px: number, py: number) => {
+      const ix = snapInt(px);
+      const iy = snapInt(py);
+      pinnedRef.current.add(id);
+      const body = bodiesRef.current.get(id);
+      if (body) {
+        body.x = ix;
+        body.y = iy;
+      }
+      if (id.startsWith("g:")) setGroupGraphPos(id.slice(2), ix, iy);
+      else if (useTaskPinsRef.current) setTaskGraphPos(id, ix, iy);
+    };
+    const alt = e.altKey || altHeld;
+    if (!moved && id && alt) {
+      if (drag.wasPinned) unlockNode(id);
+      else {
+        persistPin(drag.origX, drag.origY);
+        setPinRev((n) => n + 1);
+        wakeSim();
+      }
+      return;
+    }
+    if (moved && id) {
+      const body = bodiesRef.current.get(id);
+      let px = x;
+      let py = y;
+      if (body) {
+        body.x = x;
+        body.y = y;
+        clampBodyToRegion(
+          body,
+          taskProjectMapRef.current.get(id),
+          projectRegionsRef.current,
+        );
+        px = body.x;
+        py = body.y;
+        body.vx = 0;
+        body.vy = 0;
+      }
+      if (lockOnMoveRef.current && (useTaskPinsRef.current || id.startsWith("g:"))) {
+        persistPin(px, py);
+      } else if (drag.wasPinned) {
+        persistPin(px, py);
+      } else {
+        if (id && !drag.wasPinned) pinnedRef.current.delete(id);
+      }
+      if (allMode) {
+        setAllNodesPos((prev) => {
+          const next = new Map(prev);
+          next.set(id, { x: px, y: py });
+          return next;
+        });
+      }
+      setLivePos((prev) => {
+        const next = new Map(prev);
+        next.set(id, { x: px, y: py });
+        return next;
+      });
+      paintNow();
+      setPinRev((n) => n + 1);
+      wakeSim();
+    } else {
+      if (id && !drag.wasPinned) pinnedRef.current.delete(id);
+      if (id.startsWith("g:")) {
+        enterGroupLayer(id.slice(2));
+      } else if (id) {
+        if (e.ctrlKey || e.metaKey) toggleTaskSelection(id);
+        else selectTask(id);
+      }
+    }
+  };
+
+  const onBgPointerMove = (e: React.PointerEvent) => {
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (pinchRef.current && pointersRef.current.size >= 2) {
+      e.preventDefault();
+      killSelection();
+      const pts = [...pointersRef.current.values()];
+      const dx = pts[0]!.x - pts[1]!.x;
+      const dy = pts[0]!.y - pts[1]!.y;
+      const dist = Math.max(8, Math.hypot(dx, dy));
+      const mid = localPoint(
+        (pts[0]!.x + pts[1]!.x) / 2,
+        (pts[0]!.y + pts[1]!.y) / 2,
+      );
+      const factor = dist / pinchRef.current.dist;
+      zoomTo(pinchRef.current.scale * factor, mid);
+      return;
+    }
+    if (marqueeRef.current) {
+      e.preventDefault();
+      killSelection();
+      const p = clientToWorld(e.clientX, e.clientY);
+      const m = marqueeRef.current;
+      m.x1 = p.x;
+      m.y1 = p.y;
+      if (Math.hypot(m.x1 - m.x0, m.y1 - m.y0) > 4) m.moved = true;
+      applyMarqueeHits();
+      return;
+    }
+    if (dragNode.current) {
+      onNodePointerMove(e);
+      return;
+    }
+    const d = dragPan.current;
+    if (!d) return;
+    e.preventDefault();
+    killSelection();
+    const next = { x: d.x + (e.clientX - d.px), y: d.y + (e.clientY - d.py) };
+    panRef.current = next;
+    applyCamera();
+  };
+
+  const onBgPointerUp = (e: React.PointerEvent) => {
+    pointersRef.current.delete(e.pointerId);
+    if (pinchRef.current) {
+      if (pointersRef.current.size < 2) {
+        pinchRef.current = null;
+        flushCamera();
+        endCameraGestureNow();
+      }
+      return;
+    }
+    if (marqueeRef.current) {
+      const m = marqueeRef.current;
+      marqueeRef.current = null;
+      setMarqueeBox(null);
+      if (!m.moved && m.seedId && !m.seedId.startsWith("g:")) {
+        toggleTaskSelection(m.seedId);
+      }
+      return;
+    }
+    if (dragNode.current) {
+      onNodePointerUp(e);
+      return;
+    }
+    const d = dragPan.current;
+    dragPan.current = null;
+    if (d) {
+      flushCamera();
+      endCameraGestureNow();
+    }
+    if (d && Math.hypot(e.clientX - d.px, e.clientY - d.py) < 4) {
+      clearTaskSelection();
+    }
+  };
+
+  const onNodePointerDown = (e: React.PointerEvent, n: DrawNode) => {
+    e.stopPropagation();
+    if ((e.ctrlKey || e.metaKey || ctrlHeld) && !e.altKey && !altHeld) {
+      beginMarquee(e, n.task ? n.id : null);
+      return;
+    }
+    e.preventDefault();
+    killSelection();
+    try {
+      (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    const body = bodiesRef.current.get(n.id);
+    dragNode.current = {
+      id: n.id,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: body?.x ?? n.x,
+      origY: body?.y ?? n.y,
+      moved: false,
+      wasPinned: pinnedRef.current.has(n.id),
+    };
+    pinnedRef.current.add(n.id);
+    if (body) {
+      body.vx = 0;
+      body.vy = 0;
+    }
+    wakeSim();
+  };
+
+  const onWheel = (e: React.WheelEvent) => {
+    if (marqueeRef.current) {
+      e.preventDefault();
+      return;
+    }
+    if (e.deltaY === 0 && e.deltaX === 0) return;
+
+    const shift = e.shiftKey;
+    // Hold model (Ctrl ↑ / Alt ↓) — same arm/clear on keydown/keyup/blur.
+    // Never arm from e.ctrlKey (trackpad pinch). Shift cancels both.
+    // Ctrl: also unlatch if wheel says ctrl is up (reliable).
+    // Alt: do NOT unlatch from !e.altKey — on Windows wheel often reports
+    // altKey=false while Alt is still held, which would kill ↓ mid-scroll.
+    // Alt keyup is kept reliable via preventDefault on Alt keydown (no menu steal).
+    if (shift) {
+      if (ctrlHeldRef.current) {
+        ctrlHeldRef.current = false;
+        setCtrlHeld(false);
+      }
+      if (altHeldRef.current) {
+        altHeldRef.current = false;
+        setAltHeld(false);
+      }
+    }
+    if (!e.ctrlKey && !e.metaKey && ctrlHeldRef.current) {
+      ctrlHeldRef.current = false;
+      setCtrlHeld(false);
+    }
+
+    const ctrlDown = ctrlHeldRef.current;
+    const altDown = altHeldRef.current;
+    const reachBackMod = depthActive && ctrlDown && !shift && !altDown;
+    const reachAheadMod = depthActive && altDown && !shift && !ctrlDown;
+    const pinchZoom = (e.ctrlKey || e.metaKey) && !ctrlDown;
+
+    e.preventDefault();
+
+    // 1) Physical Ctrl → ↑ desired. Held Ctrl always consumes scroll (no Z/zoom).
+    if (reachBackMod) {
+      const step = e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0;
+      if (step !== 0) {
+        const live = depthLiveRef.current;
+        const nextBack = Math.max(
+          0,
+          Math.min(live.reachBackSetMax, live.reachBackDesired + step),
+        );
+        if (nextBack !== live.reachBackDesired) {
+          live.reachBackDesired = nextBack;
+          scheduleDepthSettings({
+            graphDepthReachBack:
+              nextBack >= live.reachBackSetMax ? DEPTH_REACH_SET_MAX : nextBack,
+          });
+          flashReachTip(
+            nextBack,
+            live.reachBackMax,
+            live.reachAheadDesired,
+            live.reachAheadMax,
+          );
+        }
+        // At bound: still consume — do not fall through to Z/zoom.
+      }
+      return;
+    }
+    // 2) Physical Alt → ↓ desired. Same: held Alt always consumes scroll.
+    if (reachAheadMod) {
+      const step = e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0;
+      if (step !== 0) {
+        const live = depthLiveRef.current;
+        const nextAhead = Math.max(
+          0,
+          Math.min(live.reachAheadSetMax, live.reachAheadDesired + step),
+        );
+        if (nextAhead !== live.reachAheadDesired) {
+          live.reachAheadDesired = nextAhead;
+          scheduleDepthSettings({ graphDepthReachAhead: nextAhead });
+          flashReachTip(
+            live.reachBackDesired,
+            live.reachBackMax,
+            nextAhead,
+            live.reachAheadMax,
+          );
+        }
+      }
+      return;
+    }
+    // 3) Shift, pinch, or no depth → zoom
+    // Shift+wheel often remaps to deltaX (deltaY=0) on Linux/WebKit/Chromium.
+    if (shift || pinchZoom || !depthActive) {
+      const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
+      const factor = delta > 0 ? 0.92 : delta < 0 ? 1.08 : 1;
+      if (factor !== 1) {
+        beginCameraGesture();
+        const pt = localPoint(e.clientX, e.clientY);
+        zoomTo(scaleRef.current * factor, pt);
+        endCameraGestureSoon(150);
+      }
+      return;
+    }
+    // 4) Plain scroll → focus Z
+    const step = e.deltaY < 0 ? -1 : e.deltaY > 0 ? 1 : 0;
+    if (step !== 0) {
+      const live = depthLiveRef.current;
+      const nextZ = Math.max(0, Math.min(live.maxWave, live.viewLayer + step));
+      if (nextZ !== live.viewLayer) {
+        live.viewLayer = nextZ;
+        scheduleDepthSettings({ graphViewLayer: nextZ });
+      }
+    }
+  };
+
+  if (!projectId) {
+    return (
+      <EmptyState
+        title="No project selected"
+        description="Select a project from the sidebar."
+      />
+    );
+  }
+
+  if (!groups.length) {
+    return (
+      <EmptyState
+        title="No task groups yet"
+        description="Create a task group in Edit outline — every task lives on a task group layer."
+      >
+        <Button size="sm" onClick={() => openEditOutline()}>
+          <ListTodo className="h-3.5 w-3.5" />
+          Edit outline
+        </Button>
+      </EmptyState>
+    );
+  }
+
+  const watermarkName = egoCenter
+    ? egoCenter.name
+    : allMode
+      ? ""
+      : (activeGroup?.name ?? "");
+
+  const resetBtn = (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="h-7 gap-1 px-2"
+      onClick={relayout}
+      title="Unpin every node and let forces settle again"
+    >
+      <RefreshCw className={cn("h-3.5 w-3.5", simRunning && "animate-spin")} />
+      <span className="hidden sm:inline">Reset layout</span>
+    </Button>
+  );
+
+  const forceBtn = isForce ? (
+    <Button
+      size="sm"
+      variant={showForces ? "secondary" : "ghost"}
+      className="h-7 gap-1 px-2"
+      onClick={() => setShowForces((v) => !v)}
+      title="Show force sliders"
+    >
+      <SlidersHorizontal className="h-3.5 w-3.5" />
+      <span className="hidden sm:inline">Forces</span>
+    </Button>
+  ) : null;
+
+  const jostleBtn = isForce ? (
+    <Button
+      size="sm"
+      variant={showJostle ? "secondary" : "ghost"}
+      className="h-7 gap-1 px-2"
+      onClick={() => setShowJostle((v) => !v)}
+      title="Jostle — kick nodes to uncross the graph"
+    >
+      <Dices className="h-3.5 w-3.5" />
+      <span className="hidden sm:inline">Jostle</span>
+    </Button>
+  ) : null;
+
+  const edgesBtn = (
+    <Button
+      size="sm"
+      variant={showEdges ? "secondary" : "ghost"}
+      className="h-7 gap-1 px-2"
+      onClick={() => setShowEdges((v) => !v)}
+      title="Edge thickness and fade"
+    >
+      <Minus className="h-3.5 w-3.5" />
+      <span className="hidden sm:inline">Edges</span>
+    </Button>
+  );
+
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden overscroll-none">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-[11px] text-muted-foreground sm:px-4">
+        {egoTaskId && egoCenter ? (
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 gap-1 px-2"
+              onClick={() => {
+                setEgoTaskId(null);
+                settledKey.current = "";
+                setLivePos(new Map());
+                dragNode.current = null;
+                if (!showAll) {
+                  const gid = egoCenter.groupId;
+                  if (gid) setScopeGroupId(gid);
+                  setLayoutTick((n) => n + 1);
+                }
+              }}
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              {showAll ? "All nodes" : "Task group layer"}
+            </Button>
+            <span className="text-foreground">
+              Ego: <strong>{egoCenter.name}</strong>
+            </span>
+            <span className="hidden sm:inline">
+              In = depends on · Out = precedes
+            </span>
+            {resetBtn}
+            {forceBtn}
+            {jostleBtn}
+            {edgesBtn}
+            {!showAll && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 gap-1 px-2"
+                onClick={enterAllNodes}
+                title="Show every task in the project"
+              >
+                <Network className="h-3.5 w-3.5" />
+                All nodes
+              </Button>
+            )}
+          </>
+        ) : allMode ? (
+          <>
+            <span className="font-medium text-foreground/80">All nodes</span>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="h-7 gap-1 px-2"
+              onClick={exitAllNodes}
+              title="Back to task group layers"
+            >
+              <Layers className="h-3.5 w-3.5" />
+              Task groups
+            </Button>
+            {resetBtn}
+            {forceBtn}
+            {jostleBtn}
+            {edgesBtn}
+            {depthActive && (
+              <>
+                <span
+                  className="rounded-md border border-border bg-card/80 px-2 py-0.5 font-mono text-[10px] text-muted-foreground"
+                  title="Focus / max depth — scroll on graph (Shift+scroll zooms)"
+                  onWheel={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const sign = e.deltaY > 0 ? 1 : e.deltaY < 0 ? -1 : 0;
+                    if (sign === 0) return;
+                    const live = depthLiveRef.current;
+                    const nextZ = Math.max(
+                      0,
+                      Math.min(live.maxWave, live.viewLayer + sign),
+                    );
+                    if (nextZ === live.viewLayer) return;
+                    live.viewLayer = nextZ;
+                    scheduleDepthSettings({ graphViewLayer: nextZ });
+                  }}
+                >
+                  Z {graphViewLayer}/{maxWave}
+                </span>
+                <span
+                  className="rounded-md border border-border bg-card/80 px-2 py-0.5 font-mono text-[10px] text-foreground"
+                  title="Reach back — Ctrl+scroll on graph (up + / down −)"
+                  onWheel={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const sign = e.deltaY > 0 ? 1 : e.deltaY < 0 ? -1 : 0;
+                    if (sign === 0) return;
+                    const live = depthLiveRef.current;
+                    const next = Math.max(
+                      0,
+                      Math.min(live.reachBackSetMax, live.reachBackDesired + sign),
+                    );
+                    if (next === live.reachBackDesired) return;
+                    live.reachBackDesired = next;
+                    scheduleDepthSettings({
+                      graphDepthReachBack:
+                        next >= live.reachBackSetMax
+                          ? DEPTH_REACH_SET_MAX
+                          : next,
+                    });
+                    flashReachTip(
+                      next,
+                      live.reachBackMax,
+                      live.reachAheadDesired,
+                      live.reachAheadMax,
+                    );
+                  }}
+                >
+                  ↑<span className="font-bold">{reachBackDesired}</span>
+                  {reachBackCut > 0 && (
+                    <span className="text-red-500">−{reachBackCut}</span>
+                  )}
+                </span>
+                <span
+                  className="rounded-md border border-border bg-card/80 px-2 py-0.5 font-mono text-[10px] text-foreground"
+                  title="Reach ahead — Alt+scroll on graph (up + / down −)"
+                  onWheel={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const sign = e.deltaY > 0 ? 1 : e.deltaY < 0 ? -1 : 0;
+                    if (sign === 0) return;
+                    const live = depthLiveRef.current;
+                    const next = Math.max(
+                      0,
+                      Math.min(
+                        live.reachAheadSetMax,
+                        live.reachAheadDesired + sign,
+                      ),
+                    );
+                    if (next === live.reachAheadDesired) return;
+                    live.reachAheadDesired = next;
+                    scheduleDepthSettings({ graphDepthReachAhead: next });
+                    flashReachTip(
+                      live.reachBackDesired,
+                      live.reachBackMax,
+                      next,
+                      live.reachAheadMax,
+                    );
+                  }}
+                >
+                  ↓<span className="font-bold">{reachAheadDesired}</span>
+                  {reachAheadCut > 0 && (
+                    <span className="text-red-500">−{reachAheadCut}</span>
+                  )}
+                </span>
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <span className="font-medium text-foreground/80">Task group layer</span>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              className="h-7 w-7"
+              onClick={() => hopGroup(-1)}
+              aria-label="Previous task group"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <Select
+              value={breadcrumb[0]?.id ?? activeGroupId ?? undefined}
+              onValueChange={(id) => {
+                setScopeGroupId(id);
+                setEgoTaskId(null);
+              }}
+            >
+              <SelectTrigger className="h-7 w-[min(100%,11rem)] text-[11px]">
+                <SelectValue placeholder="Task group" />
+              </SelectTrigger>
+              <SelectContent>
+                {rootSections.map((sec) => (
+                  <SelectGroup key={sec.project.id}>
+                    {sec.label ? <SelectLabel>{sec.label}</SelectLabel> : null}
+                    {sec.roots.map((g) => (
+                      <SelectItem key={g.id} value={g.id} className="text-xs">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span
+                            className="inline-block h-1.5 w-1.5 rounded-full"
+                            style={{ background: groupColor(g.id, groups) }}
+                          />
+                          {g.name}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                ))}
+              </SelectContent>
+            </Select>
+            <div className="flex flex-wrap items-center gap-1">
+              {breadcrumb.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const parent = breadcrumb[breadcrumb.length - 2];
+                    if (parent) setScopeGroupId(parent.id);
+                  }}
+                  className="rounded-full border border-border px-2 py-0.5 text-[11px] hover:bg-secondary"
+                  title="Back to parent group"
+                >
+                  ← {breadcrumb[breadcrumb.length - 2]?.name}
+                </button>
+              )}
+              {activeGroup && (
+                <span className="rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] text-foreground">
+                  {activeGroup.name}
+                </span>
+              )}
+              {layerSubgroups.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => enterGroupLayer(g.id)}
+                  className="rounded-full border border-border px-2 py-0.5 text-[11px] hover:bg-secondary"
+                  title={`Open ${g.name}`}
+                >
+                  {g.name}
+                </button>
+              ))}
+            </div>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              className="h-7 w-7"
+              onClick={() => hopGroup(1)}
+              aria-label="Next task group"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+            {resetBtn}
+            {forceBtn}
+            {jostleBtn}
+            {edgesBtn}
+            <Button
+              size="sm"
+              variant="secondary"
+              className="h-7 gap-1 px-2"
+              onClick={enterAllNodes}
+              title="Show every task in the project"
+            >
+              <Network className="h-3.5 w-3.5" />
+              All nodes
+            </Button>
+          </>
+        )}
+        <span className="ml-auto flex flex-wrap items-center gap-2">
+          <div ref={findWrapRef} className="relative">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="text"
+              value={findQ}
+              placeholder="Find node…"
+              aria-label="Find node on this graph"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              className="h-7 w-36 rounded-md border border-border bg-card pl-6 pr-2 text-[11px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-primary sm:w-44"
+              onPointerDown={(e) => e.stopPropagation()}
+              onChange={(e) => {
+                setFindQ(e.target.value);
+                setFindOpen(true);
+                setFindHi(0);
+              }}
+              onFocus={() => {
+                if (findQ.trim()) setFindOpen(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setFindOpen(false);
+                  setFindQ("");
+                  e.currentTarget.blur();
+                  return;
+                }
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setFindOpen(true);
+                  setFindHi((i) =>
+                    findHits.length ? Math.min(findHits.length - 1, i + 1) : 0,
+                  );
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setFindHi((i) => Math.max(0, i - 1));
+                  return;
+                }
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  const hit = findHits[findHi] ?? findHits[0];
+                  if (hit) jumpToNode(hit.id);
+                }
+              }}
+            />
+            {findOpen && findQ.trim() !== "" && (
+              <div className="absolute right-0 top-[calc(100%+4px)] z-30 w-52 overflow-hidden rounded-lg border border-border bg-card py-1 shadow-lg">
+                {findHits.length === 0 ? (
+                  <p className="px-2.5 py-2 text-[11px] text-muted-foreground">
+                    Not on this graph
+                  </p>
+                ) : (
+                  findHits.map((hit, i) => (
+                    <button
+                      key={hit.id}
+                      type="button"
+                      className={cn(
+                        "block w-full truncate px-2.5 py-1.5 text-left text-[11px]",
+                        i === findHi
+                          ? "bg-secondary text-foreground"
+                          : "text-foreground/90 hover:bg-secondary/70",
+                      )}
+                      onMouseEnter={() => setFindHi(i)}
+                      onClick={() => jumpToNode(hit.id)}
+                    >
+                      <span className="truncate">{hit.label}</span>
+                      {hit.project ? (
+                        <span className="mt-0.5 block truncate text-[10px] text-muted-foreground">
+                          {hit.project}
+                        </span>
+                      ) : null}
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+          <span
+            className={cn(
+              "text-[10px] tabular-nums",
+              simRunning ? "text-foreground" : "text-muted-foreground",
+            )}
+          >
+            {simRunning && isForce ? "Settling" : isForce ? "Settled" : "Placed"}
+          </span>
+          <span className="hidden text-[10px] text-muted-foreground sm:inline">
+            Hold a node to drag
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-[3px] w-5 rounded-full bg-primary" />
+            In
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className="inline-block h-[3px] w-5 rounded-full"
+              style={{
+                background:
+                  "color-mix(in oklab, var(--app-accent) 55%, white)",
+              }}
+            />
+            Out
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-[3px] w-5 rounded-full bg-primary/70" />
+            Utilize
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className="inline-block h-[3px] w-5 rounded-full"
+              style={{
+                background:
+                  "repeating-linear-gradient(90deg, var(--app-accent), var(--app-accent) 4px, transparent 4px, transparent 7px)",
+              }}
+            />
+            May utilize
+          </span>
+        </span>
+      </div>
+
+      <div
+        ref={containerRef}
+        className="relative min-h-0 flex-1 touch-none select-none overflow-hidden bg-[var(--app-bg,#0e1016)]"
+        style={{
+          userSelect: "none",
+          WebkitUserSelect: "none",
+          cursor: ctrlHeld || marqueeBox ? "crosshair" : undefined,
+        }}
+        onPointerDown={onBgPointerDown}
+        onPointerMove={onBgPointerMove}
+        onPointerUp={onBgPointerUp}
+        onPointerCancel={onBgPointerUp}
+        onWheel={onWheel}
+        onDragStart={(e) => e.preventDefault()}
+      >
+        {reachTip && (
+          <div className="pointer-events-none absolute bottom-3 right-3 z-30 rounded-md border border-border bg-card/95 px-2 py-1 font-mono text-[10px] text-foreground shadow-sm">
+            {reachTip}
+          </div>
+        )}
+        {isForce && showForces && (
+          <GraphForcePanel paramsRef={forceParamsRef} onWake={wakeSim} />
+        )}
+        {isForce && showJostle && (
+          <GraphJostlePanel paramsRef={jostleParamsRef} onJostle={jostle} />
+        )}
+        {showEdges && <GraphEdgePanel onEdgeStyle={onEdgeStyle} />}
+        {(allMode || !!egoTaskId) ? (
+          <GraphGroupLegend
+            rows={legendRows}
+            allGroups={groups}
+            hiddenIds={hiddenGroupIds}
+            isEffectivelyHidden={isEffectivelyHidden}
+            onToggle={toggleHiddenGroup}
+          />
+        ) : null}
+
+        {watermarkName ? (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <span className="select-none text-5xl font-semibold tracking-tight text-foreground/[0.04] sm:text-7xl">
+              {watermarkName}
+            </span>
+          </div>
+        ) : null}
+
+        <svg
+          ref={svgRef}
+          className="absolute inset-0 h-full w-full select-none"
+          color="var(--app-accent)"
+          style={{ userSelect: "none" }}
+        >
+          <defs>
+            <marker
+              id={`${paintId}-arrow-dep`}
+              viewBox="0 0 10 10"
+              refX="9"
+              refY="5"
+              markerWidth="8"
+              markerHeight="8"
+              orient="auto"
+              markerUnits="userSpaceOnUse"
+            >
+              <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="var(--app-accent)" />
+            </marker>
+            <marker
+              id={`${paintId}-arrow-out`}
+              viewBox="0 0 10 10"
+              refX="9"
+              refY="5"
+              markerWidth="8"
+              markerHeight="8"
+              orient="auto"
+              markerUnits="userSpaceOnUse"
+            >
+              <path
+                d="M 0 1.2 L 10 5 L 0 8.8 z"
+                fill="color-mix(in oklab, var(--app-accent) 55%, white)"
+              />
+            </marker>
+          </defs>
+          <g ref={cameraGRef} style={{ willChange: "transform" }}>
+            {layeredAllMode &&
+              projectRegions.map((r) => {
+                const project = layerProjects.find((p) => p.id === r.projectId);
+                const tint = tintByProjectId.get(r.projectId);
+                const w = r.maxX - r.minX;
+                const h = r.maxY - r.minY;
+                return (
+                  <g key={r.projectId} pointerEvents="none">
+                    <rect
+                      x={r.minX}
+                      y={r.minY}
+                      width={w}
+                      height={h}
+                      rx={12}
+                      fill="color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent)"
+                      stroke={tint ?? "var(--app-border, #2a2e38)"}
+                      strokeWidth={1.5}
+                      opacity={0.85}
+                    />
+                    <circle
+                      cx={r.minX + 14}
+                      cy={r.minY + 16}
+                      r={4}
+                      fill={tint ?? "var(--app-accent)"}
+                    />
+                    <text
+                      x={r.minX + 24}
+                      y={r.minY + 20}
+                      fill="color-mix(in oklab, var(--app-fg, #e8eaed) 72%, transparent)"
+                      fontSize={11}
+                      fontWeight={600}
+                    >
+                      {project?.name ?? "Project"}
+                    </text>
+                  </g>
+                );
+              })}
+            <g id="edges" style={{ pointerEvents: "none" }}>
+              {visibleEdges.map((e) => {
+                const a = nodeById.get(e.from);
+                const b = nodeById.get(e.to);
+                if (!a || !b) return null;
+                const depthA = depthOpacityOf(a.task);
+                const depthB = depthOpacityOf(b.task);
+                if (depthActive && (depthA <= 0 || depthB <= 0)) return null;
+                const depthOp = Math.min(depthA, depthB);
+                const edgeFaded =
+                  !!(a.task && fadedIds.has(a.task.id)) ||
+                  !!(b.task && fadedIds.has(b.task.id));
+                const dashed = e.kind === "mayUtilize";
+                const layerA = a.task ? (cardLayers.get(a.task.id) ?? 0) : 0;
+                const layerB = b.task ? (cardLayers.get(b.task.id) ?? 0) : 0;
+                const depthRectA = depthActive
+                  ? { scale: 1 - 0.02 * layerA, ty: layerA * 2 }
+                  : null;
+                const depthRectB = depthActive
+                  ? { scale: 1 - 0.02 * layerB, ty: layerB * 2 }
+                  : null;
+                const va = depthVisualRect(a.x, a.y, depthRectA);
+                const vb = depthVisualRect(b.x, b.y, depthRectB);
+                const start = rectEdge(
+                  { x: vb.cx, y: vb.cy },
+                  { x: va.cx, y: va.cy },
+                  va.hw,
+                  va.hh,
+                );
+                const end = rectEdge(
+                  { x: va.cx, y: va.cy },
+                  { x: vb.cx, y: vb.cy },
+                  vb.hw,
+                  vb.hh,
+                );
+                const leaving = hasSel && selectedSet.has(e.from);
+                const arriving = hasSel && selectedSet.has(e.to);
+                const baseColor =
+                  edgeStyle.groupColor && a.badgeColor
+                    ? a.badgeColor
+                    : "var(--app-accent)";
+                const outShade = `color-mix(in oklab, ${baseColor} 55%, white)`;
+                const inShade = baseColor;
+                const gid = `${paintId}-eg-${e.from}-${e.to}-${e.kind ?? "dep"}`;
+                const fadeEnd = Math.max(0, Math.min(100, edgeStyle.fade));
+                const baseW = 0.7 + (edgeStyle.width / 100) * 3.6;
+                const strokeW =
+                  e.kind === "mayUtilize"
+                    ? baseW * 0.7
+                    : e.kind === "utilize"
+                      ? baseW * 0.85
+                      : baseW;
+                const solidStroke = hasSel
+                  ? leaving
+                    ? outShade
+                    : arriving
+                      ? inShade
+                      : "color-mix(in oklab, var(--app-accent) 28%, transparent)"
+                  : baseColor;
+                const stroke = hasSel ? solidStroke : `url(#${gid})`;
+                return (
+                  <g key={`${e.from}->${e.to}:${e.kind ?? "dep"}`}>
+                    {!hasSel && (
+                      <defs>
+                        <linearGradient
+                          id={gid}
+                          gradientUnits="userSpaceOnUse"
+                          x1={start.x}
+                          y1={start.y}
+                          x2={end.x}
+                          y2={end.y}
+                        >
+                          <stop offset="0%" stopColor={inShade} />
+                          <stop
+                            offset={`${Math.max(0, fadeEnd - 3)}%`}
+                            stopColor={inShade}
+                          />
+                          <stop offset={`${fadeEnd}%`} stopColor={outShade} />
+                          <stop offset="100%" stopColor={outShade} />
+                        </linearGradient>
+                        <marker
+                          id={`${gid}-arr`}
+                          viewBox="0 0 10 10"
+                          refX="9"
+                          refY="5"
+                          markerWidth="8"
+                          markerHeight="8"
+                          orient="auto"
+                          markerUnits="userSpaceOnUse"
+                        >
+                          <path
+                            d="M 0 1.2 L 10 5 L 0 8.8 z"
+                            fill={outShade}
+                          />
+                        </marker>
+                      </defs>
+                    )}
+                    {hasSel && (
+                      <defs>
+                        <marker
+                          id={`${gid}-arr`}
+                          viewBox="0 0 10 10"
+                          refX="9"
+                          refY="5"
+                          markerWidth="8"
+                          markerHeight="8"
+                          orient="auto"
+                          markerUnits="userSpaceOnUse"
+                        >
+                          <path
+                            d="M 0 1.2 L 10 5 L 0 8.8 z"
+                            fill={leaving ? outShade : inShade}
+                          />
+                        </marker>
+                      </defs>
+                    )}
+                    <line
+                      data-from={e.from}
+                      data-to={e.to}
+                      data-gid={gid}
+                      x1={start.x}
+                      y1={start.y}
+                      x2={end.x}
+                      y2={end.y}
+                      stroke={stroke}
+                      strokeWidth={strokeW}
+                      strokeLinecap="round"
+                      strokeDasharray={dashed ? "7 5" : undefined}
+                      markerEnd={`url(#${gid}-arr)`}
+                      opacity={
+                        Math.min(
+                          depthOp,
+                          edgeFaded
+                            ? 0.28
+                            : hasSel && !leaving && !arriving
+                              ? 0.35
+                              : e.kind === "mayUtilize"
+                                ? 0.7
+                                : e.kind === "utilize"
+                                  ? 0.85
+                                  : 0.95,
+                        )
+                      }
+                    />
+                  </g>
+                );
+              })}
+            </g>
+            <g id="nodes">
+              {visibleNodes.map((n) => {
+                const isCenter = n.kind === "center";
+                const isSub = n.kind === "subgroup";
+                const w = NODE_W;
+                const h = NODE_H;
+                const depthOp = depthOpacityOf(n.task);
+                if (depthActive && depthOp <= 0) return null;
+                const cardLayer =
+                  depthActive && n.task
+                    ? (cardLayers.get(n.task.id) ?? 0)
+                    : 0;
+                const depthScale = depthActive ? 1 - 0.02 * cardLayer : 1;
+                const depthTy = depthActive ? cardLayer * 2 : 0;
+                const depthPointer = !depthActive || depthOp >= 0.15;
+                const x = n.x - w / 2;
+                const y = n.y - h / 2 + depthTy;
+                const faded = !!(n.task && fadedIds.has(n.task.id));
+                const done = n.task?.status === "completed";
+                const nodeSel = !!(n.task && selectedSet.has(n.task.id));
+                const onFocusFloor =
+                  depthActive &&
+                  !!n.task &&
+                  cardLayer === graphViewLayer;
+                // Focus floor stays fully opaque — don't let unfinished-deps fade pull it down.
+                const nodeOpacity = onFocusFloor
+                  ? 1
+                  : Math.min(faded ? 0.72 : 1, depthOp);
+                return (
+                  <g
+                    key={n.id}
+                    data-nid={n.id}
+                    transform={`translate(${x} ${y}) scale(${depthScale})`}
+                    onPointerDown={(e) => onNodePointerDown(e, n)}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      if (n.kind === "subgroup" && n.group) {
+                        enterGroupLayer(n.group.id);
+                      } else if (n.task) {
+                        selectTask(n.task.id);
+                      }
+                    }}
+                    style={{
+                      cursor: "grab",
+                      pointerEvents: depthPointer ? undefined : "none",
+                    }}
+                  >
+                    <rect
+                      width={w}
+                      height={h}
+                      rx={10}
+                      fill={
+                        faded
+                          ? n.projectTint
+                            ? `color-mix(in oklab, ${n.projectTint} 12%, color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent))`
+                            : "color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent)"
+                          : n.projectTint
+                            ? `color-mix(in oklab, ${n.projectTint} 22%, color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent))`
+                            : "color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent)"
+                      }
+                      stroke={
+                        nodeSel || findId === n.id
+                          ? "var(--app-accent)"
+                          : onFocusFloor
+                            ? "color-mix(in oklab, var(--app-accent) 40%, var(--app-border, #2a2e38))"
+                            : isSub
+                              ? (n.badgeColor ?? "var(--app-accent)")
+                              : isCenter
+                                ? "color-mix(in oklab, var(--app-accent) 55%, transparent)"
+                                : "var(--app-border, #2a2e38)"
+                      }
+                      strokeWidth={
+                        nodeSel || findId === n.id
+                          ? 1.8
+                          : isCenter || isSub
+                            ? 1.8
+                            : onFocusFloor
+                              ? 1.4
+                              : 1.25
+                      }
+                      opacity={nodeOpacity}
+                    />
+                    <circle
+                      cx={14}
+                      cy={h / 2}
+                      r={4.5}
+                      fill={n.badgeColor ?? "#6b7280"}
+                    />
+                    {n.pinned && (
+                      <g
+                        data-pin-unlock={n.id}
+                        onPointerDown={(ev) => {
+                          ev.stopPropagation();
+                          ev.preventDefault();
+                          unlockNode(n.id);
+                        }}
+                        style={{ cursor: "pointer" }}
+                      >
+                        <title>Unlock — let forces move this node</title>
+                        <circle
+                          cx={w - 12}
+                          cy={h - 11}
+                          r={10}
+                          fill="var(--app-card, #151820)"
+                          fillOpacity={0.01}
+                        />
+                        <circle
+                          cx={w - 12}
+                          cy={h - 11}
+                          r={3.2}
+                          fill="var(--app-accent)"
+                        />
+                      </g>
+                    )}
+                    <text
+                      x={26}
+                      y={h / 2 + 4}
+                      fill={
+                        faded
+                          ? "color-mix(in oklab, var(--app-fg, #e8eaed) 52%, transparent)"
+                          : done
+                            ? "color-mix(in oklab, var(--app-fg, #e8eaed) 28%, transparent)"
+                            : "var(--app-fg, #e8eaed)"
+                      }
+                      fontSize={12}
+                      fontWeight={isSub ? 600 : 500}
+                      style={{
+                        userSelect: "none",
+                        textDecoration: done ? "line-through" : undefined,
+                      }}
+                    >
+                      {n.label.length > 16 ? `${n.label.slice(0, 15)}…` : n.label}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+            {marqueeBox && marqueeBox.w + marqueeBox.h > 0 && (
+              <rect
+                x={marqueeBox.x}
+                y={marqueeBox.y}
+                width={marqueeBox.w}
+                height={marqueeBox.h}
+                fill="color-mix(in oklab, var(--app-accent) 16%, transparent)"
+                stroke="var(--app-accent)"
+                strokeWidth={1.2 / (scaleRef.current || 1)}
+                strokeDasharray={`${5 / (scaleRef.current || 1)} ${3 / (scaleRef.current || 1)}`}
+                pointerEvents="none"
+              />
+            )}
+          </g>
+        </svg>
+
+        <div
+          className="absolute inset-x-3 bottom-3 z-20 flex items-center gap-1 rounded-lg border border-border bg-card/95 p-1 shadow-lg backdrop-blur-sm md:inset-x-auto md:right-3"
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerMove={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+        >
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            className="h-7 w-7 shrink-0"
+            onClick={() => zoomTo(scaleRef.current - 0.15)}
+            aria-label="Zoom out"
+          >
+            <ZoomOut className="h-3.5 w-3.5" />
+          </Button>
+          <input
+            ref={zoomSliderRef}
+            type="range"
+            min={SCALE_MIN}
+            max={SCALE_MAX}
+            step={0.02}
+            defaultValue="1"
+            aria-label="Zoom"
+            onChange={(e) => zoomTo(Number(e.target.value))}
+            className="tint-slider h-6 min-w-0 flex-1 cursor-pointer md:w-28 md:flex-none"
+          />
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            className="h-7 w-7 shrink-0"
+            onClick={() => zoomTo(scaleRef.current + 0.15)}
+            aria-label="Zoom in"
+          >
+            <ZoomIn className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      </div>
+
+      {selectedTask && (relatedNeedsGroups.length > 0 || relatedNeededByGroups.length > 0) && (
+        <div className="flex flex-wrap gap-3 border-t border-border px-3 py-2 text-[11px] sm:px-4">
+          {relatedNeedsGroups.length > 0 && (
+            <div className="min-w-0">
+              <span className="text-muted-foreground">Needs · </span>
+              {relatedNeedsGroups.map((g) => (
+                <button
+                  key={g.groupId}
+                  type="button"
+                  className="mr-2 text-foreground hover:underline"
+                  onClick={() => enterGroupLayer(g.groupId)}
+                >
+                  {groups.find((x) => x.id === g.groupId)?.name ?? "Task group"}
+                  <span className="text-muted-foreground">
+                    {" "}
+                    ({g.names.join(", ")})
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+          {relatedNeededByGroups.length > 0 && (
+            <div className="min-w-0">
+              <span className="text-muted-foreground">Needed by · </span>
+              {relatedNeededByGroups.map((g) => (
+                <button
+                  key={g.groupId}
+                  type="button"
+                  className="mr-2 text-foreground hover:underline"
+                  onClick={() => enterGroupLayer(g.groupId)}
+                >
+                  {groups.find((x) => x.id === g.groupId)?.name ?? "Task group"}
+                  <span className="text-muted-foreground">
+                    {" "}
+                    ({g.names.join(", ")})
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
