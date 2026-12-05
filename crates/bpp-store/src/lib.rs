@@ -1,0 +1,13 @@
+//! Disk access for outline files.
+//!
+//! Writes are atomic (temporary file, fsync, rename). The watcher debounces
+//! filesystem events and emits one settled outline only after the bytes have
+//! stopped changing and [`bpp_markdown::parse_outline`] succeeds. Saves made
+//! through [`OutlineWatch::save`] are recorded first, so the app's own write
+//! does not come back as a reload.
+
+mod atomic;
+mod watch;
+
+pub use atomic::write_atomically;
+pub use watch::{OutlineWatch, SettledOutline, WatchConfig};
