@@ -4,6 +4,7 @@ members = [
     "crates/bpp-model",
     "crates/bpp-markdown",
     "crates/bpp-store",
+    "src-tauri",
 ]
 
 [workspace.package]
