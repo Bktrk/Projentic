@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use bpp_markdown::parse_outline;
-use bpp_model::Outline;
+use bpp_model::{parse_extras, Outline, OutlineExtras};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::atomic::{parent_directory, write_atomically};
@@ -34,10 +34,18 @@ impl Default for WatchConfig {
 }
 
 /// A parseable outline whose bytes stopped changing.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SettledOutline {
     pub path: PathBuf,
     pub outline: Outline,
+    pub source: String,
+}
+
+/// A parseable sidecar (`*.bpp.json`) whose bytes stopped changing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettledExtras {
+    pub path: PathBuf,
+    pub extras: OutlineExtras,
     pub source: String,
 }
 
@@ -109,6 +117,36 @@ impl OutlineWatch {
         path: impl Into<PathBuf>,
         config: WatchConfig,
     ) -> io::Result<(Self, Receiver<SettledOutline>)> {
+        Self::start_with(path, config, |path, source| {
+            let outline = parse_outline(&source).ok()?;
+            Some(SettledOutline {
+                path,
+                outline,
+                source,
+            })
+        })
+    }
+
+    /// Watch a sidecar. Emits only after the JSON parses as [`OutlineExtras`].
+    pub fn start_extras(
+        path: impl Into<PathBuf>,
+        config: WatchConfig,
+    ) -> io::Result<(Self, Receiver<SettledExtras>)> {
+        Self::start_with(path, config, |path, source| {
+            let extras = parse_extras(&source).ok()?;
+            Some(SettledExtras {
+                path,
+                extras,
+                source,
+            })
+        })
+    }
+
+    fn start_with<T: Send + 'static>(
+        path: impl Into<PathBuf>,
+        config: WatchConfig,
+        accept: impl Fn(PathBuf, String) -> Option<T> + Send + 'static,
+    ) -> io::Result<(Self, Receiver<T>)> {
         let path = path.into();
         let parent = parent_directory(&path);
         if !parent.exists() {
@@ -140,6 +178,7 @@ impl OutlineWatch {
                 settled_sender,
                 gate_for_thread,
                 stop_for_thread,
+                accept,
             );
         });
 
@@ -181,13 +220,14 @@ impl Drop for OutlineWatch {
     }
 }
 
-fn watch_loop(
+fn watch_loop<T: Send>(
     path: PathBuf,
     config: WatchConfig,
     notify_receiver: Receiver<Result<Event, notify::Error>>,
-    settled_sender: mpsc::Sender<SettledOutline>,
+    settled_sender: mpsc::Sender<T>,
     gate: Arc<OwnWriteGate>,
     stop: Arc<AtomicBool>,
+    accept: impl Fn(PathBuf, String) -> Option<T>,
 ) {
     let initial = fs::read(&path).unwrap_or_default();
     let mut last_fingerprint = fingerprint(&initial);
@@ -233,18 +273,11 @@ fn watch_loop(
                         let Ok(source) = String::from_utf8(bytes) else {
                             continue;
                         };
-                        let Ok(outline) = parse_outline(&source) else {
+                        let Some(settled) = accept(path.clone(), source) else {
                             continue;
                         };
                         last_fingerprint = hash;
-                        if settled_sender
-                            .send(SettledOutline {
-                                path: path.clone(),
-                                outline,
-                                source,
-                            })
-                            .is_err()
-                        {
+                        if settled_sender.send(settled).is_err() {
                             break;
                         }
                     }
@@ -299,7 +332,7 @@ fn event_is_relevant(event: &Event, target: &Path) -> bool {
     let Some(target_name) = target.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
-    let temporary_prefix = format!("{target_name}.");
+    let temporary_prefix = format!("{target_name}.tmp");
     event.paths.iter().any(|event_path| {
         if event_path == target {
             return true;

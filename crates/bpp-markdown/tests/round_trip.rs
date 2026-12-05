@@ -2,7 +2,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use bpp_markdown::{parse_outline, serialize_outline};
-use bpp_model::{FlowProgram, FlowStep, KanbanColumn, TaskStatus};
+use bpp_model::{
+    apply_extras, extract_extras, parse_extras, serialize_extras, Checklist, FlowProgram, FlowStep,
+    KanbanColumn, TaskStatus,
+};
 
 fn example_directory() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -220,4 +223,40 @@ Linked groups: g_main
     let mut without_flow = outline.clone();
     without_flow.flow = None;
     assert_eq!(again, without_flow);
+}
+
+#[test]
+fn due_dates_pins_and_checklists_stay_out_of_the_markdown() {
+    let mut outline = parse_outline(
+        &fs::read_to_string(example_directory().join("engine-direction.md")).unwrap(),
+    )
+    .unwrap();
+    let task_id = outline.tasks[0].id.clone();
+    outline.tasks[0].due_date = Some("2026-12-01".to_string());
+    outline.tasks[0].graph_x = Some(40.0);
+    outline.tasks[0].graph_y = Some(80.0);
+    outline.checklists.push(Checklist {
+        id: "cl_demo".to_string(),
+        name: "Stamp".to_string(),
+        task_ids: vec![task_id.clone()],
+        created_at: "2026-12-01T00:00:00Z".to_string(),
+        updated_at: "2026-12-01T00:00:00Z".to_string(),
+    });
+    let written = serialize_outline(&outline);
+    assert!(!written.contains("2026-12-01"));
+    assert!(!written.contains("cl_demo"));
+    assert!(!written.to_lowercase().contains("graphx"));
+    let mut bare = parse_outline(&written).unwrap();
+    assert!(bare.tasks.iter().all(|task| task.due_date.is_none()));
+    assert!(bare.checklists.is_empty());
+    let extras = extract_extras(&outline);
+    let sidecar = serialize_extras(&extras);
+    let parsed = parse_extras(&sidecar).unwrap();
+    apply_extras(&mut bare, &parsed);
+    let restored = bare.task(&task_id).unwrap();
+    assert_eq!(restored.due_date.as_deref(), Some("2026-12-01"));
+    assert_eq!(restored.graph_x, Some(40.0));
+    assert_eq!(restored.graph_y, Some(80.0));
+    assert_eq!(bare.checklists.len(), 1);
+    assert_eq!(bare.checklists[0].name, "Stamp");
 }

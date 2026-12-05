@@ -237,6 +237,8 @@ pub fn parse_outline(text: &str) -> Result<Outline, OutlineParseError> {
             body: String::new(),
             depends_on_ids: Vec::new(),
             order: 0,
+            graph_x: None,
+            graph_y: None,
         });
         if !body.is_empty() {
             let task_id = builder.mint.next("t_");
@@ -252,6 +254,9 @@ pub fn parse_outline(text: &str) -> Result<Outline, OutlineParseError> {
                 utilize_ids: Vec::new(),
                 may_utilize_ids: Vec::new(),
                 order: 0,
+                due_date: None,
+                graph_x: None,
+                graph_y: None,
             });
         }
     } else {
@@ -308,6 +313,8 @@ pub fn parse_outline(text: &str) -> Result<Outline, OutlineParseError> {
         tasks: builder.tasks,
         notes: builder.notes,
         flow: None,
+        checklists: Vec::new(),
+        graph: bpp_model::GraphPreferences::default(),
     })
 }
 
@@ -364,6 +371,8 @@ fn emit_group(
         body: node.body.clone(),
         depends_on_ids: Vec::new(),
         order,
+        graph_x: None,
+        graph_y: None,
     });
     builder.remember(&node.name, &id);
     builder.remember(&id, &id);
@@ -400,6 +409,9 @@ fn emit_task(node: &MdNode, group_id: &str, builder: &mut Builder, pending: &mut
         utilize_ids: Vec::new(),
         may_utilize_ids: Vec::new(),
         order,
+        due_date: None,
+        graph_x: None,
+        graph_y: None,
     });
     builder.remember(&node.name, &id);
     builder.remember(&id, &id);

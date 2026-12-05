@@ -9,14 +9,18 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use bpp_markdown::{parse_outline, serialize_outline};
-use bpp_model::Outline;
-use bpp_store::{write_atomically, OutlineWatch, SettledOutline, WatchConfig};
+use bpp_model::{
+    apply_extras, extract_extras, extras_path, parse_extras, serialize_extras, Outline,
+};
+use bpp_store::{write_atomically, OutlineWatch, SettledExtras, SettledOutline, WatchConfig};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 struct Session {
     watch: Option<OutlineWatch>,
+    extras_watch: Option<OutlineWatch>,
     emit_thread: Option<JoinHandle<()>>,
+    extras_thread: Option<JoinHandle<()>>,
     path: Option<String>,
 }
 
@@ -29,7 +33,9 @@ impl Default for AppState {
         Self {
             session: Mutex::new(Session {
                 watch: None,
+                extras_watch: None,
                 emit_thread: None,
+                extras_thread: None,
                 path: None,
             }),
         }
@@ -40,45 +46,88 @@ impl AppState {
     fn install_watch(&self, app: &AppHandle, path: &str) -> Result<(), String> {
         let (watch, receiver) = OutlineWatch::start(PathBuf::from(path), WatchConfig::default())
             .map_err(|error| error.to_string())?;
+        let extras_file = extras_path(Path::new(path));
+        let (extras_watch, extras_receiver) =
+            OutlineWatch::start_extras(&extras_file, WatchConfig::default())
+                .map_err(|error| error.to_string())?;
         let handle = app.clone();
         let event_path = path.to_string();
-        let emit_thread = thread::spawn(move || emit_settled(handle, receiver, event_path));
+        let emit_thread = thread::spawn(move || emit_outline(handle, receiver, event_path));
+        let handle = app.clone();
+        let event_path = path.to_string();
+        let extras_thread = thread::spawn(move || emit_extras(handle, extras_receiver, event_path));
 
         let mut session = self
             .session
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         let previous_watch = session.watch.take();
+        let previous_extras = session.extras_watch.take();
         let previous_thread = session.emit_thread.take();
+        let previous_extras_thread = session.extras_thread.take();
         session.watch = Some(watch);
+        session.extras_watch = Some(extras_watch);
         session.emit_thread = Some(emit_thread);
+        session.extras_thread = Some(extras_thread);
         session.path = Some(path.to_string());
         drop(session);
 
         drop(previous_watch);
+        drop(previous_extras);
         if let Some(join) = previous_thread {
+            let _ = join.join();
+        }
+        if let Some(join) = previous_extras_thread {
             let _ = join.join();
         }
         Ok(())
     }
 }
 
-fn emit_settled(handle: AppHandle, receiver: Receiver<SettledOutline>, path: String) {
+fn emit_outline(handle: AppHandle, receiver: Receiver<SettledOutline>, path: String) {
     loop {
         match receiver.recv_timeout(Duration::from_millis(200)) {
-            Ok(settled) => {
-                let _ = handle.emit(
-                    "project-settled",
-                    SettledPayload {
-                        path: path.clone(),
-                        outline: settled.outline,
-                    },
-                );
-            }
+            Ok(_) => emit_merged(&handle, &path),
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
+}
+
+fn emit_extras(handle: AppHandle, receiver: Receiver<SettledExtras>, path: String) {
+    loop {
+        match receiver.recv_timeout(Duration::from_millis(200)) {
+            Ok(_) => emit_merged(&handle, &path),
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+}
+
+fn emit_merged(handle: &AppHandle, path: &str) {
+    if let Ok(outline) = read_merged(path) {
+        let _ = handle.emit(
+            "project-settled",
+            SettledPayload {
+                path: path.to_string(),
+                outline,
+            },
+        );
+    }
+}
+
+fn read_merged(path: &str) -> Result<Outline, String> {
+    let source = fs::read_to_string(path).map_err(|error| format!("could not read {path}: {error}"))?;
+    let mut outline = parse_outline(&source).map_err(|error| error.to_string())?;
+    let sidecar = extras_path(Path::new(path));
+    if sidecar.is_file() {
+        if let Ok(text) = fs::read_to_string(&sidecar) {
+            if let Ok(extras) = parse_extras(&text) {
+                apply_extras(&mut outline, &extras);
+            }
+        }
+    }
+    Ok(outline)
 }
 
 #[derive(Serialize)]
@@ -151,9 +200,7 @@ fn open_outline(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<OpenedOutline, String> {
-    let source =
-        fs::read_to_string(&path).map_err(|error| format!("could not read {path}: {error}"))?;
-    let outline = parse_outline(&source).map_err(|error| error.to_string())?;
+    let outline = read_merged(&path)?;
     state.install_watch(&app, &path)?;
     Ok(OpenedOutline { path, outline })
 }
@@ -161,16 +208,25 @@ fn open_outline(
 #[tauri::command]
 fn save_outline(state: State<'_, AppState>, path: String, outline: Outline) -> Result<(), String> {
     let text = serialize_outline(&outline);
+    let extras_text = serialize_extras(&extract_extras(&outline));
+    let sidecar = extras_path(Path::new(&path));
     let session = state
         .session
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
     if session.path.as_deref() == Some(path.as_str()) {
         if let Some(watch) = session.watch.as_ref() {
-            return watch.save(&text).map_err(|error| error.to_string());
+            watch.save(&text).map_err(|error| error.to_string())?;
+            if let Some(extras_watch) = session.extras_watch.as_ref() {
+                return extras_watch
+                    .save(&extras_text)
+                    .map_err(|error| error.to_string());
+            }
+            return write_atomically(&sidecar, extras_text.as_bytes()).map_err(|error| error.to_string());
         }
     }
-    write_atomically(Path::new(&path), text.as_bytes()).map_err(|error| error.to_string())
+    write_atomically(Path::new(&path), text.as_bytes()).map_err(|error| error.to_string())?;
+    write_atomically(&sidecar, extras_text.as_bytes()).map_err(|error| error.to_string())
 }
 
 fn examples_directory() -> Option<PathBuf> {

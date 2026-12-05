@@ -36,7 +36,7 @@ pub enum KanbanColumn {
     Done,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Group {
     pub id: String,
@@ -48,6 +48,12 @@ pub struct Group {
     pub body: String,
     pub depends_on_ids: Vec<String>,
     pub order: u32,
+    /// Pinned graph position. Not part of the outline dialect; the sidecar
+    /// file is what keeps it.
+    #[serde(default)]
+    pub graph_x: Option<f64>,
+    #[serde(default)]
+    pub graph_y: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,7 +64,7 @@ pub struct Tag {
     pub color: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
     pub id: String,
@@ -75,6 +81,14 @@ pub struct Task {
     pub utilize_ids: Vec<String>,
     pub may_utilize_ids: Vec<String>,
     pub order: u32,
+    /// `YYYY-MM-DD`. The outline dialect has no due date, so this lives in the sidecar.
+    #[serde(default)]
+    pub due_date: Option<String>,
+    /// Pinned force-graph position. `None` means the simulation may place it.
+    #[serde(default)]
+    pub graph_x: Option<f64>,
+    #[serde(default)]
+    pub graph_y: Option<f64>,
 }
 
 impl Task {
@@ -101,7 +115,105 @@ pub struct Note {
 
 /// One outline document. This is the in-memory shape of a `bpmanager-outline v2`
 /// file, plus the unused [`FlowProgram`] slot.
+/// A user-authored checklist. Steps are task ids, last id is the goal.
+/// Not representable in `bpmanager-outline v2`, so it is stored beside the
+/// markdown file rather than inside it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Checklist {
+    pub id: String,
+    pub name: String,
+    pub task_ids: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Force-graph controls. Same numbers the old app stored on settings.
+/// They are not outline content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphPreferences {
+    pub layout: String,
+    pub grow: String,
+    pub lock_on_move: bool,
+    pub edge_width: i32,
+    pub edge_fade: i32,
+    pub edge_group_color: bool,
+    pub push: i32,
+    pub pull: i32,
+    pub spacing: i32,
+    pub center: i32,
+    pub flow: i32,
+    pub mult: i32,
+    pub jostle_kick: i32,
+    pub jostle_dir: String,
+    pub view_layer: i32,
+    pub depth_reach_back: i32,
+    pub depth_reach_ahead: i32,
+}
+
+impl Default for GraphPreferences {
+    fn default() -> Self {
+        Self {
+            layout: "force".to_string(),
+            grow: "free".to_string(),
+            lock_on_move: false,
+            edge_width: 36,
+            edge_fade: 72,
+            edge_group_color: true,
+            push: 50,
+            pull: 5,
+            spacing: 15,
+            center: 1,
+            flow: 50,
+            mult: 1,
+            jostle_kick: 78,
+            jostle_dir: "free".to_string(),
+            view_layer: 0,
+            depth_reach_back: 64,
+            depth_reach_ahead: 0,
+        }
+    }
+}
+
+/// Fields the outline dialect does not carry. Written to `name.md.bpp.json`
+/// next to the markdown file. It never repeats task names or descriptions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OutlineExtras {
+    #[serde(default)]
+    pub tasks: Vec<TaskExtra>,
+    #[serde(default)]
+    pub groups: Vec<GroupExtra>,
+    #[serde(default)]
+    pub checklists: Vec<Checklist>,
+    #[serde(default)]
+    pub graph: GraphPreferences,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskExtra {
+    pub id: String,
+    #[serde(default)]
+    pub due_date: Option<String>,
+    #[serde(default)]
+    pub graph_x: Option<f64>,
+    #[serde(default)]
+    pub graph_y: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupExtra {
+    pub id: String,
+    #[serde(default)]
+    pub graph_x: Option<f64>,
+    #[serde(default)]
+    pub graph_y: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Outline {
     pub project_name: String,
@@ -119,6 +231,12 @@ pub struct Outline {
     /// outline markdown yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow: Option<FlowProgram>,
+    /// Custom checklists. Sidecar only.
+    #[serde(default)]
+    pub checklists: Vec<Checklist>,
+    /// Force-graph controls. Sidecar only. Defaults match the old app.
+    #[serde(default)]
+    pub graph: GraphPreferences,
 }
 
 impl Outline {
@@ -155,4 +273,94 @@ pub enum FlowStep {
     Ask {
         prompt: String,
     },
+}
+
+/// Copy sidecar fields onto an outline parsed from markdown.
+/// Names, descriptions, and edges stay as the markdown left them.
+pub fn apply_extras(outline: &mut Outline, extras: &OutlineExtras) {
+    for group in &mut outline.groups {
+        group.graph_x = None;
+        group.graph_y = None;
+    }
+    for task in &mut outline.tasks {
+        task.graph_x = None;
+        task.graph_y = None;
+        task.due_date = None;
+    }
+    for extra in &extras.groups {
+        if let Some(group) = outline.groups.iter_mut().find(|group| group.id == extra.id) {
+            group.graph_x = extra.graph_x;
+            group.graph_y = extra.graph_y;
+        }
+    }
+    for extra in &extras.tasks {
+        if let Some(task) = outline.tasks.iter_mut().find(|task| task.id == extra.id) {
+            task.due_date = extra.due_date.clone();
+            task.graph_x = extra.graph_x;
+            task.graph_y = extra.graph_y;
+        }
+    }
+    outline.checklists = extras
+        .checklists
+        .iter()
+        .filter(|checklist| !checklist.task_ids.is_empty())
+        .cloned()
+        .collect();
+    outline.graph = extras.graph.clone();
+}
+
+/// Pull sidecar fields off an outline. The markdown serializer ignores these.
+pub fn extract_extras(outline: &Outline) -> OutlineExtras {
+    OutlineExtras {
+        tasks: outline
+            .tasks
+            .iter()
+            .filter(|task| {
+                task.due_date.is_some() || task.graph_x.is_some() || task.graph_y.is_some()
+            })
+            .map(|task| TaskExtra {
+                id: task.id.clone(),
+                due_date: task.due_date.clone(),
+                graph_x: task.graph_x,
+                graph_y: task.graph_y,
+            })
+            .collect(),
+        groups: outline
+            .groups
+            .iter()
+            .filter(|group| group.graph_x.is_some() || group.graph_y.is_some())
+            .map(|group| GroupExtra {
+                id: group.id.clone(),
+                graph_x: group.graph_x,
+                graph_y: group.graph_y,
+            })
+            .collect(),
+        checklists: outline.checklists.clone(),
+        graph: outline.graph.clone(),
+    }
+}
+
+pub fn parse_extras(text: &str) -> Result<OutlineExtras, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(OutlineExtras::default());
+    }
+    serde_json::from_str(trimmed).map_err(|error| error.to_string())
+}
+
+pub fn serialize_extras(extras: &OutlineExtras) -> String {
+    serde_json::to_string_pretty(extras).unwrap_or_else(|_| "{}".to_string()) + "\n"
+}
+
+/// `notes.md` → `notes.md.bpp.json` in the same directory.
+pub fn extras_path(outline_path: &std::path::Path) -> std::path::PathBuf {
+    let mut name = outline_path
+        .file_name()
+        .map(|value| value.to_os_string())
+        .unwrap_or_default();
+    name.push(".bpp.json");
+    match outline_path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(name),
+        _ => std::path::PathBuf::from(name),
+    }
 }

@@ -10,4 +10,4 @@ mod atomic;
 mod watch;
 
 pub use atomic::write_atomically;
-pub use watch::{OutlineWatch, SettledOutline, WatchConfig};
+pub use watch::{OutlineWatch, SettledExtras, SettledOutline, WatchConfig};

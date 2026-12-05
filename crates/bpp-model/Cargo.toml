@@ -8,3 +8,4 @@ description = "Domain model for BPP outlines. Markdown files are the source of t
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
