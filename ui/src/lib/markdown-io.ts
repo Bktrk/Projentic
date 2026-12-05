@@ -6,6 +6,17 @@ import {
   type NoteLinkExportContext,
   type NoteLinkRefs,
 } from "./note-links";
+import { stripNoteLinkLines } from "./outline-md";
+
+export {
+  outlineToMarkdown,
+  markdownToOutline,
+  looksLikeOutlineMarkdown,
+  parseOutlineHeadingTitle,
+  stripEdgeLines,
+  stripNoteLinkLines,
+  type OutlineMarkdownPayload,
+} from "./outline-md";
 
 export {
   formatNoteLinkLines,
@@ -13,31 +24,6 @@ export {
   type NoteLinkRefs,
   type NoteLinkExportContext,
 } from "./note-links";
-
-function stripNoteLinkLines(body: string): {
-  body: string;
-  links: { groupIds: string[]; taskIds: string[]; tagIds: string[] };
-} {
-  const lines = body.replace(/\r\n/g, "\n").split("\n");
-  const links = { groupIds: [] as string[], taskIds: [] as string[], tagIds: [] as string[] };
-  const pattern = /^(?:_?)(Linked groups|Linked tasks|Linked tags):\s*(.+?)(?:_)?\s*$/i;
-  while (lines.length) {
-    const last = (lines[lines.length - 1] ?? "").trim();
-    if (!last) {
-      lines.pop();
-      continue;
-    }
-    const match = last.match(pattern);
-    if (!match) break;
-    lines.pop();
-    const refs = match[2].split(",").map((part) => part.trim()).filter(Boolean);
-    const kind = match[1].toLowerCase();
-    if (kind === "linked groups") links.groupIds.push(...refs);
-    else if (kind === "linked tasks") links.taskIds.push(...refs);
-    else links.tagIds.push(...refs);
-  }
-  return { body: lines.join("\n").trim(), links };
-}
 
 /** Safe filename stem from a title or name. */
 export function safeMarkdownStem(name: string): string {
