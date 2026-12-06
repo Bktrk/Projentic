@@ -95,6 +95,10 @@ const CAMERA_PLAIN_EDGES_MIN = 300;
 const ZOOM_WHEEL_K = 0.001;
 /** Lerp toward the wheel zoom target each camera rAF frame. */
 const ZOOM_EASE = 0.32;
+/** Node drag: exponential smoothing time constant (~ZOOM_EASE at 60fps). */
+const DRAG_EASE_TAU = 0.045;
+/** Persist the pin once the body is this close to the pointer target. */
+const DRAG_SETTLE_EPS = 0.1;
 
 /** Convert wheel delta to pixels (deltaMode 0=px, 1=lines, 2=pages). */
 function wheelDeltaPx(e: { deltaX: number; deltaY: number; deltaMode: number }): number {
@@ -489,6 +493,25 @@ function computeRegionsFromPositions(
   return regions;
 }
 
+function setClampedDragTarget(
+  drag: { id: string; targetX: number; targetY: number },
+  x: number,
+  y: number,
+  skipClamp: boolean,
+  projectId: string | undefined,
+  regions: ProjectRegion[],
+) {
+  if (skipClamp) {
+    drag.targetX = x;
+    drag.targetY = y;
+    return;
+  }
+  const tmp: ForceBody = { id: drag.id, x, y, vx: 0, vy: 0 };
+  clampBodyToRegion(tmp, projectId, regions);
+  drag.targetX = tmp.x;
+  drag.targetY = tmp.y;
+}
+
 function clampBodyToRegion(
   body: ForceBody,
   projectId: string | undefined,
@@ -728,6 +751,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
   useEffect(
     () => () => {
       if (cameraRafRef.current) cancelAnimationFrame(cameraRafRef.current);
+      if (dragEaseRafRef.current) cancelAnimationFrame(dragEaseRafRef.current);
       if (gestureEndTimerRef.current) clearTimeout(gestureEndTimerRef.current);
     },
     [],
@@ -755,7 +779,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
     origY: number;
     moved: boolean;
     wasPinned: boolean;
+    targetX: number;
+    targetY: number;
+    released: boolean;
   } | null>(null);
+  const dragEaseLastTRef = useRef(0);
+  const dragEaseRafRef = useRef(0);
+  const simRafRef = useRef(0);
   const marqueeRef = useRef<{
     x0: number;
     y0: number;
@@ -1412,10 +1442,97 @@ export function GraphView({ active = true }: { active?: boolean }) {
     setSimRunning(true);
   }, []);
 
+  const applyDragEase = useCallback((now: number): boolean => {
+    const drag = dragNode.current;
+    if (!drag?.moved) return true;
+    const body = bodiesRef.current.get(drag.id);
+    if (!body) return !!drag.released;
+    const last = dragEaseLastTRef.current;
+    const dt = last > 0 ? Math.min(0.05, (now - last) / 1000) : 1 / 60;
+    dragEaseLastTRef.current = now;
+    const k = 1 - Math.exp(-dt / DRAG_EASE_TAU);
+    body.x += (drag.targetX - body.x) * k;
+    body.y += (drag.targetY - body.y) * k;
+    body.vx = 0;
+    body.vy = 0;
+    return Math.hypot(drag.targetX - body.x, drag.targetY - body.y) < DRAG_SETTLE_EPS;
+  }, []);
+
+  const finishReleasedDragRef = useRef<
+    (drag: NonNullable<(typeof dragNode)["current"]>) => void
+  >(() => {});
+  finishReleasedDragRef.current = (drag) => {
+    if (dragNode.current !== drag) return;
+    if (dragEaseRafRef.current) {
+      cancelAnimationFrame(dragEaseRafRef.current);
+      dragEaseRafRef.current = 0;
+    }
+    dragEaseLastTRef.current = 0;
+    const id = drag.id;
+    const body = bodiesRef.current.get(id);
+    const px = body?.x ?? drag.targetX;
+    const py = body?.y ?? drag.targetY;
+    dragNode.current = null;
+    const persistPin = (x: number, y: number) => {
+      pinnedRef.current.add(id);
+      if (body) {
+        body.x = x;
+        body.y = y;
+      }
+      if (id.startsWith("g:")) setGroupGraphPos(id.slice(2), x, y);
+      else if (useTaskPinsRef.current) setTaskGraphPos(id, x, y);
+    };
+    if (lockOnMoveRef.current && (useTaskPinsRef.current || id.startsWith("g:"))) {
+      persistPin(px, py);
+    } else if (drag.wasPinned) {
+      persistPin(px, py);
+    } else if (id) {
+      pinnedRef.current.delete(id);
+    }
+    if (allMode) {
+      setAllNodesPos((prev) => {
+        const next = new Map(prev);
+        next.set(id, { x: px, y: py });
+        return next;
+      });
+    }
+    setLivePos((prev) => {
+      const next = new Map(prev);
+      next.set(id, { x: px, y: py });
+      return next;
+    });
+    paintNow();
+    setPinRev((n) => n + 1);
+    wakeSim();
+  };
+
+  const ensureDragEaseRaf = useCallback(() => {
+    if (simRafRef.current || dragEaseRafRef.current) return;
+    const tick = (now: number) => {
+      if (simRafRef.current) {
+        dragEaseRafRef.current = 0;
+        return;
+      }
+      const drag = dragNode.current;
+      if (!drag?.moved) {
+        dragEaseRafRef.current = 0;
+        return;
+      }
+      const settled = applyDragEase(now);
+      paintNow();
+      if (drag.released && settled) {
+        finishReleasedDragRef.current(drag);
+        dragEaseRafRef.current = 0;
+        return;
+      }
+      dragEaseRafRef.current = requestAnimationFrame(tick);
+    };
+    dragEaseRafRef.current = requestAnimationFrame(tick);
+  }, [applyDragEase, paintNow]);
+
   useEffect(() => {
     if (!active || !simRunning || !isForce) return;
-    let raf = 0;
-    const loop = () => {
+    const loop = (now: number) => {
       // Skip tick+paint during camera moves only on big graphs. Small graphs
       // keep ticking: the camera is a <g> transform, so pausing freezes then
       // jumps after pan/zoom.
@@ -1423,8 +1540,15 @@ export function GraphView({ active = true }: { active?: boolean }) {
         cameraGesturingRef.current &&
         paintCacheRef.current.edges.length > CAMERA_PLAIN_EDGES_MIN
       ) {
-        raf = requestAnimationFrame(loop);
+        simRafRef.current = requestAnimationFrame(loop);
         return;
+      }
+      const drag = dragNode.current;
+      if (drag?.moved) {
+        const settled = applyDragEase(now);
+        if (drag.released && settled) {
+          finishReleasedDragRef.current(drag);
+        }
       }
       const dragId = dragNode.current?.id;
       if (dragId) pinnedRef.current.add(dragId);
@@ -1505,21 +1629,26 @@ export function GraphView({ active = true }: { active?: boolean }) {
           if (allMode) setAllNodesPos(snap);
           paintNow();
           setSimRunning(false);
+          simRafRef.current = 0;
           return;
         }
       } else {
         quietFrames.current = 0;
       }
-      raf = requestAnimationFrame(loop);
+      simRafRef.current = requestAnimationFrame(loop);
     };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    simRafRef.current = requestAnimationFrame(loop);
+    return () => {
+      cancelAnimationFrame(simRafRef.current);
+      simRafRef.current = 0;
+    };
   }, [
     active,
     simRunning,
     isForce,
     allMode,
     paintNow,
+    applyDragEase,
     setTaskGraphPos,
     setGroupGraphPos,
   ]);
@@ -2334,40 +2463,35 @@ export function GraphView({ active = true }: { active?: boolean }) {
 
   const onNodePointerMove = (e: React.PointerEvent) => {
     const drag = dragNode.current;
-    if (!drag) return;
+    if (!drag || drag.released) return;
     e.preventDefault();
     killSelection();
     const s = scaleRef.current || 1;
     const dx = (e.clientX - drag.startX) / s;
     const dy = (e.clientY - drag.startY) / s;
     if (Math.hypot(dx, dy) > 2) {
-      if (!drag.moved) wakeSim();
+      if (!drag.moved) {
+        dragEaseLastTRef.current = 0;
+        wakeSim();
+      }
       drag.moved = true;
     }
     if (!drag.moved) return;
-    const x = drag.origX + dx;
-    const y = drag.origY + dy;
-    const id = drag.id;
-    const body = bodiesRef.current.get(id);
-    if (body) {
-      body.x = x;
-      body.y = y;
-      if (!(layeredAllModeRef.current && groupPhysicsRef.current)) {
-        clampBodyToRegion(
-          body,
-          taskProjectMapRef.current.get(id),
-          projectRegionsRef.current,
-        );
-      }
-      body.vx = 0;
-      body.vy = 0;
-    }
-    paintNow();
+    setClampedDragTarget(
+      drag,
+      drag.origX + dx,
+      drag.origY + dy,
+      !!(layeredAllModeRef.current && groupPhysicsRef.current),
+      taskProjectMapRef.current.get(drag.id),
+      projectRegionsRef.current,
+    );
+    wakeSim();
+    ensureDragEaseRaf();
   };
 
   const onNodePointerUp = (e: React.PointerEvent) => {
     const drag = dragNode.current;
-    if (!drag) return;
+    if (!drag || drag.released) return;
     const s = scaleRef.current || 1;
     const dx = (e.clientX - drag.startX) / s;
     const dy = (e.clientY - drag.startY) / s;
@@ -2375,7 +2499,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const y = drag.origY + dy;
     const id = drag.id;
     const moved = drag.moved || Math.hypot(dx, dy) > 2;
-    dragNode.current = null;
     const persistPin = (px: number, py: number) => {
       const ix = snapInt(px);
       const iy = snapInt(py);
@@ -2390,6 +2513,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     };
     const alt = e.altKey || altHeld;
     if (!moved && id && alt) {
+      dragNode.current = null;
       if (drag.wasPinned) unlockNode(id);
       else {
         persistPin(drag.origX, drag.origY);
@@ -2399,54 +2523,27 @@ export function GraphView({ active = true }: { active?: boolean }) {
       return;
     }
     if (moved && id) {
-      const body = bodiesRef.current.get(id);
-      let px = x;
-      let py = y;
-      if (body) {
-        body.x = x;
-        body.y = y;
-        if (!(layeredAllModeRef.current && groupPhysicsRef.current)) {
-          clampBodyToRegion(
-            body,
-            taskProjectMapRef.current.get(id),
-            projectRegionsRef.current,
-          );
-        }
-        px = body.x;
-        py = body.y;
-        body.vx = 0;
-        body.vy = 0;
-      }
-      if (lockOnMoveRef.current && (useTaskPinsRef.current || id.startsWith("g:"))) {
-        persistPin(px, py);
-      } else if (drag.wasPinned) {
-        persistPin(px, py);
-      } else {
-        if (id && !drag.wasPinned) pinnedRef.current.delete(id);
-      }
-      if (allMode) {
-        setAllNodesPos((prev) => {
-          const next = new Map(prev);
-          next.set(id, { x: px, y: py });
-          return next;
-        });
-      }
-      setLivePos((prev) => {
-        const next = new Map(prev);
-        next.set(id, { x: px, y: py });
-        return next;
-      });
-      paintNow();
-      setPinRev((n) => n + 1);
+      drag.moved = true;
+      setClampedDragTarget(
+        drag,
+        x,
+        y,
+        !!(layeredAllModeRef.current && groupPhysicsRef.current),
+        taskProjectMapRef.current.get(id),
+        projectRegionsRef.current,
+      );
+      drag.released = true;
       wakeSim();
-    } else {
-      if (id && !drag.wasPinned) pinnedRef.current.delete(id);
-      if (id.startsWith("g:")) {
-        enterGroupLayer(id.slice(2));
-      } else if (id) {
-        if (e.ctrlKey || e.metaKey) toggleTaskSelection(id);
-        else selectTask(id);
-      }
+      ensureDragEaseRaf();
+      return;
+    }
+    dragNode.current = null;
+    if (id && !drag.wasPinned) pinnedRef.current.delete(id);
+    if (id.startsWith("g:")) {
+      enterGroupLayer(id.slice(2));
+    } else if (id) {
+      if (e.ctrlKey || e.metaKey) toggleTaskSelection(id);
+      else selectTask(id);
     }
   };
 
@@ -2480,7 +2577,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
       applyMarqueeHits();
       return;
     }
-    if (dragNode.current) {
+    if (dragNode.current && !dragNode.current.released) {
       onNodePointerMove(e);
       return;
     }
@@ -2518,7 +2615,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
       }
       return;
     }
-    if (dragNode.current) {
+    if (dragNode.current && !dragNode.current.released) {
       onNodePointerUp(e);
       return;
     }
@@ -2547,14 +2644,19 @@ export function GraphView({ active = true }: { active?: boolean }) {
       /* ignore */
     }
     const body = bodiesRef.current.get(n.id);
+    const ox = body?.x ?? n.x;
+    const oy = body?.y ?? n.y;
     dragNode.current = {
       id: n.id,
       startX: e.clientX,
       startY: e.clientY,
-      origX: body?.x ?? n.x,
-      origY: body?.y ?? n.y,
+      origX: ox,
+      origY: oy,
       moved: false,
       wasPinned: pinnedRef.current.has(n.id),
+      targetX: ox,
+      targetY: oy,
+      released: false,
     };
     pinnedRef.current.add(n.id);
     if (body) {
