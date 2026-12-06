@@ -60,6 +60,15 @@ import {
   panZoomAboutPoint,
 } from "@/lib/graph-ease";
 import {
+  createSeparationScratch,
+  easeFrame,
+  seedDriftByProject,
+  separateProjects,
+  syncBodies,
+  updateFrameTargets,
+  type EasedFrame,
+} from "@/lib/graph-frames";
+import {
   NODE_H,
   NODE_W,
   depthTransform,
@@ -200,7 +209,8 @@ type PaintEdge = {
 
 type PaintRegion = {
   projectId: string;
-  frame: SVGPathElement;
+  /** Blob `<path>` (group physics) or wrap `<rect>`. */
+  frame: SVGPathElement | SVGRectElement;
   dot: SVGCircleElement | null;
   label: SVGTextElement | null;
 };
@@ -242,7 +252,9 @@ function rebuildPaintCache(svg: SVGSVGElement | null): PaintCache {
       : null;
     cache.edges.push({ line, grad, from, to });
   }
-  const frames = svg.querySelectorAll<SVGPathElement>("[data-region-frame]");
+  const frames = svg.querySelectorAll<SVGPathElement | SVGRectElement>(
+    "[data-region-frame]",
+  );
   for (let i = 0; i < frames.length; i++) {
     const frame = frames[i];
     const projectId = frame.dataset.regionFrame;
@@ -268,7 +280,8 @@ function paintForceSvg(
     hh: number;
     pad: number;
   } | null,
-) {
+  rects?: SvgRectFrames | null,
+): boolean {
   const moved = new Set<string>();
   const nodes = cache.nodes;
   for (let i = 0; i < nodes.length; i++) {
@@ -335,7 +348,8 @@ function paintForceSvg(
       item.grad.setAttribute("y2", String(end.y));
     }
   }
-  if (!blobs || !cache.regions.length || moved.size === 0) return;
+  const framesMoving = rects ? paintSvgRectFrames(cache, bodies, rects) : false;
+  if (!blobs || !cache.regions.length || moved.size === 0) return framesMoving;
   const byProject = new Map<string, { x: number; y: number }[]>();
   for (const b of bodies.values()) {
     const pid = blobs.projectOf.get(b.id);
@@ -369,6 +383,51 @@ function paintForceSvg(
       r.label.setAttribute("y", String(blob.minY + 20));
     }
   }
+  return framesMoving;
+}
+
+/** Eased wrap frames for the SVG fallback (mirrors the canvas renderer). */
+type SvgRectFrames = {
+  projectOf: Map<string, string>;
+  frames: Map<string, EasedFrame>;
+  seen: Set<string>;
+  /** rAF/perf time of the last paint that was still easing; 0 when idle. */
+  last: number;
+  now: number;
+};
+
+/** Ease each `<rect>` frame toward its members' wrap. True while any still moves. */
+function paintSvgRectFrames(
+  cache: PaintCache,
+  bodies: Map<string, ForceBody>,
+  st: SvgRectFrames,
+): boolean {
+  if (!cache.regions.length) return false;
+  updateFrameTargets(bodies, st.projectOf, NODE_W / 2, NODE_H / 2, st.frames, st.seen);
+  const dt = graphEaseDt(st.now, st.last);
+  let moving = false;
+  for (let i = 0; i < cache.regions.length; i++) {
+    const r = cache.regions[i];
+    if (r.frame.tagName.toLowerCase() !== "rect") continue;
+    const f = st.frames.get(r.projectId);
+    if (!f) continue;
+    if (!easeFrame(f, dt)) moving = true;
+    const c = f.cur;
+    r.frame.setAttribute("x", String(c.minX));
+    r.frame.setAttribute("y", String(c.minY));
+    r.frame.setAttribute("width", String(c.maxX - c.minX));
+    r.frame.setAttribute("height", String(c.maxY - c.minY));
+    if (r.dot) {
+      r.dot.setAttribute("cx", String(c.minX + 14));
+      r.dot.setAttribute("cy", String(c.minY + 16));
+    }
+    if (r.label) {
+      r.label.setAttribute("x", String(c.minX + 24));
+      r.label.setAttribute("y", String(c.minY + 20));
+    }
+  }
+  st.last = moving ? st.now : 0;
+  return moving;
 }
 
 /** Swap edge stroke/markers without remounting (React remounts lag on wheel notches). */
@@ -476,57 +535,6 @@ function computeRegionsFromPositions(
     });
   }
   return regions;
-}
-
-function setClampedDragTarget(
-  drag: { id: string; targetX: number; targetY: number },
-  x: number,
-  y: number,
-  skipClamp: boolean,
-  projectId: string | undefined,
-  regions: ProjectRegion[],
-) {
-  if (skipClamp) {
-    drag.targetX = x;
-    drag.targetY = y;
-    return;
-  }
-  const tmp: ForceBody = { id: drag.id, x, y, vx: 0, vy: 0 };
-  clampBodyToRegion(tmp, projectId, regions);
-  drag.targetX = tmp.x;
-  drag.targetY = tmp.y;
-}
-
-function clampBodyToRegion(
-  body: ForceBody,
-  projectId: string | undefined,
-  regions: ProjectRegion[],
-) {
-  if (!projectId) return;
-  const region = regions.find((r) => r.projectId === projectId);
-  if (!region) return;
-  const hw = NODE_W / 2;
-  const hh = NODE_H / 2;
-  const minX = region.minX + hw;
-  const maxX = region.maxX - hw;
-  const minY = region.minY + hh;
-  const maxY = region.maxY - hh;
-  // Drop speed into the frame so a node resting on it can reach FORCE_SLEEP_ENERGY.
-  // The old check used pre-clamp speed, which stays at the integrator cap forever.
-  if (body.x < minX) {
-    body.x = minX;
-    if (body.vx < 0) body.vx = 0;
-  } else if (body.x > maxX) {
-    body.x = maxX;
-    if (body.vx > 0) body.vx = 0;
-  }
-  if (body.y < minY) {
-    body.y = minY;
-    if (body.vy < 0) body.vy = 0;
-  } else if (body.y > maxY) {
-    body.y = maxY;
-    if (body.vy > 0) body.vy = 0;
-  }
 }
 
 function maxBodySpeed(bodies: Map<string, ForceBody>): number {
@@ -812,18 +820,6 @@ function positionsForPaint(
   return m;
 }
 
-function clampAllBodies(
-  bodies: Map<string, ForceBody>,
-  taskProjectMap: Map<string, string>,
-  regions: ProjectRegion[],
-) {
-  if (!regions.length) return;
-  for (const [id, body] of bodies) {
-    if (id.startsWith("g:")) continue;
-    clampBodyToRegion(body, taskProjectMap.get(id), regions);
-  }
-}
-
 export function GraphView({ active = true }: { active?: boolean }) {
   const paintId = useId().replace(/:/g, "");
   const projectId = useStore((s) => s.activeProjectId);
@@ -1076,6 +1072,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
       if (cameraRafRef.current) cancelAnimationFrame(cameraRafRef.current);
       if (panEaseRafRef.current) cancelAnimationFrame(panEaseRafRef.current);
       if (dragEaseRafRef.current) cancelAnimationFrame(dragEaseRafRef.current);
+      if (svgFrameRafRef.current) cancelAnimationFrame(svgFrameRafRef.current);
       if (gestureEndTimerRef.current) clearTimeout(gestureEndTimerRef.current);
     },
     [],
@@ -1148,6 +1145,15 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const pinnedRef = useRef(new Set<string>());
   const scratchRef = useRef(createForceScratch());
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const sepScratchRef = useRef(createSeparationScratch());
+  const svgFramesRef = useRef<SvgRectFrames>({
+    projectOf: new Map(),
+    frames: new Map(),
+    seen: new Set(),
+    last: 0,
+    now: 0,
+  });
+  const svgFrameRafRef = useRef(0);
   const paintCacheRef = useRef<PaintCache>({
     svg: null,
     nodes: [],
@@ -1645,7 +1651,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
 
     const bodies = bodiesRef.current;
     const pinned = pinnedRef.current;
-    const idSet = new Set(ids);
 
     if (sceneSpaceRef.current !== sceneSpace) {
       bodies.clear();
@@ -1653,24 +1658,35 @@ export function GraphView({ active = true }: { active?: boolean }) {
       sceneSpaceRef.current = sceneSpace;
     }
 
-    for (const id of [...bodies.keys()]) {
-      if (!idSet.has(id)) bodies.delete(id);
-    }
-
-    for (const id of ids) {
-      if (bodies.has(id)) continue;
-      const p = placedOf(id);
-      let pin = false;
+    const placedPinned = (id: string) => {
       if (id.startsWith("g:")) {
         const g = subs.find((s) => `g:${s.id}` === id);
-        if (g?.graphX != null && g.graphY != null) pin = true;
-      } else if (useTaskPinsRef.current) {
-        const t = tasks.find((task) => task.id === id);
-        if (t?.graphX != null && t.graphY != null) pin = true;
+        return g?.graphX != null && g.graphY != null;
       }
-      bodies.set(id, { id, x: p.x, y: p.y, vx: 0, vy: 0 });
-      if (pin) pinned.add(id);
-    }
+      if (!useTaskPinsRef.current) return false;
+      const t = tasks.find((task) => task.id === id);
+      return t?.graphX != null && t.graphY != null;
+    };
+    // Wrap frames: existing bodies stay exactly where the sim had them, and a
+    // new node seeds beside its project's live spot, not the fresh layout's.
+    const wrapFrames = layeredAllModeRef.current && !groupPhysicsRef.current;
+    const drift =
+      wrapFrames && bodies.size
+        ? seedDriftByProject(bodies, seed, taskProjectMapRef.current)
+        : null;
+    const added = syncBodies(
+      bodies,
+      ids,
+      (id) => {
+        const p = placedOf(id);
+        if (!drift || placedPinned(id)) return p;
+        const d = drift.get(taskProjectMapRef.current.get(id) ?? "");
+        return d ? { x: p.x + d.dx, y: p.y + d.dy } : p;
+      },
+      (id, x, y) => ({ id, x, y, vx: 0, vy: 0 }),
+    );
+    for (const id of added) if (placedPinned(id)) pinned.add(id);
+    const reused = added.length < bodies.size;
 
     const reduce =
       typeof window !== "undefined" &&
@@ -1695,7 +1711,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
         GROUP_BLOB_PAD,
         projectRegionsRef.current,
       );
-    } else {
+    } else if (!(wrapFrames && reused)) {
+      // A reseed over live wrap-frame bodies skips the instant quiet ticks so
+      // nothing jumps; the live sim eases the new node in.
       runQuietTicksByPads(
         bodies,
         forceEdgesRef.current,
@@ -1710,7 +1728,19 @@ export function GraphView({ active = true }: { active?: boolean }) {
         projectRegionsRef.current,
         taskProjectMapRef.current,
       );
-      clampAllBodies(bodies, taskProjectMapRef.current, projectRegionsRef.current);
+      if (wrapFrames) {
+        for (let i = 0; i < 200; i++) {
+          const shift = separateProjects(
+            bodies,
+            taskProjectMapRef.current,
+            pinned,
+            NODE_W / 2,
+            NODE_H / 2,
+            sepScratchRef.current,
+          );
+          if (shift < 0.05) break;
+        }
+      }
     }
     algoPosRef.current = snapshotBodies(bodies);
     setAlgoPos(algoPosRef.current);
@@ -1739,6 +1769,14 @@ export function GraphView({ active = true }: { active?: boolean }) {
         }
       : undefined;
 
+  const svgRectFrames = (): SvgRectFrames | null => {
+    if (!layeredAllModeRef.current || groupPhysicsRef.current) return null;
+    const st = svgFramesRef.current;
+    st.projectOf = taskProjectMapRef.current;
+    st.now = performance.now();
+    return st;
+  };
+
   const paintNow = useCallback(() => {
     if (!useSvgRenderer) {
       rendererRef.current?.setPositions(
@@ -1752,12 +1790,11 @@ export function GraphView({ active = true }: { active?: boolean }) {
       paintCacheRef.current.svg !== svg ||
       paintCacheRef.current.nodes.length === 0 ||
       (layeredAllModeRef.current &&
-        groupPhysicsRef.current &&
         paintCacheRef.current.regions.length === 0)
     ) {
       paintCacheRef.current = rebuildPaintCache(svg);
     }
-    paintForceSvg(
+    const framesMoving = paintForceSvg(
       paintCacheRef.current,
       bodiesRef.current,
       depthOfForPaint(),
@@ -1769,7 +1806,15 @@ export function GraphView({ active = true }: { active?: boolean }) {
             pad: GROUP_BLOB_PAD,
           }
         : null,
+      svgRectFrames(),
     );
+    // Keep easing the wrap frames after the sim sleeps, one paint per frame.
+    if (framesMoving && !svgFrameRafRef.current) {
+      svgFrameRafRef.current = requestAnimationFrame(() => {
+        svgFrameRafRef.current = 0;
+        paintNowRef.current();
+      });
+    }
     if (
       cameraGesturingRef.current &&
       paintCacheRef.current.edges.length > CAMERA_PLAIN_EDGES_MIN
@@ -1777,6 +1822,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
       setPaintEdgesPlain(paintCacheRef.current, true);
     }
   }, [useSvgRenderer]);
+  const paintNowRef = useRef(paintNow);
+  paintNowRef.current = paintNow;
 
   const wakeSim = useCallback(() => {
     quietFrames.current = 0;
@@ -1934,12 +1981,18 @@ export function GraphView({ active = true }: { active?: boolean }) {
             projectRegionsRef.current,
             taskProjectMapRef.current,
           );
-          clampAllBodies(
-            bodiesRef.current,
-            taskProjectMapRef.current,
-            projectRegionsRef.current,
-          );
-          energy = maxBodySpeed(bodiesRef.current);
+          // Order: force tick per pad → project separation → (paint) frame ease.
+          const shift = layeredAllModeRef.current
+            ? separateProjects(
+                bodiesRef.current,
+                taskProjectMapRef.current,
+                pinnedRef.current,
+                NODE_W / 2,
+                NODE_H / 2,
+                sepScratchRef.current,
+              )
+            : 0;
+          energy = Math.max(maxBodySpeed(bodiesRef.current), shift);
         }
         noteGraphSimTick();
       }
@@ -2125,13 +2178,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
       taskProjectMapRef.current,
     );
     if (n === 0) return;
-    if (!(layeredAllModeRef.current && groupPhysicsRef.current)) {
-      clampAllBodies(
-        bodiesRef.current,
-        taskProjectMapRef.current,
-        projectRegionsRef.current,
-      );
-    }
     paintNow();
     wakeSim();
   }, [wakeSim, paintNow]);
@@ -2713,6 +2759,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
               pad: GROUP_BLOB_PAD,
             }
           : null,
+        svgRectFrames(),
       );
       if (
         cameraGesturingRef.current &&
@@ -2986,14 +3033,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
       drag.moved = true;
     }
     if (!drag.moved) return;
-    setClampedDragTarget(
-      drag,
-      drag.origX + dx,
-      drag.origY + dy,
-      !!(layeredAllModeRef.current && groupPhysicsRef.current),
-      taskProjectMapRef.current.get(drag.id),
-      projectRegionsRef.current,
-    );
+    drag.targetX = drag.origX + dx;
+    drag.targetY = drag.origY + dy;
     wakeSim();
     ensureDragEaseRaf();
   };
@@ -3033,14 +3074,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
     }
     if (moved && id) {
       drag.moved = true;
-      setClampedDragTarget(
-        drag,
-        x,
-        y,
-        !!(layeredAllModeRef.current && groupPhysicsRef.current),
-        taskProjectMapRef.current.get(id),
-        projectRegionsRef.current,
-      );
+      drag.targetX = x;
+      drag.targetY = y;
       drag.released = true;
       wakeSim();
       ensureDragEaseRaf();
@@ -3956,8 +3991,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
               projectRegions.map((r) => {
                 const project = layerProjects.find((p) => p.id === r.projectId);
                 const tint = tintByProjectId.get(r.projectId);
-                const w = r.maxX - r.minX;
-                const h = r.maxY - r.minY;
                 const fill =
                   "color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent)";
                 const stroke = tint ?? "var(--app-border, #2a2e38)";
@@ -3972,29 +4005,28 @@ export function GraphView({ active = true }: { active?: boolean }) {
                         opacity={0.85}
                       />
                     ) : (
+                      // Geometry comes from paintForceSvg (eased wrap), not React.
                       <rect
-                        x={r.minX}
-                        y={r.minY}
-                        width={w}
-                        height={h}
+                        data-region-frame={r.projectId}
                         rx={12}
                         fill={fill}
                         stroke={stroke}
                         strokeWidth={1.5}
+                        vectorEffect="non-scaling-stroke"
                         opacity={0.85}
                       />
                     )}
                     <circle
-                      data-region-dot={groupPhysics ? r.projectId : undefined}
-                      cx={r.minX + 14}
-                      cy={r.minY + 16}
+                      data-region-dot={r.projectId}
+                      cx={groupPhysics ? r.minX + 14 : undefined}
+                      cy={groupPhysics ? r.minY + 16 : undefined}
                       r={4}
                       fill={tint ?? "var(--app-accent)"}
                     />
                     <text
-                      data-region-label={groupPhysics ? r.projectId : undefined}
-                      x={r.minX + 24}
-                      y={r.minY + 20}
+                      data-region-label={r.projectId}
+                      x={groupPhysics ? r.minX + 24 : undefined}
+                      y={groupPhysics ? r.minY + 20 : undefined}
                       fill="color-mix(in oklab, var(--app-fg, #e8eaed) 72%, transparent)"
                       fontSize={11}
                       fontWeight={600}

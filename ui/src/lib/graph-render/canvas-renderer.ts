@@ -6,6 +6,13 @@
  * at most one animation frame. The canvas stays transparent.
  */
 import { blobFromMembers, GROUP_BLOB_PAD } from "../graph-group-physics";
+import { graphEaseDt } from "../graph-ease";
+import {
+  createEasedFrame,
+  easeFrame,
+  frameTarget,
+  type EasedFrame,
+} from "../graph-frames";
 import { NODE_H, NODE_W } from "./graph-geometry";
 import { drawEdges, drawMarquee } from "./draw-edges";
 import { drawNodes } from "./draw-nodes";
@@ -98,6 +105,10 @@ export function createCanvasRenderer(
   let disposed = false;
   let hitDirty = true;
   let hitIndex: HitIndex | null = null;
+  /** Eased rect frames by project id; survives `setScene` so frames never jump. */
+  const frames = new Map<string, EasedFrame>();
+  /** rAF time of the last paint that was still easing a frame; 0 when idle. */
+  let frameEaseLast = 0;
 
   function markDirty(): void {
     dirty = true;
@@ -154,7 +165,37 @@ export function createCanvasRenderer(
     }
   }
 
-  function paint(): void {
+  /**
+   * Rect frames wrap their members: target = live bbox + pad + label strip,
+   * eased per paint. Returns true while any frame is still moving.
+   */
+  function applyRectFrames(now: number): boolean {
+    const regions = scene.regions;
+    if (!regions.length) return false;
+    const dt = graphEaseDt(now, frameEaseLast);
+    let moving = false;
+    for (let i = 0; i < regions.length; i++) {
+      const r = regions[i] as SceneRegionWithPath & { memberIds?: string[] };
+      if (r.shape !== "rect" || !r.memberIds) continue;
+      let f = frames.get(r.projectId);
+      if (!f) {
+        f = createEasedFrame();
+        frames.set(r.projectId, f);
+      }
+      if (!frameTarget(r.memberIds, positions, NODE_W / 2, NODE_H / 2, f.target)) {
+        continue;
+      }
+      if (!easeFrame(f, dt)) moving = true;
+      r.minX = f.cur.minX;
+      r.minY = f.cur.minY;
+      r.maxX = f.cur.maxX;
+      r.maxY = f.cur.maxY;
+    }
+    frameEaseLast = moving ? now : 0;
+    return moving;
+  }
+
+  function paint(now?: number): void {
     raf = 0;
     if (!dirty) return;
     dirty = false;
@@ -171,12 +212,16 @@ export function createCanvasRenderer(
     g.setTransform(ratio * k, 0, 0, ratio * k, ratio * px, ratio * py);
 
     applyBlobPaths();
+    const framesMoving = applyRectFrames(
+      typeof now === "number" && now > 0 ? now : Date.now(),
+    );
 
     const pos: Map<string, Pt> = positions;
-    drawRegions(g, scene.regions, theme);
+    drawRegions(g, scene.regions, theme, k);
     drawEdges(g, scene.edges, nodesById, pos, theme);
     drawNodes(g, scene.nodes, pos, theme);
     drawMarquee(g, overlay.marquee ?? null, theme, k);
+    if (framesMoving) markDirty();
   }
 
   function invalidate(): void {
@@ -201,6 +246,11 @@ export function createCanvasRenderer(
     },
     setScene(next: GraphScene): void {
       scene = next;
+      if (frames.size) {
+        for (const id of [...frames.keys()]) {
+          if (!next.regions.some((r) => r.projectId === id)) frames.delete(id);
+        }
+      }
       nodesById = new Map();
       for (let i = 0; i < next.nodes.length; i++) {
         const n = next.nodes[i];
@@ -248,6 +298,8 @@ export function createCanvasRenderer(
       canvas = null;
       ctx = null;
       hitIndex = null;
+      frames.clear();
+      frameEaseLast = 0;
       nodesById = new Map();
       positions = new Map();
       scene = emptyScene();

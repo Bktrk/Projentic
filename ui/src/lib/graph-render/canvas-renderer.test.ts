@@ -208,10 +208,10 @@ function fakeRaf() {
     cancel(id: number) {
       pending.delete(id);
     },
-    flush() {
+    flush(t = 0) {
       const cbs = [...pending.values()];
       pending.clear();
-      for (const cb of cbs) cb(0);
+      for (const cb of cbs) cb(t);
     },
   };
 }
@@ -488,7 +488,71 @@ function testSettersAfterPaintScheduleAgain() {
   );
 }
 
+function frameRect(ctx: ReturnType<typeof recordingCtx>) {
+  const rr = ctx.ops.find((o) => o.op === "roundRect");
+  assert(rr, "rect frame painted");
+  return rr as unknown as { x: number; y: number; w: number; h: number };
+}
+
+function testRectFrameWrapsAndEases() {
+  const { renderer, clock, ctx } = mountedRenderer();
+  clock.flush(16);
+  const reg = { ...region("p"), memberIds: ["a", "b"] } as SceneRegion;
+  renderer.setTheme(theme);
+  renderer.setScene({ nodes: [node("a"), node("b")], edges: [], regions: [reg] });
+  renderer.setPositions(
+    new Map([
+      ["a", body("a", 100, 100)],
+      ["b", body("b", 400, 200)],
+    ]),
+  );
+  ctx.ops.length = 0;
+  clock.flush(32);
+  // First sight lands on the wrap: bbox of cards + 48 pad + 24 label strip.
+  let r = frameRect(ctx);
+  assertClose(r.x, 100 - 76 - 48, "wrap left");
+  assertClose(r.y, 100 - 24 - 48 - 24, "wrap top has label strip");
+  assertClose(r.x + r.w, 400 + 76 + 48, "wrap right");
+  assertClose(r.y + r.h, 200 + 24 + 48, "wrap bottom");
+  assertEqual(clock.pending.size, 0, "settled frame does not keep painting");
+
+  // A member moves far: the frame eases, it does not jump, and keeps painting.
+  renderer.setPositions(
+    new Map([
+      ["a", body("a", 100, 100)],
+      ["b", body("b", 1400, 200)],
+    ]),
+  );
+  ctx.ops.length = 0;
+  clock.flush(48);
+  r = frameRect(ctx);
+  const target = 1400 + 76 + 48;
+  const right1 = r.x + r.w;
+  assert(right1 > 400 + 76 + 48 && right1 < target - 100, `first step eases (${right1})`);
+  assert(clock.pending.size === 1, "easing schedules the next paint");
+  // Stale scene coords from a new setScene do not reset the eased frame.
+  renderer.setScene({
+    nodes: [node("a"), node("b")],
+    edges: [],
+    regions: [{ ...region("p"), memberIds: ["a", "b"] } as SceneRegion],
+  });
+  let t = 48;
+  let prev = right1;
+  for (let i = 0; i < 200 && clock.pending.size; i++) {
+    t += 16;
+    ctx.ops.length = 0;
+    clock.flush(t);
+    const right = frameRect(ctx).x + frameRect(ctx).w;
+    assert(right >= prev - 1e-9, "never moves backwards");
+    assert(right <= target + 1e-9, "never overshoots");
+    prev = right;
+  }
+  assertEqual(clock.pending.size, 0, "ease settles and paint goes idle");
+  assertClose(prev, target, "ends on the wrap");
+}
+
 const tests: [string, () => void][] = [
+  ["rect frames wrap members and ease without jumps", testRectFrameWrapsAndEases],
   ["setters only mark dirty (no sync paint)", testSettersDoNotPaintSync],
   ["invalidate coalesces to one rAF", testInvalidateCoalesces],
   ["idle invalidate is zero work", testIdleZeroWork],

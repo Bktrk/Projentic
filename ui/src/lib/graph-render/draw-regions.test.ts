@@ -2,7 +2,11 @@
  * Region paint tests. Run with `npm test` from ui/.
  * Same runner as graph-physics.test.ts (node + jiti).
  */
-import { drawRegions, type SceneRegionWithPath } from "./draw-regions";
+import {
+  drawRegions,
+  REGION_LABEL_MIN_SCREEN_PX,
+  type SceneRegionWithPath,
+} from "./draw-regions";
 import type { SceneRegion, Theme } from "./types";
 
 function fail(msg: string): never {
@@ -181,6 +185,9 @@ function recordingCtx() {
     setLineDash(d: number[]) {
       state.dash = d.slice();
     },
+    clip() {
+      ops.push({ op: "clip" });
+    },
   };
   return ctx;
 }
@@ -283,7 +290,11 @@ function testBlobPath() {
   assert(move, "blob M");
   assertClose(move.x as number, 0, "M x");
   assertClose(move.y as number, 0, "M y");
-  const curves = ctx.ops.filter((o) => o.op === "bezierCurveTo");
+  // The frame path is traced once to paint and once more to clip the label.
+  const firstStroke = ctx.ops.findIndex((o) => o.op === "stroke");
+  const curves = ctx.ops
+    .slice(0, firstStroke)
+    .filter((o) => o.op === "bezierCurveTo");
   assertEqual(curves.length, 2, "two cubics");
   assertClose(curves[0].cp1x as number, 1, "c1x");
   assertClose(curves[0].x as number, 5, "p2x");
@@ -315,7 +326,34 @@ function testBlobEmptyPathSkipsFrame() {
   assert(text, "label still drawn");
 }
 
+function testZoomedOutStrokeAndLabel() {
+  const ctx = recordingCtx();
+  const k = 0.25;
+  drawRegions(asCtx(ctx), [region()], theme, k);
+  const strokes = ctx.ops.filter((o) => o.op === "stroke");
+  assertClose((strokes[0].lineWidth as number) * k, 1.5, "stroke stays 1.5 screen px");
+  const arc = ctx.ops.find((o) => o.op === "arc")!;
+  const text = ctx.ops.find((o) => o.op === "fillText")!;
+  const s = REGION_LABEL_MIN_SCREEN_PX / (11 * k);
+  assertClose(arc.r as number, 4 * s, "dot grows with the label");
+  assertClose(text.x as number, 10 + 24 * s, "label offset scales");
+  assert(String(text.font).includes(`${11 * s}px`), "label font at min screen size");
+  assert(ctx.ops.some((o) => o.op === "clip"), "label and dot clip to the frame");
+}
+
+function testNormalZoomUnchanged() {
+  const ctx = recordingCtx();
+  drawRegions(asCtx(ctx), [region()], theme, 1);
+  const arc = ctx.ops.find((o) => o.op === "arc")!;
+  assertClose(arc.r as number, 4, "dot r4 at k=1");
+  assertClose(arc.x as number, 10 + 14, "dot cx at k=1");
+  const strokes = ctx.ops.filter((o) => o.op === "stroke");
+  assertClose(strokes[0].lineWidth as number, 1.5, "1.5 at k=1");
+}
+
 const tests: [string, () => void][] = [
+  ["zoomed out: 1.5 screen-px stroke, min-size label and dot, clipped", testZoomedOutStrokeAndLabel],
+  ["k=1 looks the same as before", testNormalZoomUnchanged],
   ["rounded rect rx12, fill, tint stroke 1.5, opacity 0.85", testRoundedRectFrame],
   ["tint dot r4 and label 11px w600 are not frame-faded", testDotAndLabelUnfaded],
   ["blob shape traces the SVG path d", testBlobPath],

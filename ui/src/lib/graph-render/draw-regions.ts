@@ -107,38 +107,45 @@ function traceSvgPath(ctx: CanvasRenderingContext2D, d: string): boolean {
   return drew;
 }
 
+/** Trace the frame outline (rounded rect or blob). False when there is nothing to draw. */
+function traceFrame(ctx: CanvasRenderingContext2D, r: SceneRegion): boolean {
+  if (r.shape === "blob") {
+    const d = regionPath(r);
+    return !!d && traceSvgPath(ctx, d);
+  }
+  const w = r.maxX - r.minX;
+  const h = r.maxY - r.minY;
+  ctx.beginPath();
+  if (typeof ctx.roundRect === "function") {
+    ctx.roundRect(r.minX, r.minY, w, h, r.rx);
+  } else {
+    roundedRectPath(ctx, r.minX, r.minY, w, h, r.rx);
+  }
+  return true;
+}
+
 function paintFrame(
   ctx: CanvasRenderingContext2D,
   r: SceneRegion,
-): void {
+  k: number,
+): boolean {
   ctx.save();
   ctx.globalAlpha = r.opacity;
   ctx.fillStyle = r.fill;
   ctx.strokeStyle = r.stroke;
-  ctx.lineWidth = r.strokeWidth;
+  // Stroke width is in screen px: same 1.5px line at any zoom.
+  ctx.lineWidth = r.strokeWidth / k;
   ctx.lineCap = "butt";
   ctx.lineJoin = "miter";
   ctx.setLineDash([]);
-
-  if (r.shape === "blob") {
-    const d = regionPath(r);
-    if (!d || !traceSvgPath(ctx, d)) {
-      ctx.restore();
-      return;
-    }
-  } else {
-    const w = r.maxX - r.minX;
-    const h = r.maxY - r.minY;
-    ctx.beginPath();
-    if (typeof ctx.roundRect === "function") {
-      ctx.roundRect(r.minX, r.minY, w, h, r.rx);
-    } else {
-      roundedRectPath(ctx, r.minX, r.minY, w, h, r.rx);
-    }
+  if (!traceFrame(ctx, r)) {
+    ctx.restore();
+    return false;
   }
   ctx.fill();
   ctx.stroke();
   ctx.restore();
+  return true;
 }
 
 function roundedRectPath(
@@ -162,33 +169,43 @@ function roundedRectPath(
   ctx.closePath();
 }
 
+/** Smallest on-screen label size (px) when zoomed out; dot and offsets scale with it. */
+export const REGION_LABEL_MIN_SCREEN_PX = 9;
+
 /**
  * Project frames under edges. SVG: rect `rx=12` (or live blob `<path>`), fill
- * glass card, stroke tint 1.5px, frame opacity 0.85; tint dot r=4 at
- * (minX+14, minY+16); label 11px w600 at (minX+24, minY+20).
- * Frame opacity does not apply to the dot or label.
+ * glass card, stroke tint 1.5 screen px, frame opacity 0.85; tint dot r=4 at
+ * (minX+14, minY+16); label 11px w600 at (minX+24, minY+20). Below the zoom
+ * where the label would drop under `REGION_LABEL_MIN_SCREEN_PX`, label, dot and
+ * their offsets grow so they stay readable; both are clipped to the frame
+ * (an empty blob still draws them, unclipped, like SVG).
+ * Frame opacity does not apply to the dot or label. `k` is the camera scale.
  */
 export function drawRegions(
   ctx: CanvasRenderingContext2D,
   regions: SceneRegion[],
   theme: Theme,
+  k = 1,
 ): void {
+  const zoom = k > 0 ? k : 1;
   for (let i = 0; i < regions.length; i++) {
     const r = regions[i];
-    paintFrame(ctx, r);
+    const framed = paintFrame(ctx, r, zoom);
+    const s = Math.max(1, REGION_LABEL_MIN_SCREEN_PX / (r.labelSize * zoom));
 
     ctx.save();
+    if (framed && typeof ctx.clip === "function" && traceFrame(ctx, r)) ctx.clip();
     ctx.globalAlpha = 1;
     ctx.fillStyle = r.dotFill;
     ctx.beginPath();
-    ctx.arc(r.minX + 14, r.minY + 16, 4, 0, Math.PI * 2);
+    ctx.arc(r.minX + 14 * s, r.minY + 16 * s, 4 * s, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = r.labelFill;
-    ctx.font = `${r.labelWeight} ${r.labelSize}px ${theme.font}`;
+    ctx.font = `${r.labelWeight} ${r.labelSize * s}px ${theme.font}`;
     ctx.textAlign = "start";
     ctx.textBaseline = "alphabetic";
-    ctx.fillText(r.name, r.minX + 24, r.minY + 20);
+    ctx.fillText(r.name, r.minX + 24 * s, r.minY + 20 * s);
     ctx.restore();
   }
 }
