@@ -4,6 +4,7 @@
  * `ctx.setTransform(dpr*k, 0, 0, dpr*k, dpr*cam.x, dpr*cam.y)` — draw in
  * world units. Do not round positions: rounding at fractional DPR blurs text.
  */
+import { middleEllipsis } from "../middle-ellipsis";
 import { NODE_H, NODE_W } from "./graph-geometry";
 import type { SceneNode, Theme } from "./types";
 
@@ -19,8 +20,12 @@ const PIN_Y = NODE_H - 11;
 const PIN_R = 3.2;
 const PIN_HIT_R = 10;
 /** Label `x={26} y={h/2+4}` (SVG alphabetic baseline). */
-const LABEL_X = 26;
+export const LABEL_X = 26;
 const LABEL_Y = NODE_H / 2 + 4;
+/** Right inset so the name stays inside the card (~16ch at 12px). */
+export const LABEL_RIGHT_PAD = 14;
+/** Pixel budget for the node name. */
+export const LABEL_MAX_WIDTH = NODE_W - LABEL_X - LABEL_RIGHT_PAD;
 /** Hollow ring on the right edge for nodes with cross-project links. */
 const OUTSIDE_X = NODE_W - 10;
 const OUTSIDE_Y = NODE_H / 2;
@@ -43,6 +48,23 @@ function fontShorthand(size: number, weight: number, family: string): string {
     fontCache.set(key, font);
   }
   return font;
+}
+
+const fittedLabelCache = new Map<string, string>();
+const FITTED_LABEL_CACHE_MAX = 2048;
+
+function fitNodeLabel(
+  text: string,
+  font: string,
+  measure: (s: string) => number,
+): string {
+  const key = `${font}\0${LABEL_MAX_WIDTH}\0${text}`;
+  const hit = fittedLabelCache.get(key);
+  if (hit !== undefined) return hit;
+  const fitted = middleEllipsis(text, LABEL_MAX_WIDTH, measure);
+  if (fittedLabelCache.size >= FITTED_LABEL_CACHE_MAX) fittedLabelCache.clear();
+  fittedLabelCache.set(key, fitted);
+  return fitted;
 }
 
 /**
@@ -132,9 +154,14 @@ export function drawNodes(
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     ctx.fillStyle = n.labelFill;
-    ctx.fillText(n.label, LABEL_X, LABEL_Y);
+    const label = fitNodeLabel(
+      n.label,
+      ctx.font,
+      (s) => ctx.measureText(s).width,
+    );
+    ctx.fillText(label, LABEL_X, LABEL_Y);
     if (n.labelStrike) {
-      drawLabelStrike(ctx, n.label, LABEL_X, LABEL_Y, n.labelSize);
+      drawLabelStrike(ctx, label, LABEL_X, LABEL_Y, n.labelSize);
     }
 
     ctx.restore();

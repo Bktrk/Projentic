@@ -7,6 +7,7 @@ import {
 } from "react";
 import { GripVertical } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 function clamp(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, n));
@@ -124,9 +125,9 @@ export function GraphFloatingPanel({
         onPointerCancel={onPointerUp}
       >
         <GripVertical className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-foreground/90">
+        <MiddleTruncate className="min-w-0 flex-1 text-[11px] font-medium text-foreground/90">
           {title}
-        </span>
+        </MiddleTruncate>
         {headerRight ? (
           <div
             className="flex shrink-0 items-center gap-0.5"

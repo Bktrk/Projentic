@@ -1,5 +1,6 @@
 import type { HTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { cnDropRow, type DropMode } from "@/lib/drag-drop";
 
 export function ListRow({
@@ -54,13 +55,17 @@ export function ListRowTitle({
   return (
     <span
       className={cn(
-        "task-title min-w-0 truncate text-sm leading-snug",
+        "task-title min-w-0 text-sm leading-snug",
         completed && "line-through decoration-muted-foreground/80",
         locked && !completed && "text-muted-foreground opacity-55",
         className,
       )}
     >
-      {children}
+      {typeof children === "string" ? (
+        <MiddleTruncate className="w-full">{children}</MiddleTruncate>
+      ) : (
+        children
+      )}
     </span>
   );
 }

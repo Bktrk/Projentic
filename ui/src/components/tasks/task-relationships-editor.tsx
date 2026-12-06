@@ -10,6 +10,7 @@ import { partitionByProject } from "@/lib/selectors";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 export type RelationshipKind =
   | "dependsOn"
@@ -335,9 +336,9 @@ function RelationshipBox({
                             onChange={() => onToggle(t)}
                             className="h-3.5 w-3.5 shrink-0 accent-[var(--app-accent)]"
                           />
-                          <span className="min-w-0 flex-1 truncate leading-snug">
+                          <MiddleTruncate className="min-w-0 flex-1 leading-snug">
                             {t.name}
-                          </span>
+                          </MiddleTruncate>
                           {state === "some" && (
                             <span className="shrink-0 text-[10px] text-red-400">
                               mixed

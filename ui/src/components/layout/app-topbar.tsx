@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Menu } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { Button } from "@/components/ui/button";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 /** Shared page header — hamburger + title + actions. */
 export function AppTopbar({
@@ -28,11 +29,11 @@ export function AppTopbar({
       </Button>
 
       <div className="min-w-0 flex-1">
-        <h1 className="truncate text-[length:var(--text-view)] font-semibold tracking-tight">
-          {title}
+        <h1 className="flex min-w-0 items-baseline text-[length:var(--text-view)] font-semibold tracking-tight">
+          <span className="shrink-0">{title}</span>
           {contextName ? (
-            <span className="ml-2 text-sm font-normal text-muted-foreground">
-              / {contextName}
+            <span className="ml-2 min-w-0 flex-1 text-sm font-normal text-muted-foreground">
+              <MiddleTruncate>{`/ ${contextName}`}</MiddleTruncate>
             </span>
           ) : null}
         </h1>

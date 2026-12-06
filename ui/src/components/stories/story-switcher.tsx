@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { openOutlineLocal } from "@/lib/local-files";
 import { importFailMessage } from "@/lib/save-io";
 import { markWatchedMemoryClean } from "@/lib/watched-file";
@@ -182,9 +183,9 @@ export function StorySwitcher() {
           <BookOpen className="h-3.5 w-3.5" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium leading-tight">
+          <MiddleTruncate className="text-sm font-medium leading-tight">
             {active?.name ?? "No story"}
-          </span>
+          </MiddleTruncate>
           <span className="block truncate text-[11px] text-muted-foreground">
             {stories.length} stor{stories.length === 1 ? "y" : "ies"}
           </span>
@@ -232,7 +233,7 @@ export function StorySwitcher() {
                       <Check className="h-3.5 w-3.5 text-primary" />
                     )}
                   </span>
-                  <span className="truncate">{st.name}</span>
+                  <MiddleTruncate className="min-w-0 flex-1">{st.name}</MiddleTruncate>
                 </button>
                 <Button
                   type="button"

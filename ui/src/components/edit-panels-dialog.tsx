@@ -23,6 +23,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { flattenGroupTree } from "@/lib/group-tree";
 import {
   useProjectGroups,
@@ -168,7 +169,7 @@ function ProjectPickRail({
                     : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
                 )}
               >
-                <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                <MiddleTruncate className="min-w-0 flex-1">{p.name}</MiddleTruncate>
                 {selected && (
                   <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
                 )}

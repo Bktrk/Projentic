@@ -16,6 +16,7 @@ import {
 } from "@/lib/drag-drop";
 import { useProjectDeletedTasks } from "@/lib/selectors";
 import { Button } from "@/components/ui/button";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -295,9 +296,9 @@ export function SettingsView() {
                       key={t.id}
                       className="flex items-center gap-2 rounded-lg px-1 py-1"
                     >
-                      <span className="min-w-0 flex-1 truncate text-sm">
+                      <MiddleTruncate className="min-w-0 flex-1 text-sm">
                         {t.name}
-                      </span>
+                      </MiddleTruncate>
                       <Button
                         size="sm"
                         variant="ghost"

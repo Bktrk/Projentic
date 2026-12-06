@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ColumnHeader } from "@/components/ui/column-header";
 import { ColorDot } from "@/components/ui/color-dot";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import {
   Dialog,
   DialogContent,
@@ -224,9 +225,9 @@ export function CreateChecklistDialog({
                         {i + 1}.
                       </span>
                       <ColorDot color={groupColor(t.groupId, groups)} />
-                      <span className="min-w-0 flex-1 truncate text-sm">
+                      <MiddleTruncate className="min-w-0 flex-1 text-sm">
                         {t.name}
-                      </span>
+                      </MiddleTruncate>
                       {i === steps.length - 1 && steps.length > 1 && (
                         <span className="text-[10px] text-muted-foreground">
                           goal

@@ -4,6 +4,7 @@ import type { TaskGroup } from "@/lib/types";
 import { groupColor } from "@/lib/types";
 import { groupAncestors, groupChildren } from "@/lib/group-tree";
 import { cn } from "@/lib/utils";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 export type LegendGroupRow = TaskGroup & { depth: number };
 
@@ -208,9 +209,9 @@ export function GraphGroupLegend({
                       className="h-2.5 w-2.5 shrink-0 rounded-sm border border-border"
                       style={{ background: color }}
                     />
-                    <span className="min-w-0 flex-1 truncate text-foreground/90">
+                    <MiddleTruncate className="min-w-0 flex-1 text-foreground/90">
                       {g.name}
-                    </span>
+                    </MiddleTruncate>
                   </button>
                 );
               })

@@ -23,6 +23,7 @@ import { Button, IconButton } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
 import { HslColorControl } from "@/components/ui/hsl-color-control";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { ColorDot } from "@/components/ui/color-dot";
 import { cn } from "@/lib/utils";
 
@@ -216,9 +217,11 @@ export function GroupsEditor({
         {addParent && (
           <div className="flex items-center gap-1.5 rounded-md border border-primary/30 bg-primary/10 px-2 py-1 text-[11px]">
             <CornerDownRight className="h-3 w-3 shrink-0 text-primary" />
-            <span className="min-w-0 flex-1 truncate">
-              Adding under{" "}
-              <span className="font-medium text-foreground">{addParent.name}</span>
+            <span className="flex min-w-0 flex-1 items-baseline">
+              <span className="shrink-0">Adding under&nbsp;</span>
+              <MiddleTruncate className="min-w-0 flex-1 font-medium text-foreground">
+                {addParent.name}
+              </MiddleTruncate>
             </span>
             <button
               type="button"

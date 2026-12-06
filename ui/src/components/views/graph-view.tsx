@@ -71,6 +71,9 @@ import {
   createCanvasRenderer,
   type CanvasGraphRenderer,
 } from "@/lib/graph-render/canvas-renderer";
+import { LABEL_MAX_WIDTH } from "@/lib/graph-render/draw-nodes";
+import { measureWithFont, middleEllipsis } from "@/lib/middle-ellipsis";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import {
   clearColorCache,
   resolveColor,
@@ -549,8 +552,12 @@ function readUseSvgRenderer(): boolean {
   }
 }
 
-function truncGraphLabel(label: string): string {
-  return label.length > 16 ? `${label.slice(0, 15)}…` : label;
+function fitGraphLabel(label: string, weight: number, fontFamily: string): string {
+  return middleEllipsis(
+    label,
+    LABEL_MAX_WIDTH,
+    measureWithFont(`${weight} 12px ${fontFamily}`),
+  );
 }
 
 type SceneBuildInput = {
@@ -633,7 +640,7 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
     nodes.push({
       id: n.id,
       kind: n.kind,
-      label: truncGraphLabel(n.label),
+      label: n.label,
       badgeColor: n.badgeColor,
       projectTint: n.projectTint,
       pinned: n.pinned,
@@ -896,6 +903,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
 
   const containerRef = useRef<HTMLDivElement>(null);
   const [useSvgRenderer] = useState(readUseSvgRenderer);
+  const graphFontFamily = useSvgRenderer ? resolveTheme().font : "";
+
   const rendererRef = useRef<CanvasGraphRenderer | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const edgeCountRef = useRef(0);
@@ -3792,7 +3801,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
                       key={hit.id}
                       type="button"
                       className={cn(
-                        "block w-full truncate px-2.5 py-1.5 text-left text-[11px]",
+                        "block w-full min-w-0 px-2.5 py-1.5 text-left text-[11px]",
                         i === findHi
                           ? "bg-secondary text-foreground"
                           : "text-foreground/90 hover:bg-secondary/70",
@@ -3800,10 +3809,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
                       onMouseEnter={() => setFindHi(i)}
                       onClick={() => jumpToNode(hit.id)}
                     >
-                      <span className="truncate">{hit.label}</span>
+                      <MiddleTruncate className="text-[11px]">{hit.label}</MiddleTruncate>
                       {hit.project ? (
-                        <span className="mt-0.5 block truncate text-[10px] text-muted-foreground">
-                          {hit.project}
+                        <span className="mt-0.5 block text-[10px] text-muted-foreground">
+                          <MiddleTruncate>{hit.project}</MiddleTruncate>
                         </span>
                       ) : null}
                     </button>
@@ -4276,7 +4285,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
                         textDecoration: done ? "line-through" : undefined,
                       }}
                     >
-                      {n.label.length > 16 ? `${n.label.slice(0, 15)}…` : n.label}
+                      {fitGraphLabel(n.label, isSub ? 600 : 500, graphFontFamily)}
                     </text>
                   </g>
                 );

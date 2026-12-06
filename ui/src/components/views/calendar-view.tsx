@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { useStore } from "@/lib/store";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { useLayerGroups, useLayerTasks } from "@/lib/selectors";
 import { groupColor } from "@/lib/types";
 import { Button } from "@/components/ui/button";
@@ -419,15 +420,15 @@ function CalendarDayDialog({
                     : "var(--app-border)",
                 }}
               />
-              <span
+              <MiddleTruncate
                 className={cn(
-                  "min-w-0 flex-1 truncate",
+                  "min-w-0 flex-1",
                   t.status === "completed" &&
                     "line-through text-muted-foreground",
                 )}
               >
                 {t.name}
-              </span>
+              </MiddleTruncate>
             </button>
             <button
               type="button"
@@ -738,12 +739,12 @@ export function CalendarView({ search = "" }: { search?: string }) {
                         color: accentForeground(bg),
                       }}
                       className={cn(
-                        "block w-full truncate rounded px-1 py-0.5 text-left text-[10px] leading-tight",
+                        "block w-full min-w-0 overflow-hidden rounded px-1 py-0.5 text-left text-[10px] leading-tight",
                         t.status === "completed" && "line-through opacity-70",
                         selected.has(t.id) && "ring-1 ring-ring/70",
                       )}
                     >
-                      {t.name}
+                      <MiddleTruncate>{t.name}</MiddleTruncate>
                     </button>
                     );
                   })}

@@ -23,7 +23,7 @@ export type SceneNode = {
   id: string;
   /** Which card chrome to use. */
   kind: SceneNodeKind;
-  /** Painted label (truncated to 15 chars + "…" when longer than 16). */
+  /** Painted label (full name; drawNodes / SVG fit it with a middle ellipsis). */
   label: string;
   /** Group/badge hex, or null when the gray fallback is used. */
   badgeColor: string | null;

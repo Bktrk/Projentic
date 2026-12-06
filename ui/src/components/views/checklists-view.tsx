@@ -18,6 +18,7 @@ import { Progress } from "@/components/ui/progress";
 import { EmptyState } from "@/components/ui/empty-state";
 import { HopSelect } from "@/components/ui/hop-select";
 import { CreateChecklistDialog } from "@/components/views/create-checklist-dialog";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import type { Task } from "@/lib/types";
 
 function ChecklistCard({
@@ -65,11 +66,12 @@ function ChecklistCard({
               <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                 Checklist
               </p>
-              <p className="truncate text-sm font-semibold tracking-tight">
+              <MiddleTruncate className="text-sm font-semibold tracking-tight">
                 {list.customName}
-              </p>
-              <p className="truncate text-[11px] text-muted-foreground">
-                Goal: {goal.name}
+              </MiddleTruncate>
+              <p className="flex min-w-0 items-baseline text-[11px] text-muted-foreground">
+                <span className="shrink-0">Goal:&nbsp;</span>
+                <MiddleTruncate className="min-w-0 flex-1">{goal.name}</MiddleTruncate>
               </p>
             </>
           ) : (
@@ -77,9 +79,9 @@ function ChecklistCard({
               <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                 Goal
               </p>
-              <p className="truncate text-sm font-semibold tracking-tight">
+              <MiddleTruncate className="text-sm font-semibold tracking-tight">
                 {goal.name}
-              </p>
+              </MiddleTruncate>
               <p className="text-[11px] text-muted-foreground">
                 {multi
                   ? "Walk back from the goal · one list · goal last"
@@ -294,7 +296,7 @@ export function ChecklistsView() {
             id: `custom:${c.id}`,
             label: (
               <span className="inline-flex min-w-0 items-center gap-1.5">
-                <span className="truncate">{c.name}</span>
+                <MiddleTruncate className="min-w-0">{c.name}</MiddleTruncate>
                 <span className="text-[10px] text-muted-foreground">custom</span>
               </span>
             ),
@@ -311,7 +313,7 @@ export function ChecklistsView() {
           id: t.id,
           label: (
             <span className="inline-flex min-w-0 items-center gap-1.5">
-              <span className="truncate">{t.name}</span>
+              <MiddleTruncate className="min-w-0">{t.name}</MiddleTruncate>
               <span className="tabular text-muted-foreground">
                 {computePriority(t, tasks, weightsByAll)}
               </span>

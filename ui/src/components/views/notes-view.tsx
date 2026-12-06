@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { NotebookPen, Plus, Sparkles, Trash2, ChevronDown, Download, Upload } from "lucide-react";
 import { useStore } from "@/lib/store";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import {
   useLayerGroups,
   useLayerNotes,
@@ -204,7 +205,7 @@ export function NotesView({ search = "" }: { search?: string }) {
                   : "hover:bg-secondary/50",
               )}
             >
-              <p className="truncate text-sm font-medium">{n.title}</p>
+              <MiddleTruncate className="text-sm font-medium">{n.title}</MiddleTruncate>
               <p className="truncate text-[11px] text-muted-foreground">
                 {formatDate(n.updatedAt)}
               </p>
@@ -409,9 +410,9 @@ export function NotesView({ search = "" }: { search?: string }) {
                                         background: groupColor(g.id, groups),
                                       }}
                                     />
-                                    <span className="min-w-0 truncate">
+                                    <MiddleTruncate className="min-w-0">
                                       {g.name}
-                                    </span>
+                                    </MiddleTruncate>
                                   </button>
                                 </li>
                               );
@@ -473,9 +474,9 @@ export function NotesView({ search = "" }: { search?: string }) {
                                     className="h-1.5 w-1.5 shrink-0 rounded-full"
                                     style={{ background: tag.color }}
                                   />
-                                  <span className="min-w-0 truncate">
+                                  <MiddleTruncate className="min-w-0">
                                     {tag.name}
-                                  </span>
+                                  </MiddleTruncate>
                                 </button>
                               </li>
                             );
@@ -573,9 +574,9 @@ export function NotesView({ search = "" }: { search?: string }) {
                                       >
                                         {on ? "✓" : ""}
                                       </span>
-                                      <span className="min-w-0 truncate">
+                                      <MiddleTruncate className="min-w-0">
                                         {t.name}
-                                      </span>
+                                      </MiddleTruncate>
                                     </button>
                                   </li>
                                 );

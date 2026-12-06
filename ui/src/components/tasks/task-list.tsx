@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ViewHeader } from "@/components/ui/view-header";
 import { GroupHeader } from "@/components/ui/group-header";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import {
   Dialog,
   DialogContent,
@@ -526,10 +527,10 @@ export function TaskList({ search = "" }: { search?: string }) {
                       )}
                       <button
                         type="button"
-                        className="min-w-0 flex-1 truncate text-left text-sm font-semibold tracking-tight text-foreground hover:text-foreground/90"
+                        className="min-w-0 flex-1 text-left text-sm font-semibold tracking-tight text-foreground hover:text-foreground/90"
                         onClick={() => toggleCollapsedProject(project.id)}
                       >
-                        {project.name}
+                        <MiddleTruncate>{project.name}</MiddleTruncate>
                       </button>
                       <span className="shrink-0 text-[10px] tabular text-muted-foreground">
                         {projectTaskCount}

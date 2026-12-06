@@ -10,6 +10,7 @@ import { KANBAN_COLUMNS, groupColor, type KanbanColumnId, type Task } from "@/li
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ColorDot } from "@/components/ui/color-dot";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { formatRelative, cn } from "@/lib/utils";
 import { isBlockedByDeps, isLockedTask } from "@/lib/deps";
 import { flattenGroupTree } from "@/lib/group-tree";
@@ -429,9 +430,9 @@ export function KanbanView({ search = "" }: { search?: string }) {
                   <div key={`${col.id}-${section.groupId}`} className="space-y-1.5">
                     <div className="flex items-center gap-1.5 px-0.5">
                       <ColorDot color={section.color} />
-                      <span className="truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      <MiddleTruncate className="min-w-0 flex-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
                         {section.name}
-                      </span>
+                      </MiddleTruncate>
                       <span className="text-[10px] tabular text-muted-foreground/70">
                         {section.tasks.length}
                       </span>

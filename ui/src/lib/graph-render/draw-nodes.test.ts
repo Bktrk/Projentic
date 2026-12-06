@@ -340,7 +340,7 @@ function testBadgePinAndLabel() {
         pinned: true,
         badgeFill: "#aabbcc",
         pinFill: "#112233",
-        label: "Already truncated",
+        label: "Fits on the card",
         labelSize: 12,
         labelWeight: 500,
       }),
@@ -360,7 +360,7 @@ function testBadgePinAndLabel() {
   assertEqual(arcs[2].args[1], NODE_H - 11, "pin dot y");
   assertEqual(arcs[2].args[2], 3.2, "pin dot r");
   const text = ops(calls, "fillText")[0];
-  assertEqual(text.args[0], "Already truncated", "label as given");
+  assertEqual(text.args[0], "Fits on the card", "short label as given");
   assertEqual(text.args[1], 26, "label x");
   assertEqual(text.args[2], 28, "label y");
   assertEqual(
@@ -452,7 +452,17 @@ function testNoStrikeWhenNotDone() {
   const pos = new Map([["n", { x: 0, y: 0 }]]);
   drawNodes(ctx, [node({ id: "n", labelStrike: false })], pos, theme);
   assertEqual(ops(calls, "fillRect").length, 0, "no strike");
-  assertEqual(ops(calls, "measureText").length, 0, "no metrics");
+}
+
+function testLongLabelMiddleEllipsis() {
+  const { ctx, calls } = recordingContext();
+  const pos = new Map([["n", { x: 0, y: 0 }]]);
+  const label = "Implement texture sampling";
+  drawNodes(ctx, [node({ id: "n", label })], pos, theme);
+  const text = ops(calls, "fillText")[0];
+  // Mock measure is 7px per char; LABEL_MAX_WIDTH is 112 → 16 units,
+  // so 15 kept chars at 60/40 → "Implement…pling".
+  assertEqual(text.args[0], "Implement…mpling", "middle ellipsis on long name");
 }
 
 function testDrawOrderLaterOnTop() {
@@ -567,6 +577,7 @@ const tests: [string, () => void][] = [
   ["font shorthand is cached per size+weight", testFontCacheReusesShorthand],
   ["line-through uses font metrics", testLineThroughFromMetrics],
   ["no line-through when labelStrike is false", testNoStrikeWhenNotDone],
+  ["long node names use a middle ellipsis", testLongLabelMiddleEllipsis],
   ["later array entries paint on top", testDrawOrderLaterOnTop],
   ["outside-link hollow ring at card right edge", testOutsideLinkRingAtRightEdge],
   ["outside-link ring falls back to badgeFill", testOutsideLinkRingFallsBackToBadgeFill],
