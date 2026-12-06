@@ -86,6 +86,8 @@ const SCALE_MIN = 0.25;
 const SCALE_MAX = 2.4;
 /** Skip a node DOM write when position moved by this many px or less. */
 const PAINT_POS_EPS = 0.01;
+/** Keep the camera-moving flag this long after wheel / slider / pan / pinch ends. */
+const CAMERA_MOVE_TAIL_MS = 150;
 
 function killSelection() {
   const sel = window.getSelection?.();
@@ -602,10 +604,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const zoomSliderRef = useRef<HTMLInputElement | null>(null);
   const cameraRafRef = useRef(0);
   /**
-   * Zoom/pan/pinch active — ref only (no React setState).
-   * Previously setCameraGesturing toggled edge gradient/marker LOD and ran
-   * useLayoutEffect→rebuildPaintCache on every gesture start/end; discrete
-   * wheel notches (>150ms apart) remounted all edges twice per tick → lag.
+   * Shared "camera is moving" flag — ref only (no React setState).
+   * Wheel zoom, zoom slider/buttons, pan, and pinch set it for the gesture
+   * plus CAMERA_MOVE_TAIL_MS after it ends. The force loop skips tick+paint
+   * while it is set, then resumes from the same bodies.
    */
   const cameraGesturingRef = useRef(false);
   const gestureEndTimerRef = useRef(0);
@@ -614,20 +616,18 @@ export function GraphView({ active = true }: { active?: boolean }) {
     refreshContainerRect();
     cameraGesturingRef.current = true;
   }, [refreshContainerRect]);
-  const endCameraGestureSoon = useCallback((ms = 150) => {
+  const endCameraGestureSoon = useCallback((ms = CAMERA_MOVE_TAIL_MS) => {
     if (gestureEndTimerRef.current) clearTimeout(gestureEndTimerRef.current);
     gestureEndTimerRef.current = window.setTimeout(() => {
       gestureEndTimerRef.current = 0;
       cameraGesturingRef.current = false;
     }, ms);
   }, []);
-  const endCameraGestureNow = useCallback(() => {
-    if (gestureEndTimerRef.current) {
-      clearTimeout(gestureEndTimerRef.current);
-      gestureEndTimerRef.current = 0;
-    }
-    cameraGesturingRef.current = false;
-  }, []);
+  /** Discrete zoom (wheel / slider / buttons): hold the flag through the move plus tail. */
+  const markCameraMoving = useCallback(() => {
+    beginCameraGesture();
+    endCameraGestureSoon();
+  }, [beginCameraGesture, endCameraGestureSoon]);
   const writeCameraDom = useCallback(() => {
     const g = cameraGRef.current;
     const p = panRef.current;
@@ -1338,7 +1338,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (!active || !simRunning || !isForce) return;
     let raf = 0;
     const loop = () => {
-      // Skip force work while zoom/pan/pinch so camera rAF isn't competing.
+      // Skip tick+paint while the camera is moving (and the short tail after).
       if (cameraGesturingRef.current) {
         raf = requestAnimationFrame(loop);
         return;
@@ -2388,7 +2388,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
       if (pointersRef.current.size < 2) {
         pinchRef.current = null;
         flushCamera();
-        endCameraGestureNow();
+        endCameraGestureSoon();
       }
       return;
     }
@@ -2409,7 +2409,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     dragPan.current = null;
     if (d) {
       flushCamera();
-      endCameraGestureNow();
+      endCameraGestureSoon();
     }
     if (d && Math.hypot(e.clientX - d.px, e.clientY - d.py) < 4) {
       clearTaskSelection();
@@ -2538,10 +2538,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
       const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
       const factor = delta > 0 ? 0.92 : delta < 0 ? 1.08 : 1;
       if (factor !== 1) {
-        beginCameraGesture();
+        markCameraMoving();
         const pt = localPoint(e.clientX, e.clientY);
         zoomTo(scaleRef.current * factor, pt);
-        endCameraGestureSoon(150);
       }
       return;
     }
@@ -3462,7 +3461,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
             size="icon-sm"
             variant="ghost"
             className="h-7 w-7 shrink-0"
-            onClick={() => zoomTo(scaleRef.current - 0.15)}
+            onClick={() => {
+              markCameraMoving();
+              zoomTo(scaleRef.current - 0.15);
+            }}
             aria-label="Zoom out"
           >
             <ZoomOut className="h-3.5 w-3.5" />
@@ -3475,14 +3477,23 @@ export function GraphView({ active = true }: { active?: boolean }) {
             step={0.02}
             defaultValue="1"
             aria-label="Zoom"
-            onChange={(e) => zoomTo(Number(e.target.value))}
+            onPointerDown={() => beginCameraGesture()}
+            onPointerUp={() => endCameraGestureSoon()}
+            onPointerCancel={() => endCameraGestureSoon()}
+            onChange={(e) => {
+              markCameraMoving();
+              zoomTo(Number(e.target.value));
+            }}
             className="tint-slider h-6 min-w-0 flex-1 cursor-pointer md:w-28 md:flex-none"
           />
           <Button
             size="icon-sm"
             variant="ghost"
             className="h-7 w-7 shrink-0"
-            onClick={() => zoomTo(scaleRef.current + 0.15)}
+            onClick={() => {
+              markCameraMoving();
+              zoomTo(scaleRef.current + 0.15);
+            }}
             aria-label="Zoom in"
           >
             <ZoomIn className="h-3.5 w-3.5" />
