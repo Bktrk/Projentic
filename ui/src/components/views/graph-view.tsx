@@ -54,6 +54,14 @@ import {
 import { GraphFpsOverlay, noteGraphSimTick } from "@/components/views/graph-fps-overlay";
 import { groupChildren, groupPath } from "@/lib/group-tree";
 import { wheelHeldAfter, wheelMode } from "@/lib/graph-wheel";
+import {
+  NODE_H,
+  NODE_W,
+  depthTransform,
+  depthVisualRect,
+  rectEdge,
+  rectsOverlap,
+} from "@/lib/graph-render/graph-geometry";
 import { cn } from "@/lib/utils";
 import {
   ArrowLeft,
@@ -82,8 +90,6 @@ import {
 } from "@/components/ui/select";
 import { ListTodo } from "lucide-react";
 
-const NODE_W = 152;
-const NODE_H = 48;
 const CX = 400;
 const CY = 300;
 const SCALE_MIN = 0.25;
@@ -145,53 +151,6 @@ function dedupe(nodes: DrawNode[]): DrawNode[] {
     out.push(n);
   }
   return out;
-}
-
-function rectEdge(
-  from: { x: number; y: number },
-  to: { x: number; y: number },
-  hw: number,
-  hh: number,
-  pad = 2,
-): { x: number; y: number } {
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  if (dx === 0 && dy === 0) return { x: to.x, y: to.y };
-  const ax = Math.abs(dx) || 1e-6;
-  const ay = Math.abs(dy) || 1e-6;
-  const t = Math.min((hw + pad) / ax, (hh + pad) / ay);
-  return { x: to.x - dx * t, y: to.y - dy * t };
-}
-
-/** Visual AABB after `translate(x-hw,y-hh+ty) scale(sc)` from the top-left. */
-function depthVisualRect(
-  x: number,
-  y: number,
-  depth?: { scale: number; ty: number } | null,
-): { cx: number; cy: number; hw: number; hh: number } {
-  const ty = depth?.ty ?? 0;
-  const sc = depth?.scale ?? 1;
-  const hw = (NODE_W / 2) * sc;
-  const hh = (NODE_H / 2) * sc;
-  return {
-    cx: x - NODE_W / 2 + hw,
-    cy: y - NODE_H / 2 + ty + hh,
-    hw,
-    hh,
-  };
-}
-
-function rectsOverlap(
-  ax: number,
-  ay: number,
-  aw: number,
-  ah: number,
-  bx: number,
-  by: number,
-  bw: number,
-  bh: number,
-) {
-  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
 }
 
 /** Snap force / pin coords to ints (settle collapse). */
@@ -1411,7 +1370,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
           const task = allTasksRef.current.find((t) => t.id === id);
           if (!task) return { scale: 1, ty: 0 };
           const cl = cardLayersRef.current.get(task.id) ?? 0;
-          return { scale: 1 - 0.02 * cl, ty: cl * 2 };
+          return depthTransform(cl);
         }
       : undefined;
 
@@ -3405,12 +3364,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
                 const dashed = e.kind === "mayUtilize";
                 const layerA = a.task ? (cardLayers.get(a.task.id) ?? 0) : 0;
                 const layerB = b.task ? (cardLayers.get(b.task.id) ?? 0) : 0;
-                const depthRectA = depthActive
-                  ? { scale: 1 - 0.02 * layerA, ty: layerA * 2 }
-                  : null;
-                const depthRectB = depthActive
-                  ? { scale: 1 - 0.02 * layerB, ty: layerB * 2 }
-                  : null;
+                const depthRectA = depthActive ? depthTransform(layerA) : null;
+                const depthRectB = depthActive ? depthTransform(layerB) : null;
                 const va = depthVisualRect(a.x, a.y, depthRectA);
                 const vb = depthVisualRect(b.x, b.y, depthRectB);
                 const start = rectEdge(
@@ -3553,8 +3508,11 @@ export function GraphView({ active = true }: { active?: boolean }) {
                   depthActive && n.task
                     ? (cardLayers.get(n.task.id) ?? 0)
                     : 0;
-                const depthScale = depthActive ? 1 - 0.02 * cardLayer : 1;
-                const depthTy = depthActive ? cardLayer * 2 : 0;
+                const depth = depthActive
+                  ? depthTransform(cardLayer)
+                  : { scale: 1, ty: 0 };
+                const depthScale = depth.scale;
+                const depthTy = depth.ty;
                 const depthPointer = !depthActive || depthOp >= 0.15;
                 const x = n.x - w / 2;
                 const y = n.y - h / 2 + depthTy;
