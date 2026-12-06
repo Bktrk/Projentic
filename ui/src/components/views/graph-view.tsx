@@ -1469,16 +1469,22 @@ export function GraphView({ active = true }: { active?: boolean }) {
         energy = maxBodySpeed(bodiesRef.current);
       }
       paintNow();
+      // Ease the last bit of motion so the velocity cutoff isn't a hard stop.
+      if (!dragNode.current && energy < FORCE_SLEEP_ENERGY * 2.5) {
+        const t = Math.min(1, energy / (FORCE_SLEEP_ENERGY * 2.5));
+        const damp = 0.58 + 0.42 * t;
+        for (const b of bodiesRef.current.values()) {
+          b.vx *= damp;
+          b.vy *= damp;
+        }
+      }
       const asleep = energy < FORCE_SLEEP_ENERGY && !dragNode.current;
       if (asleep) {
         quietFrames.current += 1;
         if (quietFrames.current >= FORCE_SLEEP_FRAMES) {
           simRunningRef.current = false;
-          // Fixed-point collapse: snap bodies to ints, rewrite existing pins as ints.
           const snap = new Map<string, { x: number; y: number }>();
           for (const b of bodiesRef.current.values()) {
-            b.x = snapInt(b.x);
-            b.y = snapInt(b.y);
             b.vx = 0;
             b.vy = 0;
             snap.set(b.id, { x: b.x, y: b.y });
@@ -2332,7 +2338,11 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const s = scaleRef.current || 1;
     const dx = (e.clientX - drag.startX) / s;
     const dy = (e.clientY - drag.startY) / s;
-    if (Math.hypot(dx, dy) > 2) drag.moved = true;
+    if (Math.hypot(dx, dy) > 2) {
+      if (!drag.moved) wakeSim();
+      drag.moved = true;
+    }
+    if (!drag.moved) return;
     const x = drag.origX + dx;
     const y = drag.origY + dy;
     const id = drag.id;
@@ -2549,7 +2559,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
       body.vx = 0;
       body.vy = 0;
     }
-    wakeSim();
   };
 
   const onWheel = (e: React.WheelEvent) => {
