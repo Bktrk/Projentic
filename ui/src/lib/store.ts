@@ -58,6 +58,8 @@ import {
 } from "./deps";
 import { canAddSubgroup, canMoveGroup } from "./group-tree";
 import { isRecognizedSave, stripDangerousKeys } from "./save-io";
+import { installHistory } from "./history";
+import { ACTION_LABELS, COALESCED_ACTIONS } from "./history-actions";
 
 function withTaskStatus(t: Task, status: TaskStatus): Task {
   return {
@@ -543,7 +545,7 @@ function pruneCustomChecklists(
     .filter((cl) => cl.taskIds.length > 0);
 }
 
-type Store = AppData & {
+export type Store = AppData & {
   graphScopeGroupId: string | null;
   graphEgoTaskId: string | null;
   graphShowAll: boolean;
@@ -3485,6 +3487,12 @@ export const useStore = create<Store>()(
     },
   ),
 );
+
+installHistory(useStore, {
+  labels: ACTION_LABELS,
+  coalesce: COALESCED_ACTIONS,
+  visibleProjectIds: (s) => onLayerProjectIds(s.projects, s.activeProjectId),
+});
 
 // hydrate-gate: block bp-data writes until useStoreHydration finishes.
 // Single rehydrate driver lives in use-store-hydration.ts (skipHydration: true).
