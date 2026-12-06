@@ -1,0 +1,102 @@
+import type { ReactNode } from "react";
+import { X } from "lucide-react";
+import { useStore } from "@/lib/store";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+export type AppNavItem<Id extends string = string> = {
+  id: Id;
+  label: string;
+  icon: React.ElementType;
+};
+
+/** Shared left rail — same collapse / overlay / chrome for every app. */
+export function AppSidebar<Id extends string>({
+  title,
+  items,
+  activeId,
+  onNavigate,
+  extras,
+  footer,
+}: {
+  title: string;
+  items: AppNavItem<Id>[];
+  activeId: Id;
+  onNavigate: (id: Id) => void;
+  extras?: ReactNode;
+  footer: ReactNode;
+}) {
+  const sidebarOpen = useStore((s) => s.sidebarOpen);
+  const setSidebarOpen = useStore((s) => s.setSidebarOpen);
+
+  return (
+    <>
+      {sidebarOpen && (
+        <button
+          type="button"
+          className="fixed inset-0 z-30 bg-black/40 md:hidden"
+          aria-label="Close sidebar"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      <aside
+        className={cn(
+          "fixed inset-y-0 left-0 z-40 flex w-[min(100%,17.5rem)] flex-col border-r border-border bg-[var(--app-elevated)] pt-[var(--grok-banner-h,0px)] shadow-[var(--app-shadow-panel)] transition-transform duration-250 md:static md:z-0 md:h-full md:w-full md:translate-x-0 md:border-r-0 md:pt-0 md:shadow-none",
+          sidebarOpen ? "translate-x-0" : "-translate-x-full",
+        )}
+      >
+        <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-3 md:pt-4">
+          <div className="min-w-0">
+            <p className="truncate text-[length:var(--text-product)] font-semibold leading-tight tracking-tight">
+              {title}
+            </p>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="md:hidden"
+            aria-label="Close sidebar"
+            onClick={() => setSidebarOpen(false)}
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+
+        {extras}
+
+        <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
+          {items.map((item) => {
+            const Icon = item.icon;
+            const active = activeId === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  onNavigate(item.id);
+                  if (typeof window !== "undefined" && window.innerWidth < 768) {
+                    setSidebarOpen(false);
+                  }
+                }}
+                className={cn(
+                  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors",
+                  active
+                    ? "bg-secondary font-medium text-foreground"
+                    : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
+                )}
+              >
+                <Icon className="h-4 w-4 shrink-0 opacity-80" />
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="shrink-0 border-t border-border px-3 py-3">
+          {footer}
+        </div>
+      </aside>
+    </>
+  );
+}

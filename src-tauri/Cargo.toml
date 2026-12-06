@@ -1,0 +1,27 @@
+[package]
+name = "bpp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "BPP desktop. Outlines, a board, notes, and a graph, backed by markdown."
+
+[lib]
+name = "bpp_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+bpp-markdown = { path = "../crates/bpp-markdown" }
+bpp-model = { path = "../crates/bpp-model" }
+bpp-store = { path = "../crates/bpp-store" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

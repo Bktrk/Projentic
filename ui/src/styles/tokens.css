@@ -1,0 +1,78 @@
+@theme {
+  --font-sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --color-background: var(--app-bg);
+  --color-foreground: var(--app-fg);
+  --color-card: var(--app-card);
+  --color-card-foreground: var(--app-fg);
+  --color-popover: var(--app-elevated);
+  --color-popover-foreground: var(--app-fg);
+  --color-primary: var(--app-accent);
+  --color-primary-foreground: var(--app-accent-fg);
+  --color-secondary: var(--app-subtle);
+  --color-secondary-foreground: var(--app-fg);
+  --color-muted: var(--app-subtle);
+  --color-muted-foreground: var(--app-muted);
+  --color-accent: var(--app-subtle);
+  --color-accent-foreground: var(--app-fg);
+  --color-destructive: var(--app-danger);
+  --color-destructive-foreground: #fafafa;
+  --color-border: var(--app-border);
+  --color-input: var(--app-border);
+  --color-ring: var(--app-accent);
+  --color-success: var(--app-success);
+  --color-warning: var(--app-warning);
+  --color-elevated: var(--app-elevated);
+  --color-faint: var(--app-faint);
+  --color-danger: var(--app-danger);
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-2xl: 22px;
+
+  --shadow-panel: var(--app-shadow-panel);
+  --shadow-dialog: 0 18px 40px rgb(0 0 0 / 28%);
+
+  --z-sidebar: 40;
+  --z-sheet: 45;
+  --z-dialog: 50;
+  --z-toast: 60;
+
+  --text-2xs: 0.625rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+}
+
+/* Classic chrome (locked look) — also the fallback before data-chrome is set. */
+:root,
+[data-chrome="classic"] {
+  --text-product: 0.875rem;
+  --text-view: 0.875rem;
+  --text-panel: 0.75rem;
+  --header-pad-y: 0.5rem;
+  --app-shadow-panel: 0 1px 2px rgb(0 0 0 / 6%);
+  --app-shadow-sheet: var(--app-shadow-panel);
+  --app-elevated-highlight: transparent;
+}
+
+[data-chrome="sheet"] {
+  --text-product: 1.375rem;
+  --text-view: 1.125rem;
+  --text-panel: 0.8125rem;
+  --header-pad-y: 0.75rem;
+  --app-elevated-highlight: inset 0 1px 0 rgb(255 255 255 / 6%);
+  --app-shadow-panel: var(--app-elevated-highlight), 0 1px 0 rgb(0 0 0 / 4%),
+    0 8px 24px rgb(0 0 0 / 6%);
+  --app-shadow-sheet: var(--app-shadow-panel);
+}
+
+[data-theme="dark"][data-chrome="sheet"] {
+  --app-elevated-highlight: inset 0 1px 0 rgb(255 255 255 / 4%);
+  --app-shadow-panel: var(--app-elevated-highlight), 0 8px 28px rgb(0 0 0 / 35%);
+  --app-shadow-sheet: var(--app-shadow-panel);
+}

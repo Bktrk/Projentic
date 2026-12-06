@@ -1,0 +1,7 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./styles/tokens.css";
+@import "./styles/theme.css";
+@import "./styles/base.css";
+@import "./styles/skins.css";
+@import "./styles/codemirror-markdown.css";
