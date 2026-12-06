@@ -15,6 +15,21 @@ async function pickOpen(multiple: boolean): Promise<string[]> {
   }
 }
 
+/** No-op in the desktop app. The old shell calls this on startup; web hosts register a worker. */
+export async function registerLocalServiceWorker(): Promise<boolean> {
+  const tauri =
+    typeof window !== "undefined" &&
+    ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
+  if (tauri) return false;
+  if (typeof window === "undefined" || !("serviceWorker" in navigator)) return false;
+  try {
+    await navigator.serviceWorker.register("/sw-local.js", { scope: "/" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function readTextFile(path: string): Promise<string> {
   return invoke<string>("read_text_file", { path });
 }

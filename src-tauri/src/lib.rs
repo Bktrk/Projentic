@@ -306,6 +306,12 @@ fn read_text_file(path: String) -> Result<String, String> {
     fs::read_to_string(&path).map_err(|error| format!("could not read {path}: {error}"))
 }
 
+/// Name the old UI uses when a disk change is merged back in.
+#[tauri::command]
+fn read_text_path(path: String) -> Result<String, String> {
+    read_text_file(path)
+}
+
 #[tauri::command]
 fn write_text_file(path: String, content: String) -> Result<(), String> {
     let file = PathBuf::from(&path);
@@ -416,6 +422,7 @@ pub fn run() {
             pick_open_files,
             pick_save_path,
             read_text_file,
+            read_text_path,
             write_text_file
         ])
         .run(tauri::generate_context!())

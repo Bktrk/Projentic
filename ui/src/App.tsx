@@ -1,20 +1,69 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Toaster } from "sonner";
-import { TooltipProvider } from "@/components/ui/tooltip";
-import { ResizableRails } from "@/components/ui/resizable-rails";
+import { useStore } from "@/lib/store";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
+import { EmptyProjectsState } from "@/components/layout/project-switcher";
 import { TaskList } from "@/components/tasks/task-list";
-import { TaskDetail } from "@/components/tasks/task-detail";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { BottomSheet } from "@/components/ui/sheet";
+import { ResizableRails } from "@/components/ui/resizable-rails";
+import { applyThemeColors, isThemeStreaming } from "@/lib/color";
+import { registerLocalServiceWorker, readTextFile } from "@/lib/local-files";
 import { UncompleteWarningDialog } from "@/components/uncomplete-warning-dialog";
+import { OutsideChangeDialog } from "@/components/outside-change-dialog";
 import { SharedEditOutlineDialog, useEditOutlineHotkey } from "@/components/edit-panels-dialog";
-import { StoriesShell } from "@/components/stories/stories-shell";
-import { applyThemeColors } from "@/lib/color";
-import { useStore } from "@/lib/store";
 import { useStoreHydration } from "@/lib/use-store-hydration";
+import { useSaveHotkey } from "@/lib/use-save-hotkey";
+import { isOutlineJsonPath, parseSaveText } from "@/lib/save-io";
+import {
+  beginApplyingFromDisk,
+  considerSettledPath,
+  endApplyingFromDisk,
+  syncWatchedFilePaths,
+} from "@/lib/watched-file";
 import { allowAppDataWrites } from "@/lib/desktop-storage";
-import { parseSaveText } from "@/lib/save-io";
-import { readTextFile } from "@/lib/local-files";
+import { onWorkspaceSettled, workspaceSnapshot } from "./api";
+import { StoriesShell } from "@/components/stories/stories-shell";
+import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from "react";
+
+const KanbanView = lazy(() =>
+  import("@/components/views/kanban-view").then((m) => ({ default: m.KanbanView })),
+);
+const GraphView = lazy(() =>
+  import("@/components/views/graph-view").then((m) => ({
+    default: m.GraphView as ComponentType<{ active: boolean }>,
+  })),
+);
+const DepsView = lazy(() =>
+  import("@/components/views/deps-view").then((m) => ({ default: m.DepsView })),
+);
+const CalendarView = lazy(() =>
+  import("@/components/views/calendar-view").then((m) => ({ default: m.CalendarView })),
+);
+const NotesView = lazy(() =>
+  import("@/components/views/notes-view").then((m) => ({ default: m.NotesView })),
+);
+const GalleryView = lazy(() =>
+  import("@/components/views/gallery-view").then((m) => ({ default: m.GalleryView })),
+);
+const SettingsView = lazy(() =>
+  import("@/components/views/settings-view").then((m) => ({ default: m.SettingsView })),
+);
+const PomodoroView = lazy(() =>
+  import("@/components/views/pomodoro-view").then((m) => ({ default: m.PomodoroView })),
+);
+const ChecklistsView = lazy(() =>
+  import("@/components/views/checklists-view").then((m) => ({ default: m.ChecklistsView })),
+);
+const TaskDetail = lazy(() =>
+  import("@/components/tasks/task-detail").then((m) => ({ default: m.TaskDetail })),
+);
+
+function LazyPane({ children }: { children: ReactNode }) {
+  return <Suspense fallback={null}>{children}</Suspense>;
+}
+
+import { cn } from "@/lib/utils";
 import {
   SIDEBAR_RAIL_BASE_REM,
   SIDEBAR_RAIL_MAX_REM,
@@ -22,18 +71,6 @@ import {
   SIDE_PANEL_RAIL_MAX_REM,
   type ViewType,
 } from "@/lib/types";
-import { cn } from "@/lib/utils";
-import { onWorkspaceSettled, workspaceSnapshot } from "./api";
-
-const KanbanView = lazy(() => import("@/components/views/kanban-view").then((m) => ({ default: m.KanbanView })));
-const GraphView = lazy(() => import("@/components/views/graph-view").then((m) => ({ default: m.GraphView })));
-const DepsView = lazy(() => import("@/components/views/deps-view").then((m) => ({ default: m.DepsView })));
-const ChecklistsView = lazy(() => import("@/components/views/checklists-view").then((m) => ({ default: m.ChecklistsView })));
-const CalendarView = lazy(() => import("@/components/views/calendar-view").then((m) => ({ default: m.CalendarView })));
-const NotesView = lazy(() => import("@/components/views/notes-view").then((m) => ({ default: m.NotesView })));
-const GalleryView = lazy(() => import("@/components/views/gallery-view").then((m) => ({ default: m.GalleryView })));
-const PomodoroView = lazy(() => import("@/components/views/pomodoro-view").then((m) => ({ default: m.PomodoroView })));
-const SettingsView = lazy(() => import("@/components/views/settings-view").then((m) => ({ default: m.SettingsView })));
 
 function useWorkspaceRefresh(ready: boolean) {
   useEffect(() => {
@@ -41,11 +78,15 @@ function useWorkspaceRefresh(ready: boolean) {
     let unlisten: (() => void) | undefined;
     let timer = 0;
     let closed = false;
-    void onWorkspaceSettled(() => {
+    void onWorkspaceSettled((path) => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
+        const decision = considerSettledPath(path);
+        if (decision !== "reload") return;
+        beginApplyingFromDisk();
         allowAppDataWrites(false);
         void useStore.persist.rehydrate()?.finally(() => {
+          endApplyingFromDisk();
           if (!closed) allowAppDataWrites(true);
         });
       }, 40);
@@ -63,22 +104,73 @@ function useWorkspaceRefresh(ready: boolean) {
 
 export function App() {
   const hydrated = useStoreHydration();
-  useEditOutlineHotkey();
-  useWorkspaceRefresh(hydrated);
   const view = useStore((s) => s.activeView);
   const projects = useStore((s) => s.projects);
+  const boundSourcePathsSig = useStore((s) =>
+    s.projects
+      .map((p) => p.sourcePath?.trim() ?? "")
+      .filter((p) => p.length > 0 && !isOutlineJsonPath(p))
+      .join("\0"),
+  );
   const theme = useStore((s) => s.settings.theme);
   const accent = useStore((s) => s.settings.accent);
   const customAccent = useStore((s) => s.settings.customAccent);
-  const tintStrength = useStore((s) => s.settings.tintStrength);
-  const brightness = useStore((s) => s.settings.brightness);
-  const chromeStyle = useStore((s) => s.settings.chromeStyle);
-  const sidebarWidth = useStore((s) => s.settings.sidebarWidth);
-  const sidePanelWidth = useStore((s) => s.settings.sidePanelWidth);
+  const tintStrength = useStore((s) => s.settings.tintStrength ?? 28);
+  const brightness = useStore((s) => s.settings.brightness ?? 50);
+  const glassOpacity = useStore((s) => s.settings.glassOpacity ?? 40);
+  const chromeStyle = useStore((s) => s.settings.chromeStyle ?? "sheet");
+  const sidebarWidth = useStore((s) => s.settings.sidebarWidth ?? SIDEBAR_RAIL_BASE_REM);
+  const sidePanelWidth = useStore((s) => s.settings.sidePanelWidth ?? SIDE_PANEL_RAIL_BASE_REM);
   const updateSettings = useStore((s) => s.updateSettings);
   const selectedTaskId = useStore((s) => s.selectedTaskId);
   const selectedTaskIds = useStore((s) => s.selectedTaskIds);
-  const [storiesOpen, setStoriesOpen] = useState(false);
+  const calendarDetailOpen = useStore((s) => s.calendarDetailOpen);
+  const selectTask = useStore((s) => s.selectTask);
+  const clearTaskSelection = useStore((s) => s.clearTaskSelection);
+  const closeCalendarDetail = useStore((s) => s.closeCalendarDetail);
+  const [storiesOpen, setStoriesOpen] = useState(
+    () => typeof window !== "undefined" && window.location.pathname.startsWith("/stories"),
+  );
+  useEditOutlineHotkey();
+  useSaveHotkey();
+  useWorkspaceRefresh(hydrated);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    const paths = boundSourcePathsSig ? boundSourcePathsSig.split("\0").filter(Boolean) : [];
+    void syncWatchedFilePaths(paths);
+  }, [hydrated, boundSourcePathsSig]);
+
+  const [graphReady, setGraphReady] = useState(false);
+  useEffect(() => {
+    if (!hydrated) return;
+    let cancelled = false;
+    const arm = () => {
+      if (!cancelled) setGraphReady(true);
+    };
+    if (typeof requestIdleCallback !== "undefined") {
+      const id = requestIdleCallback(arm, { timeout: 300 });
+      return () => {
+        cancelled = true;
+        cancelIdleCallback(id);
+      };
+    }
+    const t = window.setTimeout(arm, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [hydrated]);
+
+  const [seen, setSeen] = useState(() => new Set<ViewType>([view]));
+  useEffect(() => {
+    setSeen((prev) => {
+      if (prev.has(view)) return prev;
+      const next = new Set(prev);
+      next.add(view);
+      return next;
+    });
+  }, [view]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -87,15 +179,26 @@ export function App() {
     root.dataset.accent = customAccent ? "custom" : accent;
     root.dataset.chrome = chromeStyle === "classic" ? "classic" : "sheet";
     root.style.setProperty("--side-panel-rail", `${sidePanelWidth}rem`);
-    root.style.setProperty("--app-glass", "40%");
-    applyThemeColors({
-      theme,
-      accent,
-      customAccent,
-      tintStrength: tintStrength ?? 28,
-      brightness: brightness ?? 50,
+    const glass = Math.max(5, Math.min(100, Math.round(glassOpacity)));
+    root.style.setProperty("--app-glass", `${glass}%`);
+    root.style.setProperty("--app-glass-border", `${Math.max(18, Math.round(glass * 0.7))}%`);
+    root.style.setProperty("--app-glass-soft", `${Math.max(20, Math.round(glass * 0.85))}%`);
+    const id = requestAnimationFrame(() => {
+      if (isThemeStreaming()) return;
+      applyThemeColors({
+        theme,
+        accent,
+        customAccent,
+        tintStrength: tintStrength ?? 0,
+        brightness: brightness ?? 50,
+      });
     });
-  }, [theme, accent, customAccent, tintStrength, brightness, chromeStyle, sidePanelWidth]);
+    return () => cancelAnimationFrame(id);
+  }, [theme, accent, customAccent, tintStrength, brightness, glassOpacity, chromeStyle, sidePanelWidth]);
+
+  useEffect(() => {
+    void registerLocalServiceWorker();
+  }, []);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -113,9 +216,7 @@ export function App() {
           const text = await readTextFile(example.path);
           const parsed = parseSaveText(text);
           if (!parsed.ok) continue;
-          if (parsed.data && (parsed.data as { format?: string }).format === "bpstories-timeline") {
-            continue;
-          }
+          if (parsed.data && (parsed.data as { format?: string }).format === "bpstories-timeline") continue;
           const imported = useStore.getState().importSave(parsed.data, { prefer: "project" });
           if (imported.kind === "outline" && imported.projectId) {
             const directory = await import("@tauri-apps/api/core").then((mod) =>
@@ -150,44 +251,27 @@ export function App() {
   useEffect(() => {
     const open = (event: Event) => {
       event.preventDefault();
+      if (window.location.pathname !== "/stories") {
+        window.history.pushState({}, "", "/stories");
+      }
       setStoriesOpen(true);
     };
     const close = (event: Event) => {
       event.preventDefault();
+      if (window.location.pathname !== "/") {
+        window.history.pushState({}, "", "/");
+      }
       setStoriesOpen(false);
     };
+    const onPop = () => setStoriesOpen(window.location.pathname.startsWith("/stories"));
     window.addEventListener("bpp-open-stories", open);
     window.addEventListener("bpp-close-stories", close);
+    window.addEventListener("popstate", onPop);
     return () => {
       window.removeEventListener("bpp-open-stories", open);
       window.removeEventListener("bpp-close-stories", close);
+      window.removeEventListener("popstate", onPop);
     };
-  }, []);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target?.closest("input, textarea, select")) return;
-      const views: ViewType[] = [
-        "list",
-        "kanban",
-        "graph",
-        "deps",
-        "checklists",
-        "calendar",
-        "notes",
-        "gallery",
-        "pomodoro",
-        "settings",
-      ];
-      const index = Number(event.key) - 1;
-      if (index >= 0 && index < views.length) {
-        setStoriesOpen(false);
-        useStore.getState().setView(views[index]!);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   if (!hydrated) {
@@ -208,23 +292,29 @@ export function App() {
     );
   }
 
+  const noProjects = projects.length === 0;
+
+  const pane = (id: ViewType, node: ReactNode) =>
+    id === view || seen.has(id) ? (
+      <div className={cn("min-h-0 min-w-0 flex-1 flex-col overflow-hidden", view === id ? "flex" : "hidden")}>
+        {node}
+      </div>
+    ) : null;
+
   const showDetail =
-    projects.length > 0 &&
+    !noProjects &&
     (selectedTaskIds.length > 0 || !!selectedTaskId) &&
     view !== "notes" &&
     view !== "settings" &&
     view !== "gallery" &&
     view !== "pomodoro" &&
-    view !== "checklists";
-
-  const pane = (id: ViewType, node: ReactNode) => (
-    <div className={cn("min-h-0 min-w-0 flex-1 flex-col overflow-hidden", view === id ? "flex" : "hidden")}>{node}</div>
-  );
+    view !== "checklists" &&
+    ((view !== "calendar" && view !== "deps") || calendarDetailOpen);
 
   return (
     <TooltipProvider delayDuration={300}>
       <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
-        <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1 pt-[var(--grok-banner-h,0px)]">
           <div className="md:hidden">
             <Sidebar />
           </div>
@@ -241,17 +331,45 @@ export function App() {
                 <Topbar />
                 <div className="flex min-h-0 flex-1 overflow-hidden">
                   <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-                    {pane("list", <TaskList />)}
-                    {pane("kanban", <Suspense fallback={null}><KanbanView /></Suspense>)}
-                    {pane("graph", <Suspense fallback={null}><GraphView active={view === "graph"} /></Suspense>)}
-                    {pane("deps", <Suspense fallback={null}><DepsView /></Suspense>)}
-                    {pane("checklists", <Suspense fallback={null}><ChecklistsView /></Suspense>)}
-                    {pane("calendar", <Suspense fallback={null}><CalendarView /></Suspense>)}
-                    {pane("notes", <Suspense fallback={null}><NotesView /></Suspense>)}
-                    {pane("gallery", <Suspense fallback={null}><GalleryView /></Suspense>)}
-                    {pane("pomodoro", <Suspense fallback={null}><PomodoroView /></Suspense>)}
-                    {pane("settings", <Suspense fallback={null}><SettingsView /></Suspense>)}
+                    {noProjects && view !== "settings" ? (
+                      <EmptyProjectsState />
+                    ) : (
+                      <>
+                        {pane("list", <TaskList />)}
+                        {pane("kanban", <LazyPane><KanbanView /></LazyPane>)}
+                        {pane(
+                          "graph",
+                          graphReady ? (
+                            <LazyPane>
+                              <GraphView active={view === "graph"} />
+                            </LazyPane>
+                          ) : null,
+                        )}
+                        {pane("deps", <LazyPane><DepsView /></LazyPane>)}
+                        {pane("checklists", <LazyPane><ChecklistsView /></LazyPane>)}
+                        {pane("calendar", <LazyPane><CalendarView /></LazyPane>)}
+                        {pane("notes", <LazyPane><NotesView /></LazyPane>)}
+                        {pane("gallery", <LazyPane><GalleryView /></LazyPane>)}
+                        {pane("pomodoro", <LazyPane><PomodoroView /></LazyPane>)}
+                        {pane("settings", <LazyPane><SettingsView /></LazyPane>)}
+                      </>
+                    )}
                   </main>
+                  {showDetail && (
+                    <BottomSheet
+                      className="z-[70]"
+                      label="Task details"
+                      onClose={() => {
+                        closeCalendarDetail();
+                        clearTaskSelection();
+                        selectTask(null);
+                      }}
+                    >
+                      <LazyPane>
+                        <TaskDetail />
+                      </LazyPane>
+                    </BottomSheet>
+                  )}
                 </div>
               </div>
             }
@@ -261,14 +379,17 @@ export function App() {
               widthRem: sidePanelWidth,
               onWidthRem: (rem) => updateSettings({ sidePanelWidth: rem }),
               children: (
-                <div data-side-panel className="relative z-[70] h-full min-h-0">
-                  <TaskDetail />
+                <div data-side-panel className="relative z-[70] h-full min-h-0 [&_[data-detail-panel]]:md:w-full">
+                  <LazyPane>
+                    <TaskDetail />
+                  </LazyPane>
                 </div>
               ),
             }}
           />
         </div>
         <UncompleteWarningDialog />
+        <OutsideChangeDialog />
         <SharedEditOutlineDialog />
         <Toaster theme={theme} position="bottom-right" toastOptions={{ className: "border-border bg-card text-foreground" }} />
       </div>
