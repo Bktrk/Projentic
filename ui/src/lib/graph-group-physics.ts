@@ -28,14 +28,25 @@ export function nodeCorners(x: number, y: number, hw: number, hh: number): Pt[] 
   ];
 }
 
-/** Centroid of members; radius reaches the farthest node corner plus pad. */
+/**
+ * Centroid of members; radius reaches the farthest node corner plus pad.
+ * Uses hypot(|m.x-cx|+hw, |m.y-cy|+hh) so it matches the 4-corner result
+ * without allocating corner objects. Pass `out` to reuse a circle.
+ */
 export function circleFromMembers(
   members: readonly Pt[],
   hw: number,
   hh: number,
   pad: number,
+  out?: GroupCircle,
 ): GroupCircle {
-  if (!members.length) return { x: 0, y: 0, r: Math.max(0, pad) };
+  const dest = out ?? { x: 0, y: 0, r: 0 };
+  if (!members.length) {
+    dest.x = 0;
+    dest.y = 0;
+    dest.r = Math.max(0, pad);
+    return dest;
+  }
   let cx = 0;
   let cy = 0;
   for (const m of members) {
@@ -46,12 +57,13 @@ export function circleFromMembers(
   cy /= members.length;
   let r = 0;
   for (const m of members) {
-    for (const c of nodeCorners(m.x, m.y, hw, hh)) {
-      const d = Math.hypot(c.x - cx, c.y - cy);
-      if (d > r) r = d;
-    }
+    const d = Math.hypot(Math.abs(m.x - cx) + hw, Math.abs(m.y - cy) + hh);
+    if (d > r) r = d;
   }
-  return { x: cx, y: cy, r: r + Math.max(0, pad) };
+  dest.x = cx;
+  dest.y = cy;
+  dest.r = r + Math.max(0, pad);
+  return dest;
 }
 
 export function circlesOverlap(a: GroupCircle, b: GroupCircle): boolean {

@@ -111,6 +111,14 @@ const COLLIDE_PUSH = 0.5;
 
 export const FORCE_SLEEP_ENERGY = 0.22;
 export const FORCE_SLEEP_FRAMES = 5;
+/** Sim ticks per frame while a node is pinned by drag. */
+export const FORCE_DRAG_TICKS = 1;
+const REPULSE_CUTOFF_CAP = 1200;
+
+export function repulsionCutoff2(rest: number): number {
+  const cutoff = Math.min(rest * 2.6, REPULSE_CUTOFF_CAP);
+  return cutoff * cutoff;
+}
 
 function lerp(t: number, a: number, b: number) {
   return a + (Math.min(100, Math.max(0, t)) / 100) * (b - a);
@@ -156,6 +164,33 @@ export function restLength(kind: ForceEdgeKind | undefined, base: number): numbe
   return base;
 }
 
+type PadSlice = {
+  key: string;
+  bodies: Map<string, ForceBody>;
+  edges: ForceEdge[];
+  cx: number;
+  cy: number;
+  energy: number;
+  awake: boolean;
+};
+
+type PadCache = {
+  version: number;
+  bodyCount: number;
+  edgeKey: string;
+  regionKeys: string[];
+  projOf: Map<string, string>;
+  bodyRef: Map<string, ForceBody>;
+  slices: PadSlice[];
+};
+
+type FamilyBucket = {
+  key: string;
+  indices: number[];
+  members: { x: number; y: number }[];
+  circle: GroupCircle;
+};
+
 /** Reused buffers so each tick does not allocate. */
 export type ForceScratch = {
   list: ForceBody[];
@@ -168,7 +203,27 @@ export type ForceScratch = {
   idKey: string;
   edgeKey: string;
   cap: number;
+  /** Per-project (and leftover) scratch, keyed by pad id. */
+  nested: Map<string, ForceScratch>;
+  padCache: PadCache;
+  families: FamilyBucket[];
+  famKeys: string[];
+  famOf: Int16Array;
+  overlap: boolean[][];
+  familyN: number;
 };
+
+function emptyPadCache(): PadCache {
+  return {
+    version: 0,
+    bodyCount: -1,
+    edgeKey: "\x00",
+    regionKeys: [],
+    projOf: new Map(),
+    bodyRef: new Map(),
+    slices: [],
+  };
+}
 
 export function createForceScratch(): ForceScratch {
   const cap = 32;
@@ -183,7 +238,35 @@ export function createForceScratch(): ForceScratch {
     idKey: "",
     edgeKey: "",
     cap,
+    nested: new Map(),
+    padCache: emptyPadCache(),
+    families: [],
+    famKeys: [],
+    famOf: new Int16Array(16),
+    overlap: [],
+    familyN: -1,
   };
+}
+
+export function padCacheVersion(s: ForceScratch): number {
+  return s.padCache.version;
+}
+
+/** Mark every pad awake so the next tick does not skip them. */
+export function wakeForceScratch(s: ForceScratch): void {
+  for (const sl of s.padCache.slices) {
+    sl.awake = true;
+    sl.energy = Infinity;
+  }
+}
+
+function padScratch(parent: ForceScratch, key: string): ForceScratch {
+  let child = parent.nested.get(key);
+  if (!child) {
+    child = createForceScratch();
+    parent.nested.set(key, child);
+  }
+  return child;
 }
 
 function growScratch(s: ForceScratch, n: number) {
@@ -297,7 +380,7 @@ export function stepForces(
   const degree = s.degree;
   const pin = s.pin;
   const maxDeg = s.maxDeg;
-  const cutoff2 = (rest * 2.6) * (rest * 2.6);
+  const cutoff2 = repulsionCutoff2(rest);
 
   applyAllNodeRepulsion(
     list,
@@ -449,11 +532,221 @@ export type ForcePad = {
   maxY: number;
 };
 
+function regionKeyList(
+  regions: readonly ForcePad[] | null | undefined,
+): string[] {
+  if (!regions?.length) return [];
+  const keys: string[] = [];
+  for (let i = 0; i < regions.length; i++) keys.push(regions[i].projectId);
+  return keys;
+}
+
+function sameRegionKeys(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function padsNeedRebuild(
+  cache: PadCache,
+  bodies: Map<string, ForceBody>,
+  projectOf: Map<string, string> | null | undefined,
+  edgeKey: string,
+  regionKeys: string[],
+  split: boolean,
+): boolean {
+  if (cache.bodyCount !== bodies.size) return true;
+  if (cache.edgeKey !== edgeKey) return true;
+  if (!sameRegionKeys(cache.regionKeys, regionKeys)) return true;
+  if (!split) {
+    if (cache.slices.length !== 1 || cache.slices[0].bodies !== bodies) return true;
+    for (const [id, b] of bodies) {
+      if (cache.bodyRef.get(id) !== b) return true;
+    }
+    return false;
+  }
+  for (const [id, b] of bodies) {
+    if (cache.bodyRef.get(id) !== b) return true;
+    if ((cache.projOf.get(id) ?? "") !== (projectOf?.get(id) ?? "")) return true;
+  }
+  return false;
+}
+
+function updatePadCenters(
+  cache: PadCache,
+  regions: readonly ForcePad[] | null | undefined,
+  fallbackCx: number,
+  fallbackCy: number,
+) {
+  if (!regions?.length) {
+    for (let i = 0; i < cache.slices.length; i++) {
+      cache.slices[i].cx = fallbackCx;
+      cache.slices[i].cy = fallbackCy;
+    }
+    return;
+  }
+  for (let i = 0; i < cache.slices.length; i++) {
+    const sl = cache.slices[i];
+    if (sl.key === "" || sl.key === "leftover") {
+      sl.cx = fallbackCx;
+      sl.cy = fallbackCy;
+      continue;
+    }
+    for (let r = 0; r < regions.length; r++) {
+      if (regions[r].projectId === sl.key) {
+        sl.cx = (regions[r].minX + regions[r].maxX) / 2;
+        sl.cy = (regions[r].minY + regions[r].maxY) / 2;
+        break;
+      }
+    }
+  }
+}
+
+function rebuildPadCache(
+  cache: PadCache,
+  bodies: Map<string, ForceBody>,
+  edges: ForceEdge[],
+  regions: readonly ForcePad[] | null | undefined,
+  projectOf: Map<string, string> | null | undefined,
+  fallbackCx: number,
+  fallbackCy: number,
+  edgeKey: string,
+  regionKeys: string[],
+  split: boolean,
+) {
+  cache.version += 1;
+  cache.bodyCount = bodies.size;
+  cache.edgeKey = edgeKey;
+  cache.regionKeys = regionKeys;
+  cache.projOf.clear();
+  cache.bodyRef.clear();
+  for (const [id, b] of bodies) {
+    cache.bodyRef.set(id, b);
+    cache.projOf.set(id, projectOf?.get(id) ?? "");
+  }
+
+  if (!split) {
+    cache.slices = [
+      {
+        key: "",
+        bodies,
+        edges,
+        cx: fallbackCx,
+        cy: fallbackCy,
+        energy: Infinity,
+        awake: true,
+      },
+    ];
+    return;
+  }
+
+  const regionIds = new Set<string>();
+  for (let i = 0; i < regions!.length; i++) regionIds.add(regions![i].projectId);
+
+  const buckets = new Map<string, Map<string, ForceBody>>();
+  const leftover = new Map<string, ForceBody>();
+  for (const [id, b] of bodies) {
+    const pid = cache.projOf.get(id) ?? "";
+    if (pid && regionIds.has(pid)) {
+      let m = buckets.get(pid);
+      if (!m) {
+        m = new Map();
+        buckets.set(pid, m);
+      }
+      m.set(id, b);
+    } else {
+      leftover.set(id, b);
+    }
+  }
+
+  const edgeBuckets = new Map<string, ForceEdge[]>();
+  const leftoverEdges: ForceEdge[] = [];
+  for (const e of edges) {
+    const pf = cache.projOf.get(e.from) ?? "";
+    const pt = cache.projOf.get(e.to) ?? "";
+    if (pf && pf === pt) {
+      const bucket = buckets.get(pf);
+      if (bucket?.has(e.from) && bucket.has(e.to)) {
+        let list = edgeBuckets.get(pf);
+        if (!list) {
+          list = [];
+          edgeBuckets.set(pf, list);
+        }
+        list.push(e);
+        continue;
+      }
+    }
+    if (leftover.has(e.from) && leftover.has(e.to)) leftoverEdges.push(e);
+  }
+
+  const slices: PadSlice[] = [];
+  for (let i = 0; i < regions!.length; i++) {
+    const r = regions![i];
+    const subset = buckets.get(r.projectId);
+    if (!subset?.size) continue;
+    slices.push({
+      key: r.projectId,
+      bodies: subset,
+      edges: edgeBuckets.get(r.projectId) ?? [],
+      cx: (r.minX + r.maxX) / 2,
+      cy: (r.minY + r.maxY) / 2,
+      energy: Infinity,
+      awake: true,
+    });
+  }
+  if (leftover.size) {
+    slices.push({
+      key: "leftover",
+      bodies: leftover,
+      edges: leftoverEdges,
+      cx: fallbackCx,
+      cy: fallbackCy,
+      energy: Infinity,
+      awake: true,
+    });
+  }
+  cache.slices = slices;
+}
+
+function syncPadCache(
+  s: ForceScratch,
+  bodies: Map<string, ForceBody>,
+  edges: ForceEdge[],
+  regions: readonly ForcePad[] | null | undefined,
+  projectOf: Map<string, string> | null | undefined,
+  fallbackCx: number,
+  fallbackCy: number,
+  edgeKey: string,
+): PadCache {
+  const split = !!(regions?.length && projectOf);
+  const regionKeys = regionKeyList(regions);
+  const cache = s.padCache;
+  if (padsNeedRebuild(cache, bodies, projectOf, edgeKey, regionKeys, split)) {
+    rebuildPadCache(
+      cache,
+      bodies,
+      edges,
+      regions,
+      projectOf,
+      fallbackCx,
+      fallbackCy,
+      edgeKey,
+      regionKeys,
+      split,
+    );
+  } else {
+    updatePadCenters(cache, regions, fallbackCx, fallbackCy);
+  }
+  return cache;
+}
+
 /**
  * Walk each project pad as its own soup (own bodies, own edges, gravity at
  * the pad midpoint). Pads with no nodes are skipped. Bodies whose project is
  * missing from `regions` run as one leftover soup at (fallbackCx, fallbackCy).
  * Empty `regions` → one visit of the whole map (ego / single-layer graph).
+ * Body/edge maps are cached on `scratch` and rebuilt only when membership
+ * or edges change (one partition pass over the bodies, not one per region).
  */
 export function eachForcePad(
   bodies: Map<string, ForceBody>,
@@ -469,47 +762,24 @@ export function eachForcePad(
     cy: number,
     padKey: string,
   ) => void,
+  scratch?: ForceScratch | null,
+  edgeKey = "",
 ): void {
-  if (!regions?.length || !projectOf) {
-    visit(bodies, edges, fallbackCx, fallbackCy, "");
-    return;
+  const s = scratch ?? createForceScratch();
+  const cache = syncPadCache(
+    s,
+    bodies,
+    edges,
+    regions,
+    projectOf,
+    fallbackCx,
+    fallbackCy,
+    edgeKey,
+  );
+  for (let i = 0; i < cache.slices.length; i++) {
+    const sl = cache.slices[i];
+    visit(sl.bodies, sl.edges, sl.cx, sl.cy, sl.key);
   }
-  const assigned = new Set<string>();
-  for (const r of regions) {
-    const subset = new Map<string, ForceBody>();
-    for (const [id, b] of bodies) {
-      if (projectOf.get(id) === r.projectId) {
-        subset.set(id, b);
-        assigned.add(id);
-      }
-    }
-    if (!subset.size) continue;
-    const padEdges: ForceEdge[] = [];
-    for (const e of edges) {
-      if (subset.has(e.from) && subset.has(e.to)) padEdges.push(e);
-    }
-    visit(
-      subset,
-      padEdges,
-      (r.minX + r.maxX) / 2,
-      (r.minY + r.maxY) / 2,
-      r.projectId,
-    );
-  }
-  if (assigned.size >= bodies.size) return;
-  const leftover = new Map<string, ForceBody>();
-  for (const [id, b] of bodies) {
-    if (!assigned.has(id)) leftover.set(id, b);
-  }
-  const padEdges: ForceEdge[] = [];
-  for (const e of edges) {
-    if (leftover.has(e.from) && leftover.has(e.to)) padEdges.push(e);
-  }
-  visit(leftover, padEdges, fallbackCx, fallbackCy, "leftover");
-}
-
-function padEdgeKey(edgeKey: string, padKey: string) {
-  return padKey ? `${edgeKey}#${padKey}` : edgeKey;
 }
 
 const CIRCLE_PUSH = 0.018;
@@ -519,24 +789,32 @@ function familyPullK(pull: number, mult: number) {
   return (normalizeGroupPull(pull) / 100) * FAMILY_PULL_MAX * Math.max(1, mult);
 }
 
-type FamilyBucket = {
-  key: string;
-  indices: number[];
-  members: { x: number; y: number }[];
-  circle: GroupCircle;
-};
-
-function collectFamilies(
+function familiesChanged(
+  s: ForceScratch,
   list: ForceBody[],
   projectOf: Map<string, string> | null | undefined,
-  hw: number,
-  hh: number,
-  pad: number,
-): FamilyBucket[] {
-  const buckets = new Map<string, FamilyBucket>();
+): boolean {
+  if (s.familyN !== list.length) return true;
   for (let i = 0; i < list.length; i++) {
+    if ((s.famKeys[i] ?? "") !== (projectOf?.get(list[i].id) ?? "")) return true;
+  }
+  return false;
+}
+
+function rebuildFamilies(
+  s: ForceScratch,
+  list: ForceBody[],
+  projectOf: Map<string, string> | null | undefined,
+  pad: number,
+) {
+  const n = list.length;
+  s.familyN = n;
+  s.famKeys.length = n;
+  const buckets = new Map<string, FamilyBucket>();
+  for (let i = 0; i < n; i++) {
     const b = list[i];
     const key = projectOf?.get(b.id) ?? "";
+    s.famKeys[i] = key;
     let fam = buckets.get(key);
     if (!fam) {
       fam = { key, indices: [], members: [], circle: { x: 0, y: 0, r: pad } };
@@ -545,12 +823,52 @@ function collectFamilies(
     fam.indices.push(i);
     fam.members.push(b);
   }
-  const out: FamilyBucket[] = [];
-  for (const fam of buckets.values()) {
-    fam.circle = circleFromMembers(fam.members, hw, hh, pad);
-    out.push(fam);
+  s.families.length = 0;
+  for (const fam of buckets.values()) s.families.push(fam);
+  if (s.famOf.length < n) {
+    let cap = s.famOf.length || 16;
+    while (cap < n) cap *= 2;
+    s.famOf = new Int16Array(cap);
   }
-  return out;
+  s.famOf.fill(-1, 0, n);
+  for (let f = 0; f < s.families.length; f++) {
+    const idxs = s.families[f].indices;
+    for (let k = 0; k < idxs.length; k++) s.famOf[idxs[k]] = f;
+  }
+  const fc = s.families.length;
+  if (s.overlap.length !== fc) {
+    const overlap: boolean[][] = new Array(fc);
+    for (let i = 0; i < fc; i++) overlap[i] = new Array(fc).fill(false);
+    s.overlap = overlap;
+  }
+}
+
+function syncFamilies(
+  s: ForceScratch,
+  list: ForceBody[],
+  projectOf: Map<string, string> | null | undefined,
+  hw: number,
+  hh: number,
+  pad: number,
+): FamilyBucket[] {
+  if (familiesChanged(s, list, projectOf)) {
+    rebuildFamilies(s, list, projectOf, pad);
+  }
+  const families = s.families;
+  for (let i = 0; i < families.length; i++) {
+    const fam = families[i];
+    circleFromMembers(fam.members, hw, hh, pad, fam.circle);
+  }
+  const overlap = s.overlap;
+  for (let a = 0; a < families.length; a++) {
+    overlap[a][a] = true;
+    for (let b = a + 1; b < families.length; b++) {
+      const hit = circlesOverlap(families[a].circle, families[b].circle);
+      overlap[a][b] = hit;
+      overlap[b][a] = hit;
+    }
+  }
+  return families;
 }
 
 /**
@@ -581,24 +899,9 @@ export function stepGroupPhysics(
   const n = list.length;
   if (n === 0) return 0;
 
-  const families = collectFamilies(list, projectOf, hw, hh, pad);
-  const famOf = new Int16Array(n);
-  famOf.fill(-1);
-  for (let f = 0; f < families.length; f++) {
-    const idxs = families[f].indices;
-    for (let k = 0; k < idxs.length; k++) famOf[idxs[k]] = f;
-  }
-  const overlap: boolean[][] = Array.from({ length: families.length }, () =>
-    new Array(families.length).fill(false),
-  );
-  for (let a = 0; a < families.length; a++) {
-    overlap[a][a] = true;
-    for (let b = a + 1; b < families.length; b++) {
-      const hit = circlesOverlap(families[a].circle, families[b].circle);
-      overlap[a][b] = hit;
-      overlap[b][a] = hit;
-    }
-  }
+  const families = syncFamilies(s, list, projectOf, hw, hh, pad);
+  const famOf = s.famOf;
+  const overlap = s.overlap;
 
   const pullK = familyPullK(groupPull, params.mult);
   const fx = s.fx;
@@ -607,7 +910,7 @@ export function stepGroupPhysics(
   const degree = s.degree;
   const pin = s.pin;
   const maxDeg = s.maxDeg;
-  const cutoff2 = (rest * 2.6) * (rest * 2.6);
+  const cutoff2 = repulsionCutoff2(rest);
 
   if (n === 1) {
     const b = list[0];
@@ -820,6 +1123,19 @@ export function runQuietTicksGrouped(
   return energy;
 }
 
+function padContainsPinned(
+  bodies: Map<string, ForceBody>,
+  pinned: Set<string>,
+): boolean {
+  if (!pinned.size) return false;
+  if (pinned.size <= bodies.size) {
+    for (const id of pinned) if (bodies.has(id)) return true;
+  } else {
+    for (const id of bodies.keys()) if (pinned.has(id)) return true;
+  }
+  return false;
+}
+
 /** Same `stepForces`, once per pad when boxes exist. */
 export function stepForcesByPads(
   bodies: Map<string, ForceBody>,
@@ -834,31 +1150,37 @@ export function stepForcesByPads(
   regions?: readonly ForcePad[] | null,
   projectOf?: Map<string, string> | null,
 ): number {
-  let energy = 0;
-  eachForcePad(
+  const s = scratch ?? createForceScratch();
+  const cache = syncPadCache(
+    s,
     bodies,
     edges,
     regions,
     projectOf,
     cx,
     cy,
-    (padBodies, padEdges, pcx, pcy, padKey) => {
-      energy = Math.max(
-        energy,
-        stepForces(
-          padBodies,
-          padEdges,
-          pinned,
-          pcx,
-          pcy,
-          params,
-          grow,
-          scratch,
-          padEdgeKey(edgeKey, padKey),
-        ),
-      );
-    },
+    edgeKey,
   );
+  let energy = 0;
+  for (let i = 0; i < cache.slices.length; i++) {
+    const sl = cache.slices[i];
+    const held = padContainsPinned(sl.bodies, pinned);
+    if (!sl.awake && !held) continue;
+    const e = stepForces(
+      sl.bodies,
+      sl.edges,
+      pinned,
+      sl.cx,
+      sl.cy,
+      params,
+      grow,
+      padScratch(s, sl.key),
+      edgeKey,
+    );
+    sl.energy = e;
+    sl.awake = e >= FORCE_SLEEP_ENERGY || held;
+    energy = Math.max(energy, e);
+  }
   return energy;
 }
 
@@ -876,32 +1198,36 @@ export function runQuietTicksByPads(
   regions?: readonly ForcePad[] | null,
   projectOf?: Map<string, string> | null,
 ): number {
-  let energy = 0;
-  eachForcePad(
+  const s = scratch ?? createForceScratch();
+  const cache = syncPadCache(
+    s,
     bodies,
     edges,
     regions,
     projectOf,
     cx,
     cy,
-    (padBodies, padEdges, pcx, pcy, padKey) => {
-      energy = Math.max(
-        energy,
-        runQuietTicks(
-          padBodies,
-          padEdges,
-          pinned,
-          pcx,
-          pcy,
-          ticks,
-          params,
-          grow,
-          scratch,
-          padEdgeKey(edgeKey, padKey),
-        ),
-      );
-    },
+    edgeKey,
   );
+  let energy = 0;
+  for (let i = 0; i < cache.slices.length; i++) {
+    const sl = cache.slices[i];
+    const e = runQuietTicks(
+      sl.bodies,
+      sl.edges,
+      pinned,
+      sl.cx,
+      sl.cy,
+      ticks,
+      params,
+      grow,
+      padScratch(s, sl.key),
+      edgeKey,
+    );
+    sl.energy = e;
+    sl.awake = e >= FORCE_SLEEP_ENERGY;
+    energy = Math.max(energy, e);
+  }
   return energy;
 }
 

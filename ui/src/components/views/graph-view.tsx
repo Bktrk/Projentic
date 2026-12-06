@@ -17,6 +17,7 @@ import { layoutAllNodes, layoutAllNodesByProject, type ProjectRegion } from "@/l
 import {
   DEFAULT_FORCE_PARAMS,
   DEFAULT_JOSTLE_PARAMS,
+  FORCE_DRAG_TICKS,
   FORCE_SLEEP_ENERGY,
   FORCE_SLEEP_FRAMES,
   createForceScratch,
@@ -29,6 +30,7 @@ import {
   stepForcesByPads,
   stepGroupPhysics,
   jostleBodiesByPads,
+  wakeForceScratch,
   type ForceBody,
   type ForceEdge,
   type ForceGrowDir,
@@ -1171,8 +1173,14 @@ export function GraphView({ active = true }: { active?: boolean }) {
     });
   }, [forceEdgesAll, layeredAllMode, sceneTasks, sceneSubgroups]);
 
-  const edgeSig = forceEdges.map((e) => `${e.from}>${e.to}:${e.kind ?? ""}`).join(",");
-  const edgeSigAll = forceEdgesAll.map((e) => `${e.from}>${e.to}:${e.kind ?? ""}`).join(",");
+  const edgeSig = useMemo(
+    () => forceEdges.map((e) => `${e.from}>${e.to}:${e.kind ?? ""}`).join(","),
+    [forceEdges],
+  );
+  const edgeSigAll = useMemo(
+    () => forceEdgesAll.map((e) => `${e.from}>${e.to}:${e.kind ?? ""}`).join(","),
+    [forceEdgesAll],
+  );
   const forceEdgesRef = useRef(forceEdges);
   forceEdgesRef.current = forceEdges;
   const forceEdgesAllRef = useRef(forceEdgesAll);
@@ -1388,6 +1396,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
   useEffect(() => {
     if (!isForce) return;
     quietFrames.current = 0;
+    wakeForceScratch(scratchRef.current);
     simRunningRef.current = true;
     setSimRunning(true);
   }, [graphGrow, isForce, edgeSig, groupPhysics]);
@@ -1437,6 +1446,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
 
   const wakeSim = useCallback(() => {
     quietFrames.current = 0;
+    wakeForceScratch(scratchRef.current);
     if (simRunningRef.current) return;
     simRunningRef.current = true;
     setSimRunning(true);
@@ -1554,46 +1564,49 @@ export function GraphView({ active = true }: { active?: boolean }) {
       if (dragId) pinnedRef.current.add(dragId);
       const grouped =
         layeredAllModeRef.current && groupPhysicsRef.current;
-      let energy: number;
-      if (grouped) {
-        energy = stepGroupPhysics(
-          bodiesRef.current,
-          forceEdgesAllRef.current,
-          pinnedRef.current,
-          CX,
-          CY,
-          forceParamsRef.current,
-          growRef.current,
-          scratchRef.current,
-          edgeSigAllRef.current,
-          taskProjectMapRef.current,
-          groupPullRef.current,
-          NODE_W / 2,
-          NODE_H / 2,
-          GROUP_BLOB_PAD,
-        );
-      } else {
-        stepForcesByPads(
-          bodiesRef.current,
-          forceEdgesRef.current,
-          pinnedRef.current,
-          CX,
-          CY,
-          forceParamsRef.current,
-          growRef.current,
-          scratchRef.current,
-          edgeSigRef.current,
-          projectRegionsRef.current,
-          taskProjectMapRef.current,
-        );
-        clampAllBodies(
-          bodiesRef.current,
-          taskProjectMapRef.current,
-          projectRegionsRef.current,
-        );
-        energy = maxBodySpeed(bodiesRef.current);
+      const ticks = dragId ? FORCE_DRAG_TICKS : 1;
+      let energy = 0;
+      for (let t = 0; t < ticks; t++) {
+        if (grouped) {
+          energy = stepGroupPhysics(
+            bodiesRef.current,
+            forceEdgesAllRef.current,
+            pinnedRef.current,
+            CX,
+            CY,
+            forceParamsRef.current,
+            growRef.current,
+            scratchRef.current,
+            edgeSigAllRef.current,
+            taskProjectMapRef.current,
+            groupPullRef.current,
+            NODE_W / 2,
+            NODE_H / 2,
+            GROUP_BLOB_PAD,
+          );
+        } else {
+          energy = stepForcesByPads(
+            bodiesRef.current,
+            forceEdgesRef.current,
+            pinnedRef.current,
+            CX,
+            CY,
+            forceParamsRef.current,
+            growRef.current,
+            scratchRef.current,
+            edgeSigRef.current,
+            projectRegionsRef.current,
+            taskProjectMapRef.current,
+          );
+          clampAllBodies(
+            bodiesRef.current,
+            taskProjectMapRef.current,
+            projectRegionsRef.current,
+          );
+          energy = maxBodySpeed(bodiesRef.current);
+        }
+        noteGraphSimTick();
       }
-      noteGraphSimTick();
       paintNow();
       // Ease the last bit of motion so the velocity cutoff isn't a hard stop.
       if (!dragNode.current && energy < FORCE_SLEEP_ENERGY * 2.5) {
@@ -1728,6 +1741,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     setPinRev((n) => n + 1);
     if (moved && isForce) {
       quietFrames.current = 0;
+      wakeForceScratch(scratchRef.current);
       simRunningRef.current = true;
       setSimRunning(true);
     }
