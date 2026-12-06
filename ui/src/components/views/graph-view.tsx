@@ -367,6 +367,26 @@ function paintForceSvg(
   }
 }
 
+/** Swap edge stroke/markers without remounting (React remounts lag on wheel notches). */
+function setPaintEdgesPlain(cache: PaintCache, plain: boolean) {
+  const edges = cache.edges;
+  for (let i = 0; i < edges.length; i++) {
+    const line = edges[i].line;
+    if (plain) {
+      line.setAttribute(
+        "stroke",
+        line.dataset.plainStroke || "var(--app-accent)",
+      );
+      line.removeAttribute("marker-end");
+    } else {
+      const stroke = line.dataset.fullStroke;
+      const marker = line.dataset.fullMarker;
+      if (stroke) line.setAttribute("stroke", stroke);
+      if (marker) line.setAttribute("marker-end", marker);
+    }
+  }
+}
+
 function nodesWorldBounds(nodes: { x: number; y: number }[], pad: number) {
   let minX = Infinity;
   let minY = Infinity;
@@ -607,7 +627,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
    * Shared "camera is moving" flag — ref only (no React setState).
    * Wheel zoom, zoom slider/buttons, pan, and pinch set it for the gesture
    * plus CAMERA_MOVE_TAIL_MS after it ends. The force loop skips tick+paint
-   * while it is set, then resumes from the same bodies.
+   * while it is set, then resumes from the same bodies. Edges drop to plain
+   * solid strokes (no gradients or arrow markers) for the same window.
    */
   const cameraGesturingRef = useRef(false);
   const gestureEndTimerRef = useRef(0);
@@ -615,12 +636,14 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (cameraGesturingRef.current) return;
     refreshContainerRect();
     cameraGesturingRef.current = true;
+    setPaintEdgesPlain(paintCacheRef.current, true);
   }, [refreshContainerRect]);
   const endCameraGestureSoon = useCallback((ms = CAMERA_MOVE_TAIL_MS) => {
     if (gestureEndTimerRef.current) clearTimeout(gestureEndTimerRef.current);
     gestureEndTimerRef.current = window.setTimeout(() => {
       gestureEndTimerRef.current = 0;
       cameraGesturingRef.current = false;
+      setPaintEdgesPlain(paintCacheRef.current, false);
     }, ms);
   }, []);
   /** Discrete zoom (wheel / slider / buttons): hold the flag through the move plus tail. */
@@ -1325,6 +1348,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
           }
         : null,
     );
+    if (cameraGesturingRef.current) {
+      setPaintEdgesPlain(paintCacheRef.current, true);
+    }
   }, []);
 
   const wakeSim = useCallback(() => {
@@ -2019,6 +2045,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
             }
           : null,
       );
+      if (cameraGesturingRef.current) {
+        setPaintEdgesPlain(paintCacheRef.current, true);
+      }
     }
     flushCamera();
   }, [
@@ -2036,6 +2065,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
     groupPhysics,
     flushCamera,
   ]);
+
+  // Re-apply after any React commit that would write gradient/marker attrs back.
+  useLayoutEffect(() => {
+    if (cameraGesturingRef.current) {
+      setPaintEdgesPlain(paintCacheRef.current, true);
+    }
+  });
 
   useEffect(() => {
     dragNode.current = null;
@@ -3270,6 +3306,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
                       data-from={e.from}
                       data-to={e.to}
                       data-gid={gid}
+                      data-plain-stroke={hasSel ? solidStroke : baseColor}
+                      data-full-stroke={stroke}
+                      data-full-marker={`url(#${gid}-arr)`}
                       x1={start.x}
                       y1={start.y}
                       x2={end.x}
