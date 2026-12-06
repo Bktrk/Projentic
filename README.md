@@ -4,6 +4,82 @@ BPP is a desktop outline for building a project with an AI agent. You and the ag
 
 ![Outline](docs/screenshots/outline.png)
 
+## Quick start
+
+```bash
+git clone https://github.com/Bktrk/projentic.git && cd projentic
+```
+
+Install a C toolchain and the Tauri 2 Linux libraries, then Rust 1.92 or newer (current stable) with rustup, and Node 22.
+
+Fedora:
+
+```bash
+sudo dnf install webkit2gtk4.1-devel \
+  openssl-devel \
+  gtk3-devel \
+  libappindicator-gtk3-devel \
+  librsvg2-devel \
+  curl \
+  wget \
+  file \
+  libxdo-devel
+sudo dnf group install "c-development"
+```
+
+Ubuntu or Debian:
+
+```bash
+sudo apt update
+sudo apt install libwebkit2gtk-4.1-dev \
+  build-essential \
+  curl \
+  wget \
+  file \
+  libxdo-dev \
+  libssl-dev \
+  libayatana-appindicator3-dev \
+  librsvg2-dev \
+  libgtk-3-dev \
+  patchelf
+```
+
+Arch:
+
+```bash
+sudo pacman -Syu
+sudo pacman -S --needed \
+  webkit2gtk-4.1 \
+  base-devel \
+  curl \
+  wget \
+  file \
+  openssl \
+  appmenu-gtk-module \
+  libappindicator-gtk3 \
+  librsvg \
+  xdotool
+```
+
+Rust, via rustup:
+
+```bash
+curl --proto '=https' --tlsv1.2 https://sh.rustup.rs -sSf | sh
+```
+
+Install Node 22, which provides `npm`. From the repo, build the UI and start the app:
+
+```bash
+cd ui && npm install && npm run build && cd ..
+cargo run -p bpp
+```
+
+On a VM or a machine where WebKit’s GPU path is blank, set `WEBKIT_DISABLE_DMABUF_RENDERER=1`:
+
+```bash
+WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND=x11 cargo run -p bpp
+```
+
 ## Why
 
 The previous app watched files from JavaScript, polled on a timer, and kept a second copy of the outline in `bp-data.json`. A save was a plain write, so a reader could observe a half-written file and treat it as a finished outline.
@@ -63,18 +139,10 @@ Story import and export still use the `bpstories-timeline v1` dialect. That dial
 
 ## Build and run
 
-Rust 1.92 or newer (current stable), Node 22, and the Tauri 2 Linux libraries: `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf`, and a C toolchain.
+Quick start installs Rust 1.92 or newer (current stable), Node 22, and the Tauri 2 Linux libraries, then builds the UI and runs the app. On a VM or a machine where WebKit’s GPU path is blank, that run is prefixed with `WEBKIT_DISABLE_DMABUF_RENDERER=1` and `GDK_BACKEND=x11`.
 
 ```bash
-cd ui && npm install && npm run build
 cargo test
-cargo run -p bpp
-```
-
-On a VM or a machine where WebKit’s GPU path is blank:
-
-```bash
-WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND=x11 cargo run -p bpp
 ```
 
 `cargo run` serves the frontend that `npm run build` embedded. `src-tauri/tauri.conf.json` also has a dev URL on port 1420 for `cargo tauri dev`.
