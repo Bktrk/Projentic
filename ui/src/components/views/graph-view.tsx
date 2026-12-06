@@ -24,8 +24,10 @@ import {
   normalizeJostleParams,
   reorientLayout,
   runQuietTicksByPads,
+  runQuietTicksGrouped,
   snapshotBodies,
   stepForcesByPads,
+  stepGroupPhysics,
   jostleBodiesByPads,
   type ForceBody,
   type ForceEdge,
@@ -33,6 +35,13 @@ import {
   type ForceParams,
   type JostleParams,
 } from "@/lib/graph-forces";
+import {
+  blobFromMembers,
+  DEFAULT_GROUP_PHYSICS,
+  DEFAULT_GROUP_PULL,
+  GROUP_BLOB_PAD,
+  normalizeGroupPull,
+} from "@/lib/graph-group-physics";
 import { GraphForcePanel } from "@/components/views/graph-force-panel";
 import { GraphJostlePanel } from "@/components/views/graph-jostle-panel";
 import { GraphEdgePanel } from "@/components/views/graph-edge-panel";
@@ -172,14 +181,22 @@ type PaintEdge = {
   to: string;
 };
 
+type PaintRegion = {
+  projectId: string;
+  frame: SVGPathElement;
+  dot: SVGCircleElement | null;
+  label: SVGTextElement | null;
+};
+
 type PaintCache = {
   svg: SVGSVGElement | null;
   nodes: { el: SVGGElement; id: string }[];
   edges: PaintEdge[];
+  regions: PaintRegion[];
 };
 
 function rebuildPaintCache(svg: SVGSVGElement | null): PaintCache {
-  const cache: PaintCache = { svg, nodes: [], edges: [] };
+  const cache: PaintCache = { svg, nodes: [], edges: [], regions: [] };
   if (!svg) return cache;
   const nodeGs = svg.querySelectorAll<SVGGElement>("g[data-nid]");
   for (let i = 0; i < nodeGs.length; i++) {
@@ -199,6 +216,19 @@ function rebuildPaintCache(svg: SVGSVGElement | null): PaintCache {
       : null;
     cache.edges.push({ line, grad, from, to });
   }
+  const frames = svg.querySelectorAll<SVGPathElement>("[data-region-frame]");
+  for (let i = 0; i < frames.length; i++) {
+    const frame = frames[i];
+    const projectId = frame.dataset.regionFrame;
+    if (!projectId) continue;
+    const g = frame.parentElement;
+    cache.regions.push({
+      projectId,
+      frame,
+      dot: g?.querySelector<SVGCircleElement>("[data-region-dot]") ?? null,
+      label: g?.querySelector<SVGTextElement>("[data-region-label]") ?? null,
+    });
+  }
   return cache;
 }
 
@@ -206,6 +236,12 @@ function paintForceSvg(
   cache: PaintCache,
   bodies: Map<string, ForceBody>,
   depthOf?: (id: string) => { scale: number; ty: number },
+  blobs?: {
+    projectOf: Map<string, string>;
+    hw: number;
+    hh: number;
+    pad: number;
+  } | null,
 ) {
   const nodes = cache.nodes;
   for (let i = 0; i < nodes.length; i++) {
@@ -256,6 +292,40 @@ function paintForceSvg(
       item.grad.setAttribute("y1", String(start.y));
       item.grad.setAttribute("x2", String(end.x));
       item.grad.setAttribute("y2", String(end.y));
+    }
+  }
+  if (!blobs || !cache.regions.length) return;
+  const byProject = new Map<string, { x: number; y: number }[]>();
+  for (const b of bodies.values()) {
+    const pid = blobs.projectOf.get(b.id);
+    if (!pid) continue;
+    let pts = byProject.get(pid);
+    if (!pts) {
+      pts = [];
+      byProject.set(pid, pts);
+    }
+    pts.push(b);
+  }
+  for (let i = 0; i < cache.regions.length; i++) {
+    const r = cache.regions[i];
+    const members = byProject.get(r.projectId);
+    if (!members?.length) {
+      r.frame.setAttribute("d", "");
+      continue;
+    }
+    const blob = blobFromMembers(members, blobs.hw, blobs.hh, blobs.pad);
+    if (!blob) {
+      r.frame.setAttribute("d", "");
+      continue;
+    }
+    r.frame.setAttribute("d", blob.d);
+    if (r.dot) {
+      r.dot.setAttribute("cx", String(blob.minX + 14));
+      r.dot.setAttribute("cy", String(blob.minY + 16));
+    }
+    if (r.label) {
+      r.label.setAttribute("x", String(blob.minX + 24));
+      r.label.setAttribute("y", String(blob.minY + 20));
     }
   }
 }
@@ -428,6 +498,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const graphLayout = useStore((s) => s.settings.graphLayout ?? "force");
   const graphGrow = useStore((s) => s.settings.graphGrow ?? "right");
   const lockOnMove = useStore((s) => s.settings.graphLockOnMove ?? false);
+  const groupPhysics = useStore(
+    (s) => s.settings.graphGroupPhysics ?? DEFAULT_GROUP_PHYSICS,
+  );
   const graphViewLayer = useStore((s) => s.settings.graphViewLayer ?? 0);
   const graphDepthReachBack = useStore(
     (s) => s.settings.graphDepthReachBack ?? DEPTH_REACH_BACK,
@@ -443,6 +516,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
   growRef.current = graphGrow;
   const lockOnMoveRef = useRef(lockOnMove);
   lockOnMoveRef.current = lockOnMove;
+  const groupPhysicsRef = useRef(groupPhysics);
+  groupPhysicsRef.current = groupPhysics;
+  const groupPullRef = useRef(
+    normalizeGroupPull(
+      useStore.getState().settings.graphGroupPull ?? DEFAULT_GROUP_PULL,
+    ),
+  );
   const [pinRev, setPinRev] = useState(0);
   const [reachTip, setReachTip] = useState<ReactNode>(null);
   const reachTipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -605,7 +685,12 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const pinnedRef = useRef(new Set<string>());
   const scratchRef = useRef(createForceScratch());
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const paintCacheRef = useRef<PaintCache>({ svg: null, nodes: [], edges: [] });
+  const paintCacheRef = useRef<PaintCache>({
+    svg: null,
+    nodes: [],
+    edges: [],
+    regions: [],
+  });
   const edgeSigRef = useRef("");
   const simRunningRef = useRef(false);
   const quietFrames = useRef(0);
@@ -648,6 +733,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
     return useStore.subscribe((s) => {
       forceParamsRef.current = normalizeForceParams(s.settings.graphForces);
       jostleParamsRef.current = normalizeJostleParams(s.settings.graphJostle);
+      groupPhysicsRef.current = s.settings.graphGroupPhysics ?? DEFAULT_GROUP_PHYSICS;
+      groupPullRef.current = normalizeGroupPull(
+        s.settings.graphGroupPull ?? DEFAULT_GROUP_PULL,
+      );
     });
   }, []);
 
@@ -871,7 +960,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
 
   const nodeIdSig = sceneNodeIds.join(",");
 
-  const forceEdges = useMemo<ForceEdge[]>(() => {
+  const forceEdgesAll = useMemo<ForceEdge[]>(() => {
     if (egoCenter) {
       const es: ForceEdge[] = [];
       const hardFrom = new Set(egoCenter.dependsOnIds ?? []);
@@ -926,27 +1015,34 @@ export function GraphView({ active = true }: { active?: boolean }) {
         if (from) es.push({ from, to, kind: "dep" });
       }
     }
-    if (layeredAllMode) {
-      const pidOf = (id: string) => {
-        if (id.startsWith("g:")) {
-          const g = sceneSubgroups.find((x) => `g:${x.id}` === id);
-          return g?.projectId;
-        }
-        return sceneTasks.find((t) => t.id === id)?.projectId;
-      };
-      return es.filter((e) => {
-        const pf = pidOf(e.from);
-        const pt = pidOf(e.to);
-        return pf && pt && pf === pt;
-      });
-    }
     return es;
-  }, [egoCenter, egoDeps, egoDependents, sceneTasks, sceneSubgroups, layeredAllMode]);
+  }, [egoCenter, egoDeps, egoDependents, sceneTasks, sceneSubgroups]);
+
+  const forceEdges = useMemo<ForceEdge[]>(() => {
+    if (!layeredAllMode) return forceEdgesAll;
+    const pidOf = (id: string) => {
+      if (id.startsWith("g:")) {
+        const g = sceneSubgroups.find((x) => `g:${x.id}` === id);
+        return g?.projectId;
+      }
+      return sceneTasks.find((t) => t.id === id)?.projectId;
+    };
+    return forceEdgesAll.filter((e) => {
+      const pf = pidOf(e.from);
+      const pt = pidOf(e.to);
+      return pf && pt && pf === pt;
+    });
+  }, [forceEdgesAll, layeredAllMode, sceneTasks, sceneSubgroups]);
 
   const edgeSig = forceEdges.map((e) => `${e.from}>${e.to}:${e.kind ?? ""}`).join(",");
+  const edgeSigAll = forceEdgesAll.map((e) => `${e.from}>${e.to}:${e.kind ?? ""}`).join(",");
   const forceEdgesRef = useRef(forceEdges);
   forceEdgesRef.current = forceEdges;
+  const forceEdgesAllRef = useRef(forceEdgesAll);
+  forceEdgesAllRef.current = forceEdgesAll;
   edgeSigRef.current = edgeSig;
+  const edgeSigAllRef = useRef(edgeSigAll);
+  edgeSigAllRef.current = edgeSigAll;
 
   const selectedTask = useMemo(() => {
     if (selectedTaskIds.length !== 1 || !selectedId) return null;
@@ -1107,21 +1203,42 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const reduce =
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    runQuietTicksByPads(
-      bodies,
-      forceEdgesRef.current,
-      pinned,
-      CX,
-      CY,
-      reduce ? 160 : 70,
-      forceParamsRef.current,
-      growRef.current,
-      scratchRef.current,
-      edgeSigRef.current,
-      projectRegionsRef.current,
-      taskProjectMapRef.current,
-    );
-    clampAllBodies(bodies, taskProjectMapRef.current, projectRegionsRef.current);
+    const ticks = reduce ? 160 : 70;
+    if (layeredAllModeRef.current && groupPhysicsRef.current) {
+      runQuietTicksGrouped(
+        bodies,
+        forceEdgesAllRef.current,
+        pinned,
+        CX,
+        CY,
+        ticks,
+        forceParamsRef.current,
+        growRef.current,
+        scratchRef.current,
+        edgeSigAllRef.current,
+        taskProjectMapRef.current,
+        groupPullRef.current,
+        NODE_W / 2,
+        NODE_H / 2,
+        GROUP_BLOB_PAD,
+      );
+    } else {
+      runQuietTicksByPads(
+        bodies,
+        forceEdgesRef.current,
+        pinned,
+        CX,
+        CY,
+        ticks,
+        forceParamsRef.current,
+        growRef.current,
+        scratchRef.current,
+        edgeSigRef.current,
+        projectRegionsRef.current,
+        taskProjectMapRef.current,
+      );
+      clampAllBodies(bodies, taskProjectMapRef.current, projectRegionsRef.current);
+    }
     algoPosRef.current = snapshotBodies(bodies);
     setAlgoPos(algoPosRef.current);
     setLivePos(snapshotBodies(bodies));
@@ -1136,7 +1253,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     quietFrames.current = 0;
     simRunningRef.current = true;
     setSimRunning(true);
-  }, [graphGrow, isForce, edgeSig]);
+  }, [graphGrow, isForce, edgeSig, groupPhysics]);
 
   const depthOfForPaint = () =>
     depthActiveRef.current
@@ -1153,11 +1270,26 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (!svg) return;
     if (
       paintCacheRef.current.svg !== svg ||
-      paintCacheRef.current.nodes.length === 0
+      paintCacheRef.current.nodes.length === 0 ||
+      (layeredAllModeRef.current &&
+        groupPhysicsRef.current &&
+        paintCacheRef.current.regions.length === 0)
     ) {
       paintCacheRef.current = rebuildPaintCache(svg);
     }
-    paintForceSvg(paintCacheRef.current, bodiesRef.current, depthOfForPaint());
+    paintForceSvg(
+      paintCacheRef.current,
+      bodiesRef.current,
+      depthOfForPaint(),
+      layeredAllModeRef.current && groupPhysicsRef.current
+        ? {
+            projectOf: taskProjectMapRef.current,
+            hw: NODE_W / 2,
+            hh: NODE_H / 2,
+            pad: GROUP_BLOB_PAD,
+          }
+        : null,
+    );
   }, []);
 
   const wakeSim = useCallback(() => {
@@ -1178,25 +1310,47 @@ export function GraphView({ active = true }: { active?: boolean }) {
       }
       const dragId = dragNode.current?.id;
       if (dragId) pinnedRef.current.add(dragId);
-      stepForcesByPads(
-        bodiesRef.current,
-        forceEdgesRef.current,
-        pinnedRef.current,
-        CX,
-        CY,
-        forceParamsRef.current,
-        growRef.current,
-        scratchRef.current,
-        edgeSigRef.current,
-        projectRegionsRef.current,
-        taskProjectMapRef.current,
-      );
-      clampAllBodies(
-        bodiesRef.current,
-        taskProjectMapRef.current,
-        projectRegionsRef.current,
-      );
-      const energy = maxBodySpeed(bodiesRef.current);
+      const grouped =
+        layeredAllModeRef.current && groupPhysicsRef.current;
+      let energy: number;
+      if (grouped) {
+        energy = stepGroupPhysics(
+          bodiesRef.current,
+          forceEdgesAllRef.current,
+          pinnedRef.current,
+          CX,
+          CY,
+          forceParamsRef.current,
+          growRef.current,
+          scratchRef.current,
+          edgeSigAllRef.current,
+          taskProjectMapRef.current,
+          groupPullRef.current,
+          NODE_W / 2,
+          NODE_H / 2,
+          GROUP_BLOB_PAD,
+        );
+      } else {
+        stepForcesByPads(
+          bodiesRef.current,
+          forceEdgesRef.current,
+          pinnedRef.current,
+          CX,
+          CY,
+          forceParamsRef.current,
+          growRef.current,
+          scratchRef.current,
+          edgeSigRef.current,
+          projectRegionsRef.current,
+          taskProjectMapRef.current,
+        );
+        clampAllBodies(
+          bodiesRef.current,
+          taskProjectMapRef.current,
+          projectRegionsRef.current,
+        );
+        energy = maxBodySpeed(bodiesRef.current);
+      }
       paintNow();
       const asleep = energy < FORCE_SLEEP_ENERGY && !dragNode.current;
       if (asleep) {
@@ -1366,11 +1520,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
       taskProjectMapRef.current,
     );
     if (n === 0) return;
-    clampAllBodies(
-      bodiesRef.current,
-      taskProjectMapRef.current,
-      projectRegionsRef.current,
-    );
+    if (!(layeredAllModeRef.current && groupPhysicsRef.current)) {
+      clampAllBodies(
+        bodiesRef.current,
+        taskProjectMapRef.current,
+        projectRegionsRef.current,
+      );
+    }
     paintNow();
     wakeSim();
   }, [wakeSim, paintNow]);
@@ -1706,7 +1862,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
           pinned: pinnedRef.current.has(sid),
         });
       }
-      const es: Edge[] = forceEdges.map((e) => ({
+      const drawEdges =
+        layeredAllMode && groupPhysics ? forceEdgesAll : forceEdges;
+      const es: Edge[] = drawEdges.map((e) => ({
         from: e.from,
         to: e.to,
         kind: e.kind,
@@ -1725,6 +1883,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
     groups,
     pinRev,
     forceEdges,
+    forceEdgesAll,
+    layeredAllMode,
+    groupPhysics,
     tintByProjectId,
   ]);
 
@@ -1810,7 +1971,19 @@ export function GraphView({ active = true }: { active?: boolean }) {
   useLayoutEffect(() => {
     if (isForce) {
       paintCacheRef.current = rebuildPaintCache(svgRef.current);
-      paintForceSvg(paintCacheRef.current, bodiesRef.current, depthOfForPaint());
+      paintForceSvg(
+        paintCacheRef.current,
+        bodiesRef.current,
+        depthOfForPaint(),
+        layeredAllModeRef.current && groupPhysicsRef.current
+          ? {
+              projectOf: taskProjectMapRef.current,
+              hw: NODE_W / 2,
+              hh: NODE_H / 2,
+              pad: GROUP_BLOB_PAD,
+            }
+          : null,
+      );
     }
     flushCamera();
   }, [
@@ -1825,6 +1998,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     graphViewLayer,
     reachBack,
     reachAhead,
+    groupPhysics,
     flushCamera,
   ]);
 
@@ -2032,11 +2206,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (body) {
       body.x = x;
       body.y = y;
-      clampBodyToRegion(
-        body,
-        taskProjectMapRef.current.get(id),
-        projectRegionsRef.current,
-      );
+      if (!(layeredAllModeRef.current && groupPhysicsRef.current)) {
+        clampBodyToRegion(
+          body,
+          taskProjectMapRef.current.get(id),
+          projectRegionsRef.current,
+        );
+      }
       body.vx = 0;
       body.vy = 0;
     }
@@ -2083,11 +2259,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
       if (body) {
         body.x = x;
         body.y = y;
-        clampBodyToRegion(
-          body,
-          taskProjectMapRef.current.get(id),
-          projectRegionsRef.current,
-        );
+        if (!(layeredAllModeRef.current && groupPhysicsRef.current)) {
+          clampBodyToRegion(
+            body,
+            taskProjectMapRef.current.get(id),
+            projectRegionsRef.current,
+          );
+        }
         px = body.x;
         py = body.y;
         body.vx = 0;
@@ -2821,7 +2999,12 @@ export function GraphView({ active = true }: { active?: boolean }) {
           </div>
         )}
         {isForce && showForces && (
-          <GraphForcePanel paramsRef={forceParamsRef} onWake={wakeSim} />
+          <GraphForcePanel
+            paramsRef={forceParamsRef}
+            groupPhysicsRef={groupPhysicsRef}
+            groupPullRef={groupPullRef}
+            onWake={wakeSim}
+          />
         )}
         {isForce && showJostle && (
           <GraphJostlePanel paramsRef={jostleParamsRef} onJostle={jostle} />
@@ -2887,26 +3070,41 @@ export function GraphView({ active = true }: { active?: boolean }) {
                 const tint = tintByProjectId.get(r.projectId);
                 const w = r.maxX - r.minX;
                 const h = r.maxY - r.minY;
+                const fill =
+                  "color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent)";
+                const stroke = tint ?? "var(--app-border, #2a2e38)";
                 return (
                   <g key={r.projectId} pointerEvents="none">
-                    <rect
-                      x={r.minX}
-                      y={r.minY}
-                      width={w}
-                      height={h}
-                      rx={12}
-                      fill="color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent)"
-                      stroke={tint ?? "var(--app-border, #2a2e38)"}
-                      strokeWidth={1.5}
-                      opacity={0.85}
-                    />
+                    {groupPhysics ? (
+                      <path
+                        data-region-frame={r.projectId}
+                        fill={fill}
+                        stroke={stroke}
+                        strokeWidth={1.5}
+                        opacity={0.85}
+                      />
+                    ) : (
+                      <rect
+                        x={r.minX}
+                        y={r.minY}
+                        width={w}
+                        height={h}
+                        rx={12}
+                        fill={fill}
+                        stroke={stroke}
+                        strokeWidth={1.5}
+                        opacity={0.85}
+                      />
+                    )}
                     <circle
+                      data-region-dot={groupPhysics ? r.projectId : undefined}
                       cx={r.minX + 14}
                       cy={r.minY + 16}
                       r={4}
                       fill={tint ?? "var(--app-accent)"}
                     />
                     <text
+                      data-region-label={groupPhysics ? r.projectId : undefined}
                       x={r.minX + 24}
                       y={r.minY + 20}
                       fill="color-mix(in oklab, var(--app-fg, #e8eaed) 72%, transparent)"

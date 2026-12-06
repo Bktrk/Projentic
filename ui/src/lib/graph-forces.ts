@@ -1,3 +1,12 @@
+import {
+  circleFromMembers,
+  circlesOverlap,
+  DEFAULT_GROUP_PULL,
+  GROUP_BLOB_PAD,
+  normalizeGroupPull,
+  type GroupCircle,
+} from "./graph-group-physics";
+
 export type ForceEdgeKind = "dep" | "utilize" | "mayUtilize";
 
 export type ForceEdge = {
@@ -515,6 +524,334 @@ export function eachForcePad(
 
 function padEdgeKey(edgeKey: string, padKey: string) {
   return padKey ? `${edgeKey}#${padKey}` : edgeKey;
+}
+
+const CIRCLE_PUSH = 0.018;
+const FAMILY_PULL_MAX = 0.038;
+
+function familyPullK(pull: number, mult: number) {
+  return (normalizeGroupPull(pull) / 100) * FAMILY_PULL_MAX * Math.max(1, mult);
+}
+
+type FamilyBucket = {
+  key: string;
+  indices: number[];
+  members: { x: number; y: number }[];
+  circle: GroupCircle;
+};
+
+function collectFamilies(
+  list: ForceBody[],
+  projectOf: Map<string, string> | null | undefined,
+  hw: number,
+  hh: number,
+  pad: number,
+): FamilyBucket[] {
+  const buckets = new Map<string, FamilyBucket>();
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i];
+    const key = projectOf?.get(b.id) ?? "";
+    let fam = buckets.get(key);
+    if (!fam) {
+      fam = { key, indices: [], members: [], circle: { x: 0, y: 0, r: pad } };
+      buckets.set(key, fam);
+    }
+    fam.indices.push(i);
+    fam.members.push(b);
+  }
+  const out: FamilyBucket[] = [];
+  for (const fam of buckets.values()) {
+    fam.circle = circleFromMembers(fam.members, hw, hh, pad);
+    out.push(fam);
+  }
+  return out;
+}
+
+/**
+ * All-nodes group physics: intra-family soup as usual, cross-family repulsion
+ * only when live family circles overlap, plus a soft circle push and a light
+ * pull toward each family's centroid. No pad clamp — caller must skip that.
+ */
+export function stepGroupPhysics(
+  bodies: Map<string, ForceBody>,
+  edges: ForceEdge[],
+  pinned: Set<string>,
+  cx: number,
+  cy: number,
+  params: ForceParams = DEFAULT_FORCE_PARAMS,
+  grow: ForceGrowDir = "right",
+  scratch?: ForceScratch | null,
+  edgeKey = "",
+  projectOf?: Map<string, string> | null,
+  groupPull = DEFAULT_GROUP_PULL,
+  hw = 76,
+  hh = 24,
+  pad = GROUP_BLOB_PAD,
+): number {
+  const { repulse, link, rest, collide, gravity, bias } = resolveForceParams(params);
+  const s = scratch ?? createForceScratch();
+  syncScratch(s, bodies, edges, pinned, edgeKey);
+  const list = s.list;
+  const n = list.length;
+  if (n === 0) return 0;
+
+  const families = collectFamilies(list, projectOf, hw, hh, pad);
+  const famOf = new Int16Array(n);
+  famOf.fill(-1);
+  for (let f = 0; f < families.length; f++) {
+    const idxs = families[f].indices;
+    for (let k = 0; k < idxs.length; k++) famOf[idxs[k]] = f;
+  }
+  const overlap: boolean[][] = Array.from({ length: families.length }, () =>
+    new Array(families.length).fill(false),
+  );
+  for (let a = 0; a < families.length; a++) {
+    overlap[a][a] = true;
+    for (let b = a + 1; b < families.length; b++) {
+      const hit = circlesOverlap(families[a].circle, families[b].circle);
+      overlap[a][b] = hit;
+      overlap[b][a] = hit;
+    }
+  }
+
+  const pullK = familyPullK(groupPull, params.mult);
+  const fx = s.fx;
+  const fy = s.fy;
+  const index = s.index;
+  const degree = s.degree;
+  const pin = s.pin;
+  const maxDeg = s.maxDeg;
+  const cutoff2 = (rest * 2.6) * (rest * 2.6);
+
+  if (n === 1) {
+    const b = list[0];
+    if (!pin[0]) {
+      const fam = families[famOf[0]];
+      const gx = fam?.circle.x ?? cx;
+      const gy = fam?.circle.y ?? cy;
+      b.vx += (gx - b.x) * (gravity + pullK);
+      b.vy += (gy - b.y) * (gravity + pullK);
+      b.vx *= DAMP;
+      b.vy *= DAMP;
+      b.x += b.vx;
+      b.y += b.vy;
+    } else {
+      b.vx = 0;
+      b.vy = 0;
+    }
+    return Math.hypot(b.vx, b.vy);
+  }
+
+  for (let i = 0; i < n; i++) {
+    const a = list[i];
+    const pi = pin[i];
+    const fi = famOf[i];
+    for (let j = i + 1; j < n; j++) {
+      if (pi && pin[j]) continue;
+      const fj = famOf[j];
+      if (fi !== fj && (fi < 0 || fj < 0 || !overlap[fi][fj])) continue;
+      const b = list[j];
+      let dx = a.x - b.x;
+      let dy = a.y - b.y;
+      let d2 = dx * dx + dy * dy;
+      if (d2 > cutoff2) continue;
+      if (d2 < MIN_D * MIN_D) {
+        dx = (Math.random() - 0.5) * MIN_D;
+        dy = (Math.random() - 0.5) * MIN_D;
+        d2 = dx * dx + dy * dy;
+      }
+      const d = Math.sqrt(d2);
+      let f = repulse / d2;
+      if (d < collide) f += ((collide - d) / d) * COLLIDE_PUSH;
+      const ux = dx / d;
+      const uy = dy / d;
+      if (!pi) {
+        fx[i] += ux * f;
+        fy[i] += uy * f;
+      }
+      if (!pin[j]) {
+        fx[j] -= ux * f;
+        fy[j] -= uy * f;
+      }
+    }
+  }
+
+  for (let a = 0; a < families.length; a++) {
+    for (let b = a + 1; b < families.length; b++) {
+      if (!overlap[a][b]) continue;
+      const ca = families[a].circle;
+      const cb = families[b].circle;
+      let dx = ca.x - cb.x;
+      let dy = ca.y - cb.y;
+      let d = Math.hypot(dx, dy);
+      if (d < MIN_D) {
+        dx = MIN_D;
+        dy = 0;
+        d = MIN_D;
+      }
+      const gap = ca.r + cb.r - d;
+      if (gap <= 0) continue;
+      const f = gap * CIRCLE_PUSH;
+      const ux = dx / d;
+      const uy = dy / d;
+      const ia = families[a].indices;
+      const ib = families[b].indices;
+      for (let k = 0; k < ia.length; k++) {
+        const i = ia[k];
+        if (pin[i]) continue;
+        fx[i] += ux * f;
+        fy[i] += uy * f;
+      }
+      for (let k = 0; k < ib.length; k++) {
+        const j = ib[k];
+        if (pin[j]) continue;
+        fx[j] -= ux * f;
+        fy[j] -= uy * f;
+      }
+    }
+  }
+
+  for (const e of edges) {
+    const i = index.get(e.from);
+    const j = index.get(e.to);
+    if (i == null || j == null || i === j) continue;
+    if (pin[i] && pin[j]) continue;
+    const a = list[i];
+    const b = list[j];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const d = Math.max(Math.hypot(dx, dy), MIN_D);
+    const hi = Math.max(degree[i], degree[j]) / maxDeg;
+    const edgeRest = restLength(e.kind, rest) * (1 + 0.3 * hi);
+    const pull = ((d - edgeRest) * link) / d;
+    const spring = Math.max(-4, Math.min(4, pull));
+    if (!pin[i]) {
+      fx[i] += dx * spring;
+      fy[i] += dy * spring;
+    }
+    if (!pin[j]) {
+      fx[j] -= dx * spring;
+      fy[j] -= dy * spring;
+    }
+    if (e.kind !== "mayUtilize" && grow !== "free" && bias > 0) {
+      const span = edgeRest * 0.85;
+      const cap = 2.8;
+      const apply = (axis: "x" | "y", target: number) => {
+        const want = Math.max(-cap, Math.min(cap, (target - b[axis]) * bias));
+        if (axis === "x") {
+          if (!pin[j]) fx[j] += want;
+          if (!pin[i]) fx[i] -= want;
+        } else {
+          if (!pin[j]) fy[j] += want;
+          if (!pin[i]) fy[i] -= want;
+        }
+      };
+      if (grow === "right") apply("x", a.x + span);
+      else if (grow === "left") apply("x", a.x - span);
+      else if (grow === "down") apply("y", a.y + span);
+      else if (grow === "up") apply("y", a.y - span);
+    }
+  }
+
+  let maxV = 0;
+  for (let i = 0; i < n; i++) {
+    const b = list[i];
+    if (pin[i]) {
+      b.vx = 0;
+      b.vy = 0;
+      continue;
+    }
+    const fam = families[famOf[i]];
+    const gx = fam?.circle.x ?? cx;
+    const gy = fam?.circle.y ?? cy;
+    const hub = Math.pow(degree[i] / maxDeg, 1.2);
+    fx[i] += (gx - b.x) * (gravity * (1 - 0.9 * hub) + pullK);
+    fy[i] += (gy - b.y) * (gravity * (1 - 0.9 * hub) + pullK);
+    if (hub > 0.22) {
+      let rdx = b.x - gx;
+      let rdy = b.y - gy;
+      let r = Math.hypot(rdx, rdy);
+      if (r < 10) {
+        if (grow === "left") {
+          rdx = 1;
+          rdy = 0;
+        } else if (grow === "down") {
+          rdx = 0;
+          rdy = -1;
+        } else if (grow === "up") {
+          rdx = 0;
+          rdy = 1;
+        } else {
+          rdx = -1;
+          rdy = 0;
+        }
+        r = 1;
+      }
+      const targetR = rest * (1.05 + 1.7 * hub);
+      if (r < targetR) {
+        const out = ((targetR - r) / targetR) * (1.4 + 3.4 * hub);
+        fx[i] += (rdx / r) * out;
+        fy[i] += (rdy / r) * out;
+      }
+    }
+    b.vx = (b.vx + fx[i]) * (DAMP - 0.06 * hub);
+    b.vy = (b.vy + fy[i]) * (DAMP - 0.06 * hub);
+    const sp = Math.hypot(b.vx, b.vy);
+    if (sp > MAX_STEP) {
+      b.vx = (b.vx / sp) * MAX_STEP;
+      b.vy = (b.vy / sp) * MAX_STEP;
+    }
+    b.x += b.vx;
+    b.y += b.vy;
+    if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) {
+      b.x = gx;
+      b.y = gy;
+      b.vx = 0;
+      b.vy = 0;
+    }
+    maxV = Math.max(maxV, Math.hypot(b.vx, b.vy) || 0);
+  }
+  return maxV;
+}
+
+export function runQuietTicksGrouped(
+  bodies: Map<string, ForceBody>,
+  edges: ForceEdge[],
+  pinned: Set<string>,
+  cx: number,
+  cy: number,
+  ticks: number,
+  params: ForceParams = DEFAULT_FORCE_PARAMS,
+  grow: ForceGrowDir = "right",
+  scratch?: ForceScratch | null,
+  edgeKey = "",
+  projectOf?: Map<string, string> | null,
+  groupPull = DEFAULT_GROUP_PULL,
+  hw = 76,
+  hh = 24,
+  pad = GROUP_BLOB_PAD,
+): number {
+  let energy = 0;
+  for (let i = 0; i < ticks; i++) {
+    energy = stepGroupPhysics(
+      bodies,
+      edges,
+      pinned,
+      cx,
+      cy,
+      params,
+      grow,
+      scratch,
+      edgeKey,
+      projectOf,
+      groupPull,
+      hw,
+      hh,
+      pad,
+    );
+    if (energy < FORCE_SLEEP_ENERGY) break;
+  }
+  return energy;
 }
 
 /** Same `stepForces`, once per pad when boxes exist. */

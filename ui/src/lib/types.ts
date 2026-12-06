@@ -3,6 +3,11 @@ import {
   normalizeForceParams,
   normalizeJostleParams,
 } from "./graph-forces";
+import {
+  DEFAULT_GROUP_PHYSICS,
+  DEFAULT_GROUP_PULL,
+  normalizeGroupPull,
+} from "./graph-group-physics";
 
 export type TaskStatus = "active" | "completed";
 export type ViewType =
@@ -612,6 +617,10 @@ export interface AppSettings {
   graphLayout: GraphLayoutStyle;
   graphGrow: GraphGrowDir;
   graphLockOnMove: boolean;
+  /** All-nodes: live family circles instead of frozen project boxes. */
+  graphGroupPhysics: boolean;
+  /** 0–100 pull of each node toward its family centroid. */
+  graphGroupPull: number;
   graphEdgeWidth: number;
   graphEdgeFade: number;
   graphEdgeGroupColor: boolean;
@@ -684,6 +693,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   graphLayout: "force",
   graphGrow: "free",
   graphLockOnMove: false,
+  graphGroupPhysics: DEFAULT_GROUP_PHYSICS,
+  graphGroupPull: DEFAULT_GROUP_PULL,
   graphEdgeWidth: 36,
   graphEdgeFade: 72,
   graphEdgeGroupColor: true,
@@ -823,6 +834,10 @@ export function persistAppGraphForces(settings: Partial<AppSettings> | AppSettin
         ? grow
         : ("right" as const),
     graphLockOnMove: !!settings.graphLockOnMove,
+    graphGroupPhysics: !!settings.graphGroupPhysics,
+    graphGroupPull: normalizeGroupPull(
+      settings.graphGroupPull ?? DEFAULT_GROUP_PULL,
+    ),
   };
 }
 
@@ -845,6 +860,8 @@ export function stripAppAppearance(
     graphForces: _gf,
     graphGrow: _gg,
     graphLockOnMove: _glm,
+    graphGroupPhysics: _ggp,
+    graphGroupPull: _gpu,
     ...rest
   } = settings;
   return rest;
@@ -901,6 +918,13 @@ export function normalizeProjectSettings(
       typeof raw?.graphLockOnMove === "boolean"
         ? raw.graphLockOnMove
         : fallback.graphLockOnMove,
+    graphGroupPhysics:
+      typeof raw?.graphGroupPhysics === "boolean"
+        ? raw.graphGroupPhysics
+        : fallback.graphGroupPhysics,
+    graphGroupPull: normalizeGroupPull(
+      raw?.graphGroupPull ?? fallback.graphGroupPull,
+    ),
     graphEdgeWidth:
       typeof raw?.graphEdgeWidth === "number" && Number.isFinite(raw.graphEdgeWidth)
         ? Math.max(0, Math.min(100, Math.round(raw.graphEdgeWidth)))
