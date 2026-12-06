@@ -12,14 +12,12 @@ export type AppNavItem<Id extends string = string> = {
 
 /** Shared left rail — same collapse / overlay / chrome for every app. */
 export function AppSidebar<Id extends string>({
-  title,
   items,
   activeId,
   onNavigate,
   extras,
   footer,
 }: {
-  title: string;
   items: AppNavItem<Id>[];
   activeId: Id;
   onNavigate: (id: Id) => void;
@@ -47,15 +45,10 @@ export function AppSidebar<Id extends string>({
         )}
       >
         <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-3 md:pt-4">
-          <div className="min-w-0">
-            <p className="truncate text-[length:var(--text-product)] font-semibold leading-tight tracking-tight">
-              {title}
-            </p>
-          </div>
           <Button
             variant="ghost"
             size="icon-sm"
-            className="md:hidden"
+            className="ml-auto md:hidden"
             aria-label="Close sidebar"
             onClick={() => setSidebarOpen(false)}
           >

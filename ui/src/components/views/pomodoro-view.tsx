@@ -99,7 +99,6 @@ export function PomodoroView() {
   }, [pomo.running, pomodoroTick]);
 
   // Phase beep only while Pomodoro is the open tab (pane stays mounted in background).
-  // Tab enter/leave chime is in setView — do not depend on activeView here.
   const phaseChimeSkip = useRef(true);
   useEffect(() => {
     if (phaseChimeSkip.current) {
