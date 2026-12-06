@@ -84,6 +84,8 @@ const CX = 400;
 const CY = 300;
 const SCALE_MIN = 0.25;
 const SCALE_MAX = 2.4;
+/** Skip a node DOM write when position moved by this many px or less. */
+const PAINT_POS_EPS = 0.01;
 
 function killSelection() {
   const sel = window.getSelection?.();
@@ -174,6 +176,15 @@ function snapInt(n: number) {
 }
 
 
+type PaintNode = {
+  el: SVGGElement;
+  id: string;
+  lastX: number;
+  lastY: number;
+  lastTy: number;
+  lastSc: number;
+};
+
 type PaintEdge = {
   line: SVGLineElement;
   grad: SVGLinearGradientElement | null;
@@ -190,7 +201,7 @@ type PaintRegion = {
 
 type PaintCache = {
   svg: SVGSVGElement | null;
-  nodes: { el: SVGGElement; id: string }[];
+  nodes: PaintNode[];
   edges: PaintEdge[];
   regions: PaintRegion[];
 };
@@ -202,7 +213,16 @@ function rebuildPaintCache(svg: SVGSVGElement | null): PaintCache {
   for (let i = 0; i < nodeGs.length; i++) {
     const el = nodeGs[i];
     const id = el.dataset.nid;
-    if (id) cache.nodes.push({ el, id });
+    if (id) {
+      cache.nodes.push({
+        el,
+        id,
+        lastX: NaN,
+        lastY: NaN,
+        lastTy: NaN,
+        lastSc: NaN,
+      });
+    }
   }
   const lines = svg.querySelectorAll<SVGLineElement>("line[data-from]");
   for (let i = 0; i < lines.length; i++) {
@@ -243,6 +263,7 @@ function paintForceSvg(
     pad: number;
   } | null,
 ) {
+  const moved = new Set<string>();
   const nodes = cache.nodes;
   for (let i = 0; i < nodes.length; i++) {
     const item = nodes[i];
@@ -251,6 +272,19 @@ function paintForceSvg(
     const depth = depthOf?.(item.id);
     const ty = depth?.ty ?? 0;
     const sc = depth?.scale ?? 1;
+    if (
+      Math.abs(item.lastX - b.x) <= PAINT_POS_EPS &&
+      Math.abs(item.lastY - b.y) <= PAINT_POS_EPS &&
+      item.lastTy === ty &&
+      item.lastSc === sc
+    ) {
+      continue;
+    }
+    moved.add(item.id);
+    item.lastX = b.x;
+    item.lastY = b.y;
+    item.lastTy = ty;
+    item.lastSc = sc;
     if (sc !== 1) {
       item.el.setAttribute(
         "transform",
@@ -266,6 +300,7 @@ function paintForceSvg(
   const edges = cache.edges;
   for (let i = 0; i < edges.length; i++) {
     const item = edges[i];
+    if (!moved.has(item.from) && !moved.has(item.to)) continue;
     const a = bodies.get(item.from);
     const b = bodies.get(item.to);
     if (!a || !b) continue;
@@ -294,7 +329,7 @@ function paintForceSvg(
       item.grad.setAttribute("y2", String(end.y));
     }
   }
-  if (!blobs || !cache.regions.length) return;
+  if (!blobs || !cache.regions.length || moved.size === 0) return;
   const byProject = new Map<string, { x: number; y: number }[]>();
   for (const b of bodies.values()) {
     const pid = blobs.projectOf.get(b.id);
