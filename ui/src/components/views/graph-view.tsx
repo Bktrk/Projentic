@@ -88,6 +88,8 @@ const SCALE_MAX = 2.4;
 const PAINT_POS_EPS = 0.01;
 /** Keep the camera-moving flag this long after wheel / slider / pan / pinch ends. */
 const CAMERA_MOVE_TAIL_MS = 150;
+/** Swap to plain edges (and skip sim ticks) during camera moves only above this. */
+const CAMERA_PLAIN_EDGES_MIN = 300;
 
 function killSelection() {
   const sel = window.getSelection?.();
@@ -626,9 +628,12 @@ export function GraphView({ active = true }: { active?: boolean }) {
   /**
    * Shared "camera is moving" flag — ref only (no React setState).
    * Wheel zoom, zoom slider/buttons, pan, and pinch set it for the gesture
-   * plus CAMERA_MOVE_TAIL_MS after it ends. The force loop skips tick+paint
-   * while it is set, then resumes from the same bodies. Edges drop to plain
-   * solid strokes (no gradients or arrow markers) for the same window.
+   * plus CAMERA_MOVE_TAIL_MS after it ends. On graphs with more than
+   * CAMERA_PLAIN_EDGES_MIN edges, the force loop skips tick+paint while it
+   * is set (then resumes from the same bodies) and edges drop to plain
+   * solid strokes (no gradients or arrow markers). Small graphs keep the
+   * sim ticking — the camera is only a <g> transform, so pausing would
+   * freeze then jump after pan/zoom.
    */
   const cameraGesturingRef = useRef(false);
   const gestureEndTimerRef = useRef(0);
@@ -636,7 +641,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (cameraGesturingRef.current) return;
     refreshContainerRect();
     cameraGesturingRef.current = true;
-    setPaintEdgesPlain(paintCacheRef.current, true);
+    if (paintCacheRef.current.edges.length > CAMERA_PLAIN_EDGES_MIN) {
+      setPaintEdgesPlain(paintCacheRef.current, true);
+    }
   }, [refreshContainerRect]);
   const endCameraGestureSoon = useCallback((ms = CAMERA_MOVE_TAIL_MS) => {
     if (gestureEndTimerRef.current) clearTimeout(gestureEndTimerRef.current);
@@ -1348,7 +1355,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
           }
         : null,
     );
-    if (cameraGesturingRef.current) {
+    if (
+      cameraGesturingRef.current &&
+      paintCacheRef.current.edges.length > CAMERA_PLAIN_EDGES_MIN
+    ) {
       setPaintEdgesPlain(paintCacheRef.current, true);
     }
   }, []);
@@ -1364,8 +1374,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (!active || !simRunning || !isForce) return;
     let raf = 0;
     const loop = () => {
-      // Skip tick+paint while the camera is moving (and the short tail after).
-      if (cameraGesturingRef.current) {
+      // Skip tick+paint during camera moves only on big graphs. Small graphs
+      // keep ticking: the camera is a <g> transform, so pausing freezes then
+      // jumps after pan/zoom.
+      if (
+        cameraGesturingRef.current &&
+        paintCacheRef.current.edges.length > CAMERA_PLAIN_EDGES_MIN
+      ) {
         raf = requestAnimationFrame(loop);
         return;
       }
@@ -2045,7 +2060,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
             }
           : null,
       );
-      if (cameraGesturingRef.current) {
+      if (
+        cameraGesturingRef.current &&
+        paintCacheRef.current.edges.length > CAMERA_PLAIN_EDGES_MIN
+      ) {
         setPaintEdgesPlain(paintCacheRef.current, true);
       }
     }
@@ -2068,7 +2086,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
 
   // Re-apply after any React commit that would write gradient/marker attrs back.
   useLayoutEffect(() => {
-    if (cameraGesturingRef.current) {
+    if (
+      cameraGesturingRef.current &&
+      paintCacheRef.current.edges.length > CAMERA_PLAIN_EDGES_MIN
+    ) {
       setPaintEdgesPlain(paintCacheRef.current, true);
     }
   });
@@ -2247,7 +2268,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
     }
     e.preventDefault();
     killSelection();
-    beginCameraGesture();
     dragPan.current = {
       x: panRef.current.x,
       y: panRef.current.y,
@@ -2413,6 +2433,12 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (!d) return;
     e.preventDefault();
     killSelection();
+    // Start the pan gesture on the first real move so a plain click never
+    // swaps edges or pauses the sim.
+    if (!cameraGesturingRef.current) {
+      if (e.clientX === d.px && e.clientY === d.py) return;
+      beginCameraGesture();
+    }
     const next = { x: d.x + (e.clientX - d.px), y: d.y + (e.clientY - d.py) };
     panRef.current = next;
     applyCamera();
@@ -2445,7 +2471,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     dragPan.current = null;
     if (d) {
       flushCamera();
-      endCameraGestureSoon();
+      if (cameraGesturingRef.current) endCameraGestureSoon();
     }
     if (d && Math.hypot(e.clientX - d.px, e.clientY - d.py) < 4) {
       clearTaskSelection();
