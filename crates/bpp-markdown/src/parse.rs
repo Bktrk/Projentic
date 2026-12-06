@@ -348,7 +348,9 @@ fn walk_outline(
     builder: &mut Builder,
     pending: &mut Vec<PendingEdge>,
 ) {
-    if !node.children.is_empty() {
+    // A `g_` id marks a group even with nothing under it yet (an empty group).
+    let group_id_tick = node.id.as_deref().map_or(false, |id| id.starts_with("g_"));
+    if !node.children.is_empty() || group_id_tick {
         let group_id = emit_group(node, parent_group_id, builder, pending);
         for child in &node.children {
             walk_outline(child, Some(group_id.clone()), builder, pending);

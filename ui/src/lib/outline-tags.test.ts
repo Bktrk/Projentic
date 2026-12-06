@@ -69,4 +69,23 @@ for (const line of md2.split("\n").filter((l) => l.startsWith("#"))) {
   if (ticks.some((t) => t.startsWith("tag_"))) fail(`tag id written as a name: ${line}`);
 }
 
+// Empty groups (no tasks yet) stay groups, root or nested.
+{
+  const empty = markdownToOutline(
+    "# G\n\n_Format: bpmanager-outline v2_\n\n## Empty `g_empty`\n\n## Full `g_full`\n\n### Task `active` `t_one`\n\n### Child `g_child`\n",
+  );
+  assertEqual(
+    empty.groups.map((g) => [g.id, g.parentId ?? null]),
+    [
+      ["g_empty", null],
+      ["g_full", null],
+      ["g_child", "g_full"],
+    ],
+    "empty groups",
+  );
+  assertEqual(empty.tasks.map((t) => t.id), ["t_one"], "empty-group tasks");
+  const emptyMd = outlineToMarkdown(empty);
+  assertEqual(outlineToMarkdown(markdownToOutline(emptyMd)), emptyMd, "empty groups resave");
+}
+
 console.log("outline-tags: ok");

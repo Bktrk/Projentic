@@ -498,7 +498,8 @@ export function markdownToOutline(text: string): OutlineMarkdownPayload {
   };
 
   const walk = (node: MdNode, parentGroupId: string | null) => {
-    if (node.children.length > 0) {
+    // A `g_` id marks a group even with nothing under it yet (an empty group).
+    if (node.children.length > 0 || /^g_/i.test(node.id ?? "")) {
       const groupId = emitGroup(node, parentGroupId);
       for (const child of node.children) walk(child, groupId);
       return;
