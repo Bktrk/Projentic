@@ -55,6 +55,11 @@ import { GraphFpsOverlay, noteGraphSimTick } from "@/components/views/graph-fps-
 import { groupChildren, groupPath } from "@/lib/group-tree";
 import { wheelHeldAfter, wheelMode } from "@/lib/graph-wheel";
 import {
+  easeToward,
+  graphEaseDt,
+  panZoomAboutPoint,
+} from "@/lib/graph-ease";
+import {
   NODE_H,
   NODE_W,
   depthTransform,
@@ -119,10 +124,6 @@ const CAMERA_PLAIN_EDGES_MIN = 300;
 const ZOOM_WHEEL_K = 0.001;
 /** Lerp toward the wheel zoom target each camera rAF frame. */
 const ZOOM_EASE = 0.32;
-/** Node drag: exponential smoothing time constant (~ZOOM_EASE at 60fps). */
-const DRAG_EASE_TAU = 0.045;
-/** Persist the pin once the body is this close to the pointer target. */
-const DRAG_SETTLE_EPS = 0.1;
 
 /** Convert wheel delta to pixels (deltaMode 0=px, 1=lines, 2=pages). */
 function wheelDeltaPx(e: { deltaX: number; deltaY: number; deltaMode: number }): number {
@@ -890,6 +891,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
   }, []);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const panRef = useRef({ x: 0, y: 0 });
+  const panTargetRef = useRef<{ x: number; y: number } | null>(null);
+  const panReleasedRef = useRef(false);
+  const panEaseLastTRef = useRef(0);
+  const panEaseRafRef = useRef(0);
   const scaleRef = useRef(1);
   const cameraGRef = useRef<SVGGElement | null>(null);
   const zoomSliderRef = useRef<HTMLInputElement | null>(null);
@@ -945,6 +950,20 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const sl = zoomSliderRef.current;
     if (sl) sl.value = String(sc);
   }, [useSvgRenderer]);
+  /** Zoom-about-point on the displayed pan and the pan ease target so they do not fight. */
+  const applyZoomAboutToPan = useCallback(
+    (origin: { x: number; y: number }, prev: number, next: number) => {
+      if (Math.abs(next - prev) <= 1e-12) return;
+      panRef.current = panZoomAboutPoint(panRef.current, origin, prev, next);
+      const pt = panTargetRef.current;
+      if (pt) {
+        const n = panZoomAboutPoint(pt, origin, prev, next);
+        pt.x = n.x;
+        pt.y = n.y;
+      }
+    },
+    [],
+  );
   /** Step displayed scale toward the wheel target, keeping the cursor world-point fixed. */
   const applyZoomTowardTarget = useCallback((instant: boolean) => {
     const target = zoomTargetRef.current;
@@ -954,17 +973,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const arrived = instant || Math.abs(target - eased) < 1e-4;
     const s = arrived ? target : eased;
     const origin = zoomAnchorRef.current;
-    if (origin && Math.abs(s - prev) > 1e-12) {
-      const wx = (origin.x - panRef.current.x) / prev;
-      const wy = (origin.y - panRef.current.y) / prev;
-      panRef.current = { x: origin.x - wx * s, y: origin.y - wy * s };
-    }
+    if (origin) applyZoomAboutToPan(origin, prev, s);
     scaleRef.current = s;
     if (arrived) {
       zoomTargetRef.current = null;
       zoomAnchorRef.current = null;
     }
-  }, []);
+  }, [applyZoomAboutToPan]);
   /** Immediate camera write (layout / fit / gesture end). */
   const flushCamera = useCallback(() => {
     if (cameraRafRef.current) {
@@ -988,9 +1003,47 @@ export function GraphView({ active = true }: { active?: boolean }) {
     };
     cameraRafRef.current = requestAnimationFrame(tick);
   }, [applyZoomTowardTarget, writeCameraDom]);
+  const finishReleasedPanRef = useRef<() => void>(() => {});
+  finishReleasedPanRef.current = () => {
+    panTargetRef.current = null;
+    panReleasedRef.current = false;
+    panEaseLastTRef.current = 0;
+    if (panEaseRafRef.current) {
+      cancelAnimationFrame(panEaseRafRef.current);
+      panEaseRafRef.current = 0;
+    }
+    flushCamera();
+    if (cameraGesturingRef.current) endCameraGestureSoon();
+  };
+  const ensurePanEaseRaf = useCallback(() => {
+    if (panEaseRafRef.current) return;
+    const tick = (now: number) => {
+      const target = panTargetRef.current;
+      if (!target) {
+        panEaseRafRef.current = 0;
+        return;
+      }
+      const dt = graphEaseDt(now, panEaseLastTRef.current);
+      panEaseLastTRef.current = now;
+      const settled = easeToward(panRef.current, target, dt);
+      applyCamera();
+      if (settled) {
+        if (panReleasedRef.current) {
+          finishReleasedPanRef.current();
+          return;
+        }
+        panEaseRafRef.current = 0;
+        panEaseLastTRef.current = 0;
+        return;
+      }
+      panEaseRafRef.current = requestAnimationFrame(tick);
+    };
+    panEaseRafRef.current = requestAnimationFrame(tick);
+  }, [applyCamera]);
   useEffect(
     () => () => {
       if (cameraRafRef.current) cancelAnimationFrame(cameraRafRef.current);
+      if (panEaseRafRef.current) cancelAnimationFrame(panEaseRafRef.current);
       if (dragEaseRafRef.current) cancelAnimationFrame(dragEaseRafRef.current);
       if (gestureEndTimerRef.current) clearTimeout(gestureEndTimerRef.current);
     },
@@ -1010,6 +1063,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
     y: number;
     px: number;
     py: number;
+    lastX: number;
+    lastY: number;
   } | null>(null);
   const dragNode = useRef<{
     id: string;
@@ -1705,14 +1760,12 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const body = bodiesRef.current.get(drag.id);
     if (!body) return !!drag.released;
     const last = dragEaseLastTRef.current;
-    const dt = last > 0 ? Math.min(0.05, (now - last) / 1000) : 1 / 60;
+    const dt = graphEaseDt(now, last);
     dragEaseLastTRef.current = now;
-    const k = 1 - Math.exp(-dt / DRAG_EASE_TAU);
-    body.x += (drag.targetX - body.x) * k;
-    body.y += (drag.targetY - body.y) * k;
+    const settled = easeToward(body, { x: drag.targetX, y: drag.targetY }, dt);
     body.vx = 0;
     body.vy = 0;
-    return Math.hypot(drag.targetX - body.x, drag.targetY - body.y) < DRAG_SETTLE_EPS;
+    return settled;
   }, []);
 
   const finishReleasedDragRef = useRef<
@@ -2129,6 +2182,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
         y: size.h / 2 - p.y * s,
       };
       panRef.current = next;
+      if (panTargetRef.current) panTargetRef.current = { x: next.x, y: next.y };
       flushCamera();
     }
     setFindId(id);
@@ -2676,6 +2730,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
       x: size.w / 2 - midX * fitScale,
       y: size.h / 2 - midY * fitScale,
     };
+    if (panTargetRef.current) {
+      panTargetRef.current = { x: panRef.current.x, y: panRef.current.y };
+    }
     flushCamera();
   }, [size.w, size.h, visibleNodes.length, flushCamera, visibleNodes]);
 
@@ -2710,13 +2767,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const clamped = Math.min(SCALE_MAX, Math.max(SCALE_MIN, next));
     const prev = scaleRef.current || 1;
     if (Math.abs(clamped - prev) < 1e-6) return;
-    const wx = (cx - panRef.current.x) / prev;
-    const wy = (cy - panRef.current.y) / prev;
-    const pan = { x: cx - wx * clamped, y: cy - wy * clamped };
+    applyZoomAboutToPan({ x: cx, y: cy }, prev, clamped);
     scaleRef.current = clamped;
-    panRef.current = pan;
     applyCamera();
-  }, [size.w, size.h, applyCamera]);
+  }, [size.w, size.h, applyCamera, applyZoomAboutToPan]);
 
   const localPoint = (clientX: number, clientY: number) => {
     const rect = containerRectRef.current;
@@ -2841,6 +2895,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
         midX: mid.x,
         midY: mid.y,
       };
+      panTargetRef.current = { x: panRef.current.x, y: panRef.current.y };
+      panReleasedRef.current = false;
+      panEaseLastTRef.current = 0;
       beginCameraGesture();
       return;
     }
@@ -2850,11 +2907,16 @@ export function GraphView({ active = true }: { active?: boolean }) {
     }
     e.preventDefault();
     killSelection();
+    panTargetRef.current = { x: panRef.current.x, y: panRef.current.y };
+    panReleasedRef.current = false;
+    panEaseLastTRef.current = 0;
     dragPan.current = {
       x: panRef.current.x,
       y: panRef.current.y,
       px: e.clientX,
       py: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
     };
     try {
       (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
@@ -2964,8 +3026,24 @@ export function GraphView({ active = true }: { active?: boolean }) {
         (pts[0]!.x + pts[1]!.x) / 2,
         (pts[0]!.y + pts[1]!.y) / 2,
       );
-      const factor = dist / pinchRef.current.dist;
-      zoomTo(pinchRef.current.scale * factor, mid);
+      const pinch = pinchRef.current;
+      const dmidX = mid.x - pinch.midX;
+      const dmidY = mid.y - pinch.midY;
+      pinch.midX = mid.x;
+      pinch.midY = mid.y;
+      const pt = panTargetRef.current;
+      if (pt) {
+        pt.x += dmidX;
+        pt.y += dmidY;
+      } else {
+        panTargetRef.current = {
+          x: panRef.current.x + dmidX,
+          y: panRef.current.y + dmidY,
+        };
+      }
+      const factor = dist / pinch.dist;
+      zoomTo(pinch.scale * factor, mid);
+      if (dmidX !== 0 || dmidY !== 0) ensurePanEaseRaf();
       return;
     }
     if (marqueeRef.current) {
@@ -2997,9 +3075,19 @@ export function GraphView({ active = true }: { active?: boolean }) {
       if (e.clientX === d.px && e.clientY === d.py) return;
       beginCameraGesture();
     }
-    const next = { x: d.x + (e.clientX - d.px), y: d.y + (e.clientY - d.py) };
-    panRef.current = next;
-    applyCamera();
+    const pt = panTargetRef.current;
+    if (pt) {
+      pt.x += e.clientX - d.lastX;
+      pt.y += e.clientY - d.lastY;
+    } else {
+      panTargetRef.current = {
+        x: panRef.current.x + (e.clientX - d.lastX),
+        y: panRef.current.y + (e.clientY - d.lastY),
+      };
+    }
+    d.lastX = e.clientX;
+    d.lastY = e.clientY;
+    ensurePanEaseRaf();
   };
 
   const onBgPointerUp = (e: React.PointerEvent) => {
@@ -3007,8 +3095,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (pinchRef.current) {
       if (pointersRef.current.size < 2) {
         pinchRef.current = null;
-        flushCamera();
-        endCameraGestureSoon();
+        if (panTargetRef.current) {
+          panReleasedRef.current = true;
+          ensurePanEaseRaf();
+        } else {
+          flushCamera();
+          endCameraGestureSoon();
+        }
       }
       return;
     }
@@ -3029,8 +3122,17 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const d = dragPan.current;
     dragPan.current = null;
     if (d) {
-      flushCamera();
-      if (cameraGesturingRef.current) endCameraGestureSoon();
+      if (cameraGesturingRef.current && panTargetRef.current) {
+        panReleasedRef.current = true;
+        ensurePanEaseRaf();
+      } else {
+        panTargetRef.current = null;
+        panReleasedRef.current = false;
+        if (cameraGesturingRef.current) {
+          flushCamera();
+          endCameraGestureSoon();
+        }
+      }
     }
     if (d && Math.hypot(e.clientX - d.px, e.clientY - d.py) < 4) {
       clearTaskSelection();
