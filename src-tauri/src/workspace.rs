@@ -611,6 +611,95 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    fn ids(state: &Value, key: &str) -> Vec<String> {
+        let mut out: Vec<String> = state[key]
+            .as_array()
+            .map(|items| items.iter().filter_map(|item| item["id"].as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        out.sort();
+        out
+    }
+
+    fn project_files(dir: &std::path::Path) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = fs::read_dir(dir.join("projects"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .map(|path| (path.file_name().unwrap().to_string_lossy().to_string(), fs::read_to_string(&path).unwrap()))
+            .collect();
+        out.sort();
+        // The sidecar lists rows in store order and a reload puts them in md
+        // order; compare it by id. The md itself must match byte for byte.
+        for (file, text) in out.iter_mut() {
+            if file.ends_with(".bpp.json") {
+                let mut value: Value = serde_json::from_str(text).unwrap();
+                if let Some(object) = value.as_object_mut() {
+                    for rows in object.values_mut().filter_map(Value::as_array_mut) {
+                        rows.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+                    }
+                }
+                *text = serde_json::to_string_pretty(&value).unwrap();
+            }
+        }
+        out
+    }
+
+    /// Workspace payloads the UI undo test dumps after undo/redo (npm test with
+    /// BPP_UNDO_FIXTURE_DIR). Saving them through the real Rust path, loading,
+    /// and saving again must keep every id and every byte of md + sidecar.
+    #[test]
+    fn undo_states_survive_save_and_reload_byte_stable() {
+        let fixtures = std::env::var("BPP_UNDO_FIXTURE_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/undo"));
+        let mut paths: Vec<_> = fs::read_dir(&fixtures)
+            .expect("undo fixtures")
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().map_or(false, |ext| ext == "json"))
+            .collect();
+        paths.sort();
+        assert!(paths.len() >= 4, "expected undo fixtures in {}", fixtures.display());
+        for path in paths {
+            let mut payload: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            // Keep writes inside the temp workspace.
+            for project in payload["state"]["projects"].as_array_mut().unwrap() {
+                project["sourcePath"] = json!("");
+            }
+            let input = payload["state"].clone();
+            let dir = std::env::temp_dir().join(format!(
+                "bpp-undo-{}-{}",
+                std::process::id(),
+                path.file_stem().unwrap().to_string_lossy()
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let (first, second, loaded) = with_workspace(&dir, || {
+                save_workspace_payload(&payload.to_string(), &mut |_| {}, &mut |_| {}).unwrap();
+                let first = project_files(&dir);
+                let loaded = load_workspace_payload().unwrap().unwrap();
+                save_workspace_payload(&loaded, &mut |_| {}, &mut |_| {}).unwrap();
+                (first, project_files(&dir), loaded)
+            });
+            let name = path.display();
+            assert!(!first.is_empty(), "{name}: wrote project files");
+            assert_eq!(first, second, "{name}: md + sidecar changed on reload and resave");
+            let state = serde_json::from_str::<Value>(&loaded).unwrap()["state"].clone();
+            for key in ["tasks", "groups", "tags", "notes", "customChecklists"] {
+                assert_eq!(ids(&state, key), ids(&input, key), "{name}: {key} ids");
+            }
+            for task in input["tasks"].as_array().unwrap() {
+                let back = state["tasks"].as_array().unwrap().iter().find(|t| t["id"] == task["id"]).unwrap();
+                for field in ["name", "groupId", "tagIds", "dependsOnIds", "utilizeIds", "mayUtilizeIds", "status"] {
+                    assert_eq!(back[field], task[field], "{name}: task {} {field}", task["id"]);
+                }
+            }
+            for tag in input["tags"].as_array().unwrap() {
+                let back = state["tags"].as_array().unwrap().iter().find(|t| t["id"] == tag["id"]).unwrap();
+                assert_eq!(back["name"], tag["name"], "{name}: tag name");
+            }
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
     #[test]
     fn workspace_loads_legacy_pomodoro_fields() {
         let dir = std::env::temp_dir().join(format!(
