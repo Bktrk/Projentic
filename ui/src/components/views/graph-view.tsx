@@ -53,6 +53,7 @@ import {
 } from "@/components/views/graph-group-legend";
 import { GraphFpsOverlay, noteGraphSimTick } from "@/components/views/graph-fps-overlay";
 import { groupChildren, groupPath } from "@/lib/group-tree";
+import { wheelHeldAfter, wheelMode } from "@/lib/graph-wheel";
 import { cn } from "@/lib/utils";
 import {
   ArrowLeft,
@@ -939,6 +940,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
       }
     };
     // Capture so we still see keyup if focus flickers; blur/visibility clear both.
+    // Shift+wheel cancelling both latches, and unlatching Ctrl when the wheel
+    // reports it up, are wheel signals — applied in onWheel via wheelHeldAfter
+    // only when the latch actually changes (never on a normal zoom tick).
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
     window.addEventListener("blur", clearMods);
@@ -2680,116 +2684,114 @@ export function GraphView({ active = true }: { active?: boolean }) {
   };
 
   const onWheel = (e: React.WheelEvent) => {
-    if (marqueeRef.current) {
-      e.preventDefault();
+    const marquee = !!marqueeRef.current;
+    const mode = wheelMode(e, {
+      ctrlHeld: ctrlHeldRef.current,
+      altHeld: altHeldRef.current,
+      depthActive,
+      marquee,
+    });
+    if (mode === "none") {
+      if (marquee) e.preventDefault();
       return;
     }
-    if (e.deltaY === 0 && e.deltaX === 0) return;
 
-    const shift = e.shiftKey;
-    // Hold model (Ctrl ↑ / Alt ↓) — same arm/clear on keydown/keyup/blur.
-    // Never arm from e.ctrlKey (trackpad pinch). Shift cancels both.
-    // Ctrl: also unlatch if wheel says ctrl is up (reliable).
-    // Alt: do NOT unlatch from !e.altKey — on Windows wheel often reports
-    // altKey=false while Alt is still held, which would kill ↓ mid-scroll.
-    // Alt keyup is kept reliable via preventDefault on Alt keydown (no menu steal).
-    if (shift) {
-      if (ctrlHeldRef.current) {
-        ctrlHeldRef.current = false;
-        setCtrlHeld(false);
-      }
-      if (altHeldRef.current) {
-        altHeldRef.current = false;
-        setAltHeld(false);
-      }
+    // Latch cleanup is a wheel signal (Shift cancels both; Ctrl unlatches if
+    // the event reports it up). Alt never unlatches from e.altKey (Windows).
+    // Only setState when the latch actually changes — never on a zoom tick.
+    const nextHeld = wheelHeldAfter(e, {
+      ctrlHeld: ctrlHeldRef.current,
+      altHeld: altHeldRef.current,
+    });
+    if (nextHeld.ctrlHeld !== ctrlHeldRef.current) {
+      ctrlHeldRef.current = nextHeld.ctrlHeld;
+      setCtrlHeld(nextHeld.ctrlHeld);
     }
-    if (!e.ctrlKey && !e.metaKey && ctrlHeldRef.current) {
-      ctrlHeldRef.current = false;
-      setCtrlHeld(false);
+    if (nextHeld.altHeld !== altHeldRef.current) {
+      altHeldRef.current = nextHeld.altHeld;
+      setAltHeld(nextHeld.altHeld);
     }
-
-    const ctrlDown = ctrlHeldRef.current;
-    const altDown = altHeldRef.current;
-    const reachBackMod = depthActive && ctrlDown && !shift && !altDown;
-    const reachAheadMod = depthActive && altDown && !shift && !ctrlDown;
-    const pinchZoom = (e.ctrlKey || e.metaKey) && !ctrlDown;
 
     e.preventDefault();
-
-    // 1) Physical Ctrl → ↑ desired. Held Ctrl always consumes scroll (no Z/zoom).
-    if (reachBackMod) {
-      const step = e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0;
-      if (step !== 0) {
-        const live = depthLiveRef.current;
-        const nextBack = Math.max(
-          0,
-          Math.min(live.reachBackSetMax, live.reachBackDesired + step),
-        );
-        if (nextBack !== live.reachBackDesired) {
-          live.reachBackDesired = nextBack;
-          scheduleDepthSettings({
-            graphDepthReachBack:
-              nextBack >= live.reachBackSetMax ? DEPTH_REACH_SET_MAX : nextBack,
-          });
-          flashReachTip(
-            nextBack,
-            live.reachBackMax,
-            live.reachAheadDesired,
-            live.reachAheadMax,
+    switch (mode) {
+      case "reachBack": {
+        // Physical Ctrl → ↑ desired. Held Ctrl always consumes scroll (no Z/zoom).
+        const step = e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0;
+        if (step !== 0) {
+          const live = depthLiveRef.current;
+          const nextBack = Math.max(
+            0,
+            Math.min(live.reachBackSetMax, live.reachBackDesired + step),
           );
+          if (nextBack !== live.reachBackDesired) {
+            live.reachBackDesired = nextBack;
+            scheduleDepthSettings({
+              graphDepthReachBack:
+                nextBack >= live.reachBackSetMax ? DEPTH_REACH_SET_MAX : nextBack,
+            });
+            flashReachTip(
+              nextBack,
+              live.reachBackMax,
+              live.reachAheadDesired,
+              live.reachAheadMax,
+            );
+          }
+          // At bound: still consume — do not fall through to Z/zoom.
         }
-        // At bound: still consume — do not fall through to Z/zoom.
+        break;
       }
-      return;
-    }
-    // 2) Physical Alt → ↓ desired. Same: held Alt always consumes scroll.
-    if (reachAheadMod) {
-      const step = e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0;
-      if (step !== 0) {
-        const live = depthLiveRef.current;
-        const nextAhead = Math.max(
-          0,
-          Math.min(live.reachAheadSetMax, live.reachAheadDesired + step),
-        );
-        if (nextAhead !== live.reachAheadDesired) {
-          live.reachAheadDesired = nextAhead;
-          scheduleDepthSettings({ graphDepthReachAhead: nextAhead });
-          flashReachTip(
-            live.reachBackDesired,
-            live.reachBackMax,
-            nextAhead,
-            live.reachAheadMax,
+      case "reachAhead": {
+        // Physical Alt → ↓ desired. Same: held Alt always consumes scroll.
+        const step = e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0;
+        if (step !== 0) {
+          const live = depthLiveRef.current;
+          const nextAhead = Math.max(
+            0,
+            Math.min(live.reachAheadSetMax, live.reachAheadDesired + step),
           );
+          if (nextAhead !== live.reachAheadDesired) {
+            live.reachAheadDesired = nextAhead;
+            scheduleDepthSettings({ graphDepthReachAhead: nextAhead });
+            flashReachTip(
+              live.reachBackDesired,
+              live.reachBackMax,
+              nextAhead,
+              live.reachAheadMax,
+            );
+          }
         }
+        break;
       }
-      return;
-    }
-    // 3) Shift, pinch, or no depth → zoom
-    // Shift+wheel often remaps to deltaX (deltaY=0) on Linux/WebKit/Chromium.
-    if (shift || pinchZoom || !depthActive) {
-      const pixels = wheelDeltaPx(e);
-      if (pixels !== 0) {
-        markCameraMoving();
-        const pt = localPoint(e.clientX, e.clientY);
-        const from = zoomTargetRef.current ?? scaleRef.current;
-        const next = Math.min(
-          SCALE_MAX,
-          Math.max(SCALE_MIN, from * Math.exp(-pixels * ZOOM_WHEEL_K)),
-        );
-        zoomTargetRef.current = next;
-        zoomAnchorRef.current = pt;
-        applyCamera();
+      case "zoom": {
+        // Shift, pinch, or no depth. Shift+wheel often remaps to deltaX
+        // (deltaY=0) on Linux/WebKit/Chromium.
+        const pixels = wheelDeltaPx(e);
+        if (pixels !== 0) {
+          markCameraMoving();
+          const pt = localPoint(e.clientX, e.clientY);
+          const from = zoomTargetRef.current ?? scaleRef.current;
+          const next = Math.min(
+            SCALE_MAX,
+            Math.max(SCALE_MIN, from * Math.exp(-pixels * ZOOM_WHEEL_K)),
+          );
+          zoomTargetRef.current = next;
+          zoomAnchorRef.current = pt;
+          applyCamera();
+        }
+        break;
       }
-      return;
-    }
-    // 4) Plain scroll → focus Z
-    const step = e.deltaY < 0 ? -1 : e.deltaY > 0 ? 1 : 0;
-    if (step !== 0) {
-      const live = depthLiveRef.current;
-      const nextZ = Math.max(0, Math.min(live.maxWave, live.viewLayer + step));
-      if (nextZ !== live.viewLayer) {
-        live.viewLayer = nextZ;
-        scheduleDepthSettings({ graphViewLayer: nextZ });
+      case "focusZ": {
+        // Plain scroll → focus Z
+        const step = e.deltaY < 0 ? -1 : e.deltaY > 0 ? 1 : 0;
+        if (step !== 0) {
+          const live = depthLiveRef.current;
+          const nextZ = Math.max(0, Math.min(live.maxWave, live.viewLayer + step));
+          if (nextZ !== live.viewLayer) {
+            live.viewLayer = nextZ;
+            scheduleDepthSettings({ graphViewLayer: nextZ });
+          }
+        }
+        break;
       }
     }
   };
