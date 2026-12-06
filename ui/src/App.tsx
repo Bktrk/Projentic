@@ -14,6 +14,8 @@ import { OutsideChangeDialog } from "@/components/outside-change-dialog";
 import { SharedEditOutlineDialog, useEditOutlineHotkey } from "@/components/edit-panels-dialog";
 import { useStoreHydration } from "@/lib/use-store-hydration";
 import { useSaveHotkey } from "@/lib/use-save-hotkey";
+import { useUndoHotkey } from "@/lib/use-undo-hotkey";
+import { beginExternalEdit, endExternalEdit } from "@/lib/history";
 import { isOutlineJsonPath, parseSaveText } from "@/lib/save-io";
 import {
   beginApplyingFromDisk,
@@ -81,8 +83,10 @@ function useWorkspaceRefresh(ready: boolean) {
         const decision = considerSettledPath(path);
         if (decision !== "reload") return;
         beginApplyingFromDisk();
+        beginExternalEdit(path);
         allowAppDataWrites(false);
         void useStore.persist.rehydrate()?.finally(() => {
+          endExternalEdit(path);
           endApplyingFromDisk();
           if (!closed) allowAppDataWrites(true);
         });
@@ -130,6 +134,7 @@ export function App() {
   );
   useEditOutlineHotkey();
   useSaveHotkey();
+  useUndoHotkey();
   useWorkspaceRefresh(hydrated);
 
   useEffect(() => {

@@ -21,6 +21,7 @@ import {
 } from "@/lib/watched-file";
 import { invoke } from "@tauri-apps/api/core";
 import { uid } from "@/lib/utils";
+import { beginExternalEdit, endExternalEdit } from "@/lib/history";
 
 type DiskGroup = {
   id: string;
@@ -164,7 +165,7 @@ function mintNoteId(raw: string | undefined, used: Set<string>): string {
  * hard disk→store replace; no name-merge.
  * Prefer disk ids (g_/t_/…); remap edges by id map; drop live rows absent from disk.
  */
-function applyOutlineHardReplace(projectId: string, raw: unknown) {
+export function applyOutlineHardReplace(projectId: string, raw: unknown) {
   const disk = stripDangerousKeys(raw) as DiskOutline;
   const prev = useStore.getState();
   const now = new Date().toISOString();
@@ -406,6 +407,7 @@ export async function applyOverwriteFromPath(
   }
 
   beginApplyingFromDisk();
+  beginExternalEdit(path);
   try {
     const text = await invoke<string>("read_text_path", { path });
     const parsed = parseSaveText(text);
@@ -419,6 +421,7 @@ export async function applyOverwriteFromPath(
     const diskHash = await hashText(text);
     await applyParsedPayload(path, parsed.data, diskHash);
   } finally {
+    endExternalEdit(path);
     endApplyingFromDisk();
   }
 }

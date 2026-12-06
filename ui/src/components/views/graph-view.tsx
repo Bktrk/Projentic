@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, useEffect, useCallback, useLayoutEffect, useId, type ReactNode } from "react";
 import { useStore } from "@/lib/store";
+import { untracked } from "@/lib/history";
 import { useLayerTasks, useLayerGroups, useOnLayerProjects } from "@/lib/selectors";
 import type { Task, TaskGroup } from "@/lib/types";
 import { groupColor, projectColor } from "@/lib/types";
@@ -2017,15 +2018,18 @@ export function GraphView({ active = true }: { active?: boolean }) {
             b.vy = 0;
             snap.set(b.id, { x: b.x, y: b.y });
           }
-          for (const id of pinnedRef.current) {
-            const p = snap.get(id);
-            if (!p) continue;
-            if (id.startsWith("g:")) {
-              setGroupGraphPos(id.slice(2), p.x, p.y);
-            } else if (useTaskPinsRef.current) {
-              setTaskGraphPos(id, p.x, p.y);
+          // Sim settling re-stamps pins; that is not a user step.
+          untracked(() => {
+            for (const id of pinnedRef.current) {
+              const p = snap.get(id);
+              if (!p) continue;
+              if (id.startsWith("g:")) {
+                setGroupGraphPos(id.slice(2), p.x, p.y);
+              } else if (useTaskPinsRef.current) {
+                setTaskGraphPos(id, p.x, p.y);
+              }
             }
-          }
+          });
           algoPosRef.current = snap;
           setLivePos(snap);
           if (allMode) setAllNodesPos(snap);
