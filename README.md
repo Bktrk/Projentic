@@ -2,7 +2,7 @@
 
 BPP is a desktop outline for building a project with an AI agent. You and the agent edit the same markdown file. The app reloads when that edit has finished, not while the file is still being written.
 
-![Outline](docs/screenshots/outline.png)
+![Outline](docs/screenshots/new-outline.png)
 
 ## Quick start
 
@@ -101,25 +101,7 @@ Outline, board, graph, relationships, checklists, calendar, notes, gallery, and 
 
 A workspace can hold several projects. Each one is bound to its own markdown file. The sidebar searches across those projects, and the project switcher turns layers on and off. Edit outline opens the group, task, and tag editors. A task's side panel edits its relationships. Export project writes that project's markdown through the file chooser. Notes and descriptions import and export the same way.
 
-The look is the old app. Tokens and component rules are in `STYLE.md`. Side-by-side shots of the same Engine direction outline:
-
-| View | Old | New |
-| --- | --- | --- |
-| Outline | ![Old outline](docs/screenshots/old-outline.png) | ![New outline](docs/screenshots/new-outline.png) |
-| Board | ![Old board](docs/screenshots/old-board.png) | ![New board](docs/screenshots/new-board.png) |
-| Graph | ![Old graph](docs/screenshots/old-graph.png) | ![New graph](docs/screenshots/new-graph.png) |
-| Checklists | ![Old checklists](docs/screenshots/old-checklists.png) | ![New checklists](docs/screenshots/new-checklists.png) |
-| Calendar | ![Old calendar](docs/screenshots/old-calendar.png) | ![New calendar](docs/screenshots/new-calendar.png) |
-| Notes | ![Old notes](docs/screenshots/old-notes.png) | ![New notes](docs/screenshots/new-notes.png) |
-| Search | ![Old search](docs/screenshots/old-search.png) | ![New search](docs/screenshots/new-search.png) |
-| Projects | ![Old project switcher](docs/screenshots/old-switcher.png) | ![New project switcher](docs/screenshots/new-switcher.png) |
-| Relationships | ![Old relationships](docs/screenshots/old-relationships.png) | ![New relationships](docs/screenshots/new-relationships.png) |
-| Gallery | ![Old gallery](docs/screenshots/old-gallery.png) | ![New gallery](docs/screenshots/new-gallery.png) |
-| Pomodoro | ![Old pomodoro](docs/screenshots/old-pomodoro.png) | ![New pomodoro](docs/screenshots/new-pomodoro.png) |
-| Settings | ![Old appearance](docs/screenshots/old-appearance.png) | ![New appearance](docs/screenshots/new-appearance.png) |
-| Edit outline | ![Old edit outline](docs/screenshots/old-edit-outline.png) | ![New edit outline](docs/screenshots/new-edit-outline.png) |
-| Export | ![Old export](docs/screenshots/old-export.png) | ![New export](docs/screenshots/new-export.png) |
-| Stories | ![Old stories](docs/screenshots/old-stories.png) | ![New stories](docs/screenshots/new-stories.png) |
+The look is the old app. Tokens and component rules are in `STYLE.md`.
 
 Task relationships open in the side panel. The file chooser used by import and export is the GTK dialog:
 
