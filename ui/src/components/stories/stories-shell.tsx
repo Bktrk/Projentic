@@ -73,7 +73,6 @@ function StoriesSidebar({ view }: { view: StoriesView }) {
 
   return (
     <AppSidebar
-      title="BPStories"
       items={STORY_NAV.filter((n) => n.id !== "settings")}
       activeId={view}
       onNavigate={setStoriesView}

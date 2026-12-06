@@ -72,7 +72,6 @@ export function Sidebar() {
 
   return (
     <AppSidebar
-      title="BPProjects"
       items={navItems}
       activeId={view}
       onNavigate={setView}
