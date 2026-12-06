@@ -1,7 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { allowAppDataWrites, tauriAppStorage } from "./desktop-storage";
-import { playUiChime } from "./ui-chime";
 import { resolveNoteLinksForImport } from "./note-links";
 import type {
   AccentPalette,
@@ -1704,10 +1703,6 @@ export const useStore = create<Store>()(
       setView: (view) =>
         set((s) => {
           const next = DEFAULT_NAV_ORDER.includes(view) ? view : "list";
-          // Tab open/close chime belongs to Pomodoro only (enter or leave that tab).
-          if (s.activeView !== next && (s.activeView === "pomodoro" || next === "pomodoro")) {
-            playUiChime();
-          }
           return {
             activeView: next,
             calendarDetailOpen:

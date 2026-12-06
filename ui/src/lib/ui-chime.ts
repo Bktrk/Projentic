@@ -1,4 +1,4 @@
-/** Short UI beep (tab open/close, phase change). */
+/** Short UI beep (phase change). */
 export function playUiChime(freq = 880, ms = 0.12, gain = 0.04) {
   try {
     const Ctx =
