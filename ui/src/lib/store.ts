@@ -358,6 +358,29 @@ function savedGraphPos(
   return { x, y };
 }
 
+/**
+ * Opening a file keeps its g_/t_/tag_/n_ ids so links and the next save stay
+ * stable. Ids already used elsewhere in the store still get fresh ones.
+ */
+function diskIdKeeper(state: {
+  groups: { id: string }[];
+  tasks: { id: string }[];
+  tags: { id: string }[];
+  notes: { id: string }[];
+}) {
+  const taken = new Set(
+    [state.groups, state.tasks, state.tags, state.notes].flatMap((rows) =>
+      rows.map((row) => row.id),
+    ),
+  );
+  return (id: string | undefined, prefix: string): string | undefined => {
+    if (!id || !id.startsWith(prefix) || taken.has(id)) return undefined;
+    if (!/^[a-z0-9_]+$/i.test(id)) return undefined;
+    taken.add(id);
+    return id;
+  };
+}
+
 function remapImportedIds(
   ids: string[] | undefined,
   map: Record<string, string>,
@@ -622,7 +645,7 @@ type Store = AppData & {
   toggleCollapsedProject: (id: string) => void;
   setTheme: (theme: ThemeMode) => void;
   setAccent: (accent: AccentPalette) => void;
-  createTag: (projectId: string, name: string, color?: string) => string;
+  createTag: (projectId: string, name: string, color?: string, keepId?: string) => string;
   updateTag: (id: string, partial: Partial<Tag>) => void;
   deleteTag: (id: string) => void;
   reorderTags: (projectId: string, ids: string[]) => void;
@@ -630,6 +653,7 @@ type Store = AppData & {
     projectId: string,
     name: string,
     parentId?: string | null,
+    keepId?: string,
   ) => string | null;
   updateGroup: (id: string, partial: Partial<TaskGroup>) => void;
   deleteGroup: (id: string) => void;
@@ -1683,8 +1707,8 @@ export const useStore = create<Store>()(
       setSidebarOpen: (open) => set({ sidebarOpen: open }),
       selectNote: (id) => set({ selectedNoteId: id }),
 
-      createTag: (projectId, name, color) => {
-        const id = uid("tag_");
+      createTag: (projectId, name, color, keepId) => {
+        const id = keepId ?? uid("tag_");
         set((s) => {
           const used = s.tags.filter((t) => t.projectId === projectId).map((t) => t.color);
           const tag: Tag = {
@@ -1726,13 +1750,13 @@ export const useStore = create<Store>()(
           return { tags: [...rest, ...mine] };
         }),
 
-      createGroup: (projectId, name, parentId = null) => {
+      createGroup: (projectId, name, parentId = null, keepId) => {
         const check = canAddSubgroup(get().groups, projectId, parentId);
         if (!check.ok) return null;
         if (get().groups.filter((g) => g.projectId === projectId).length >= MAX_GROUPS_PER_PROJECT) {
           return null;
         }
-        const id = uid("g_");
+        const id = keepId ?? uid("g_");
         set((s) => {
           const siblings = s.groups.filter(
             (g) => g.projectId === projectId && (g.parentId ?? null) === parentId,
@@ -3018,6 +3042,7 @@ export const useStore = create<Store>()(
       },
       applyOutlineImportBase: (analysis) => {
         const { projectId, payload } = analysis;
+        const keep = diskIdKeeper(get());
         const groupIdMap = { ...analysis.groupIdMap };
         const tagIdMap = { ...analysis.tagIdMap };
         const incomingById = new Map(
@@ -3042,6 +3067,7 @@ export const useStore = create<Store>()(
             projectId,
             g.name,
             g.parentId ? groupIdMap[g.parentId] ?? null : null,
+            keep(g.id, "g_"),
           );
           if (nid) groupIdMap[g.id] = nid;
         }
@@ -3072,7 +3098,7 @@ export const useStore = create<Store>()(
           }),
         }));
         for (const t of analysis.tagsToCreate) {
-          tagIdMap[t.id] = get().createTag(projectId, t.name, t.color);
+          tagIdMap[t.id] = get().createTag(projectId, t.name, t.color, keep(t.id, "tag_"));
         }
         const existingNames = new Set(
           get()
@@ -3085,9 +3111,11 @@ export const useStore = create<Store>()(
           if (existingNames.has(t.name.toLowerCase())) continue;
           const gid = groupIdMap[t.groupId] ?? firstGroup;
           if (!gid) continue;
+          const keptId = keep(t.id, "t_");
           const nid = get().createTask(
             projectId,
             {
+              ...(keptId ? { id: keptId } : {}),
               name: t.name,
               description: t.description ?? "",
               groupId: gid,
@@ -3213,7 +3241,7 @@ export const useStore = create<Store>()(
               },
             );
             importedNotes.push({
-              id: uid("n_"),
+              id: keep(n.id, "n_") ?? uid("n_"),
               projectId,
               title,
               content: n.content ?? "",

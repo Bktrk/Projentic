@@ -81,6 +81,8 @@ type MdNode = {
   id: string | null;
   status: TaskStatus;
   tagNames: string[];
+  /** Ids from a `_Tags:` line. The heading ticks then carry their names. */
+  tagIds: string[];
   body: string;
   edges: MdEdges;
   children: MdNode[];
@@ -310,11 +312,11 @@ function parseHeadingForest(text: string): {
     current.body = stripped.body;
     current.edges = stripped.edges;
     if (stripped.tagNames.length) {
-      // Ids in _Tags: win (same as Depends). Name-only lines merge with heading ticks.
+      // Ids in _Tags: win (same as Depends); heading ticks keep their names.
+      // Name-only lines merge with heading ticks.
       const hasId = stripped.tagNames.some((t) => /^tag_[a-z0-9]+$/i.test(t));
-      current.tagNames = hasId
-        ? [...new Set(stripped.tagNames)]
-        : [...new Set([...current.tagNames, ...stripped.tagNames])];
+      if (hasId) current.tagIds = [...new Set(stripped.tagNames)];
+      else current.tagNames = [...new Set([...current.tagNames, ...stripped.tagNames])];
     }
     bodyLines.length = 0;
   };
@@ -332,6 +334,7 @@ function parseHeadingForest(text: string): {
         id: parsed.id,
         status: parsed.status,
         tagNames: parsed.tagNames,
+        tagIds: [],
         body: "",
         edges: emptyEdges(),
         children: [],
@@ -400,21 +403,27 @@ export function markdownToOutline(text: string): OutlineMarkdownPayload {
       ),
     ];
 
-  const ensureTag = (nameOrId: string) => {
+  // `name` is the heading tick paired with a `_Tags:` id.
+  const ensureTag = (nameOrId: string, name?: string) => {
     const key = nameOrId.toLowerCase();
     // Preserve tag_… ids the same way mintOrKeep does for g_/t_.
     if (/^tag_[a-z0-9]+$/i.test(nameOrId)) {
       for (const existing of tagByName.values()) {
-        if (existing.id.toLowerCase() === key) return existing;
+        if (existing.id.toLowerCase() === key) {
+          if (name && existing.name === existing.id) existing.name = name;
+          if (name) remember(name, existing.id);
+          return existing;
+        }
       }
       const tag = {
         id: nameOrId,
-        name: nameOrId,
+        name: name || nameOrId,
         color: GROUP_COLORS[tagByName.size % GROUP_COLORS.length],
       };
       tagByName.set(key, tag);
       remember(nameOrId, tag.id);
       remember(tag.id, tag.id);
+      if (name) remember(name, tag.id);
       return tag;
     }
     let tag = tagByName.get(key);
@@ -460,7 +469,14 @@ export function markdownToOutline(text: string): OutlineMarkdownPayload {
 
   const emitTask = (node: MdNode, groupId: string) => {
     const id = mintOrKeep("t_", node.id);
-    const tagIds = node.tagNames.map((n) => ensureTag(n).id);
+    // The writer puts one heading tick per `_Tags:` id, in the same order.
+    const paired = node.tagNames.length === node.tagIds.length;
+    const tagIds = node.tagIds.length
+      ? node.tagIds.map((tid, index) => {
+          const name = paired ? node.tagNames[index] : undefined;
+          return ensureTag(tid, name && !ID_RE.test(name) ? name : undefined).id;
+        })
+      : node.tagNames.map((n) => ensureTag(n).id);
     tasks.push({
       id,
       name: node.name,
@@ -495,6 +511,7 @@ export function markdownToOutline(text: string): OutlineMarkdownPayload {
         id: null,
         status: "active",
         tagNames: [],
+        tagIds: [],
         body: "",
         edges: emptyEdges(),
         children: [],

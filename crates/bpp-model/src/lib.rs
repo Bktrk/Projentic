@@ -255,6 +255,10 @@ pub struct GroupExtra {
 #[serde(rename_all = "camelCase")]
 pub struct TagExtra {
     pub id: String,
+    /// Backs up the name for tags the markdown cannot name: ones only linked
+    /// from a note, or attached to nothing yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default)]
     pub color: Option<String>,
 }
@@ -366,6 +370,18 @@ pub fn apply_extras(outline: &mut Outline, extras: &OutlineExtras) {
             if let Some(color) = &extra.color {
                 tag.color = color.clone();
             }
+            // A name written in the markdown wins; the sidecar only fills in
+            // tags the markdown could carry by id alone.
+            if let Some(name) = extra.name.as_ref().filter(|_| tag.name == tag.id) {
+                tag.name = name.clone();
+            }
+        } else if let Some(name) = &extra.name {
+            let color = extra.color.clone().unwrap_or_else(|| color_at(outline.tags.len()));
+            outline.tags.push(Tag {
+                id: extra.id.clone(),
+                name: name.clone(),
+                color,
+            });
         }
     }
     for extra in &extras.notes {
@@ -433,6 +449,7 @@ pub fn extract_extras(outline: &Outline) -> OutlineExtras {
             .iter()
             .map(|tag| TagExtra {
                 id: tag.id.clone(),
+                name: (tag.name != tag.id).then(|| tag.name.clone()),
                 color: Some(tag.color.clone()),
             })
             .collect(),

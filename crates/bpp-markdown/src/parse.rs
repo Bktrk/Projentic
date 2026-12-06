@@ -52,6 +52,8 @@ struct MdNode {
     status: TaskStatus,
     kanban_column: KanbanColumn,
     tag_names: Vec<String>,
+    /// Ids from a `_Tags:` line. The heading ticks then carry their names.
+    tag_ids: Vec<String>,
     body: String,
     edges: Edges,
     children: Vec<MdNode>,
@@ -109,21 +111,39 @@ impl Builder {
     }
 
     fn ensure_tag(&mut self, name_or_id: &str) -> String {
+        self.ensure_named_tag(name_or_id, None)
+    }
+
+    /// `name` is the heading tick paired with a `_Tags:` id. Without one, an
+    /// id keeps whatever name it already has; the sidecar can supply it later.
+    fn ensure_named_tag(&mut self, name_or_id: &str, name: Option<&str>) -> String {
         if is_tag_id(name_or_id) {
             if let Some(existing) = self
                 .tags
-                .iter()
+                .iter_mut()
                 .find(|tag| tag.id.eq_ignore_ascii_case(name_or_id))
             {
-                return existing.id.clone();
+                if let Some(name) = name {
+                    if existing.name == existing.id {
+                        existing.name = name.to_string();
+                    }
+                }
+                let id = existing.id.clone();
+                if let Some(name) = name {
+                    self.remember(name, &id);
+                }
+                return id;
             }
             let id = name_or_id.to_string();
             let color = color_at(self.tags.len());
             self.tags.push(Tag {
                 id: id.clone(),
-                name: id.clone(),
+                name: name.unwrap_or(&id).to_string(),
                 color,
             });
+            if let Some(name) = name {
+                self.remember(name, &id);
+            }
             self.remember(&id, &id);
             return id;
         }
@@ -345,6 +365,7 @@ fn walk_outline(
                 status: TaskStatus::Active,
                 kanban_column: KanbanColumn::Todo,
                 tag_names: Vec::new(),
+                tag_ids: Vec::new(),
                 body: String::new(),
                 edges: Edges::default(),
                 children: Vec::new(),
@@ -395,11 +416,25 @@ fn emit_group(
 
 fn emit_task(node: &MdNode, group_id: &str, builder: &mut Builder, pending: &mut Vec<PendingEdge>) {
     let id = builder.mint_or_keep("t_", node.id.as_deref());
-    let tag_ids: Vec<String> = node
-        .tag_names
-        .iter()
-        .map(|name| builder.ensure_tag(name))
-        .collect();
+    let tag_ids: Vec<String> = if node.tag_ids.is_empty() {
+        node.tag_names
+            .iter()
+            .map(|name| builder.ensure_tag(name))
+            .collect()
+    } else {
+        // The writer puts one heading tick per `_Tags:` id, in the same order.
+        let paired = node.tag_names.len() == node.tag_ids.len();
+        node.tag_ids
+            .iter()
+            .enumerate()
+            .map(|(index, id)| {
+                let name = paired
+                    .then(|| node.tag_names[index].as_str())
+                    .filter(|name| !is_entity_id(name));
+                builder.ensure_named_tag(id, name)
+            })
+            .collect()
+    };
     let order = builder.task_order;
     builder.task_order += 1;
     builder.tasks.push(Task {
@@ -546,13 +581,13 @@ fn parse_forest(lines: &[&str]) -> Vec<MdNode> {
         node.edges = edges;
         if !tag_names.is_empty() {
             let has_id = tag_names.iter().any(|name| is_tag_id(name));
-            node.tag_names = if has_id {
-                dedup(tag_names)
+            if has_id {
+                node.tag_ids = dedup(tag_names);
             } else {
                 let mut merged = node.tag_names.clone();
                 merged.extend(tag_names);
-                dedup(merged)
-            };
+                node.tag_names = dedup(merged);
+            }
         }
         body_lines.clear();
     };
@@ -568,6 +603,7 @@ fn parse_forest(lines: &[&str]) -> Vec<MdNode> {
                 status: parsed.status,
                 kanban_column: parsed.kanban_column,
                 tag_names: parsed.tag_names,
+                tag_ids: Vec::new(),
                 body: String::new(),
                 edges: Edges::default(),
                 children: Vec::new(),
