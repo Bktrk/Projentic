@@ -2,8 +2,10 @@
 //! The workspace file holds settings, stories, and project bindings. Outline
 //! text is read back from each project's markdown file.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use bpp_markdown::{parse_outline, serialize_outline};
 use bpp_model::{
@@ -165,17 +167,43 @@ pub fn save_workspace_payload(
     Ok(written)
 }
 
+fn last_written() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Vec<u8>>> {
+    static LAST_WRITTEN: OnceLock<Mutex<HashMap<PathBuf, Vec<u8>>>> = OnceLock::new();
+    LAST_WRITTEN
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+}
+
+fn remember_written(path: &Path, bytes: &[u8]) {
+    last_written().insert(path.to_path_buf(), bytes.to_vec());
+}
+
+fn bytes_match_last_write(path: &Path, bytes: &[u8]) -> bool {
+    last_written().get(path).map(Vec::as_slice) == Some(bytes)
+}
+
 fn write_expected(
     path: &Path,
     bytes: &[u8],
     expect: &mut dyn FnMut(&[u8]),
     cancel: &mut dyn FnMut(&[u8]),
 ) -> Result<(), String> {
+    if bytes_match_last_write(path, bytes) {
+        return Ok(());
+    }
+    if let Ok(existing) = fs::read(path) {
+        if existing == bytes {
+            remember_written(path, bytes);
+            return Ok(());
+        }
+    }
     expect(bytes);
     if let Err(error) = write_atomically(path, bytes) {
         cancel(bytes);
         return Err(error.to_string());
     }
+    remember_written(path, bytes);
     Ok(())
 }
 
@@ -711,6 +739,39 @@ mod tests {
             value["state"]["projects"][0]["markdownVersion"],
             "0.6 · testable paint loop (Ruks order)"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unchanged_workspace_files_are_not_rewritten() {
+        let dir = std::env::temp_dir().join(format!(
+            "bpp-skip-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let payload = r##"{"state":{"version":16,"projects":[{"id":"p1","name":"Demo","description":"intro","sourcePath":""}],"tasks":[{"id":"t_paint","projectId":"p1","name":"Paint","description":"body","status":"active","kanbanColumn":"todo","tagIds":[],"groupId":"g_art","dependsOnIds":[],"utilizeIds":[],"mayUtilizeIds":[],"order":0,"createdAt":"2026-01-01T00:00:00Z"}],"groups":[{"id":"g_art","projectId":"p1","name":"Art","parentId":null,"color":"#112233","body":"","dependsOnIds":[],"order":0}],"notes":[],"tags":[],"customChecklists":[],"settings":{"theme":"light"},"activeProjectId":"p1"},"version":0}"##;
+        with_workspace(&dir, || {
+            let mut expects = 0usize;
+            save_workspace_payload(payload, &mut |_| expects += 1, &mut |_| {}).unwrap();
+            assert!(
+                expects >= 3,
+                "first save writes markdown, sidecar, and workspace json, got {expects}"
+            );
+
+            expects = 0;
+            save_workspace_payload(payload, &mut |_| expects += 1, &mut |_| {}).unwrap();
+            assert_eq!(expects, 0, "last-written bytes should skip a second save");
+
+            last_written().clear();
+            expects = 0;
+            save_workspace_payload(payload, &mut |_| expects += 1, &mut |_| {}).unwrap();
+            assert_eq!(expects, 0, "bytes already on disk should skip the write");
+        });
         let _ = fs::remove_dir_all(&dir);
     }
 }

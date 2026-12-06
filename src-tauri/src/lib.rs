@@ -273,7 +273,7 @@ fn load_workspace() -> Result<Option<String>, String> {
     workspace::load_workspace_payload()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_workspace(state: State<'_, AppState>, payload: String) -> Result<(), String> {
     let session = state
         .session
