@@ -6,6 +6,10 @@ import {
   normalizeGroupPull,
   type GroupCircle,
 } from "./graph-group-physics";
+import {
+  applyAllNodeRepulsion,
+  applyFamilyNodeRepulsion,
+} from "./graph-quadtree";
 
 export type ForceEdgeKind = "dep" | "utilize" | "mayUtilize";
 
@@ -295,36 +299,18 @@ export function stepForces(
   const maxDeg = s.maxDeg;
   const cutoff2 = (rest * 2.6) * (rest * 2.6);
 
-  for (let i = 0; i < n; i++) {
-    const a = list[i];
-    const pi = pin[i];
-    for (let j = i + 1; j < n; j++) {
-      if (pi && pin[j]) continue;
-      const b = list[j];
-      let dx = a.x - b.x;
-      let dy = a.y - b.y;
-      let d2 = dx * dx + dy * dy;
-      if (d2 > cutoff2) continue;
-      if (d2 < MIN_D * MIN_D) {
-        dx = (Math.random() - 0.5) * MIN_D;
-        dy = (Math.random() - 0.5) * MIN_D;
-        d2 = dx * dx + dy * dy;
-      }
-      const d = Math.sqrt(d2);
-      let f = repulse / d2;
-      if (d < collide) f += ((collide - d) / d) * COLLIDE_PUSH;
-      const ux = dx / d;
-      const uy = dy / d;
-      if (!pi) {
-        fx[i] += ux * f;
-        fy[i] += uy * f;
-      }
-      if (!pin[j]) {
-        fx[j] -= ux * f;
-        fy[j] -= uy * f;
-      }
-    }
-  }
+  applyAllNodeRepulsion(
+    list,
+    fx,
+    fy,
+    pin,
+    n,
+    repulse,
+    collide,
+    cutoff2,
+    MIN_D,
+    COLLIDE_PUSH,
+  );
 
   for (const e of edges) {
     const i = index.get(e.from);
@@ -642,39 +628,19 @@ export function stepGroupPhysics(
     return Math.hypot(b.vx, b.vy);
   }
 
-  for (let i = 0; i < n; i++) {
-    const a = list[i];
-    const pi = pin[i];
-    const fi = famOf[i];
-    for (let j = i + 1; j < n; j++) {
-      if (pi && pin[j]) continue;
-      const fj = famOf[j];
-      if (fi !== fj && (fi < 0 || fj < 0 || !overlap[fi][fj])) continue;
-      const b = list[j];
-      let dx = a.x - b.x;
-      let dy = a.y - b.y;
-      let d2 = dx * dx + dy * dy;
-      if (d2 > cutoff2) continue;
-      if (d2 < MIN_D * MIN_D) {
-        dx = (Math.random() - 0.5) * MIN_D;
-        dy = (Math.random() - 0.5) * MIN_D;
-        d2 = dx * dx + dy * dy;
-      }
-      const d = Math.sqrt(d2);
-      let f = repulse / d2;
-      if (d < collide) f += ((collide - d) / d) * COLLIDE_PUSH;
-      const ux = dx / d;
-      const uy = dy / d;
-      if (!pi) {
-        fx[i] += ux * f;
-        fy[i] += uy * f;
-      }
-      if (!pin[j]) {
-        fx[j] -= ux * f;
-        fy[j] -= uy * f;
-      }
-    }
-  }
+  applyFamilyNodeRepulsion(
+    list,
+    fx,
+    fy,
+    pin,
+    families,
+    overlap,
+    repulse,
+    collide,
+    cutoff2,
+    MIN_D,
+    COLLIDE_PUSH,
+  );
 
   for (let a = 0; a < families.length; a++) {
     for (let b = a + 1; b < families.length; b++) {
