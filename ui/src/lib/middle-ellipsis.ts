@@ -40,6 +40,20 @@ export function middleEllipsis(
   return best;
 }
 
+/**
+ * Choose the on-screen name for a box of `maxWidth`.
+ * A 0 or unknown width must not blank the name: return the full text
+ * and mark `pending` so the DOM can CSS-clip it until a real measure.
+ */
+export function fitName(
+  text: string,
+  maxWidth: number,
+  measure: (s: string) => number,
+): { text: string; pending: boolean } {
+  if (!(maxWidth > 0)) return { text, pending: true };
+  return { text: middleEllipsis(text, maxWidth, measure), pending: false };
+}
+
 function formatKept(chars: string[], keep: number): string {
   if (keep <= 0) return ELLIPSIS;
   let head = Math.round(keep * HEAD_RATIO);

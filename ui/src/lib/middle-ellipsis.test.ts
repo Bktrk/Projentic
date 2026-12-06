@@ -2,7 +2,7 @@
  * middleEllipsis unit tests. Run with `npm test` from ui/.
  * Same runner as graph-physics.test.ts (node + jiti).
  */
-import { middleEllipsis } from "./middle-ellipsis";
+import { fitName, middleEllipsis } from "./middle-ellipsis";
 
 function fail(msg: string): never {
   throw new Error(msg);
@@ -88,10 +88,49 @@ function testWideGlyphsUseMeasure() {
   assert(out.endsWith("ok") || out.endsWith("k"), "keeps the end");
 }
 
+function testFitNameKeepsTextWhenWidthIsZero() {
+  const name = "Pod per-thread counters onto the board";
+  const first = fitName(name, 0, units);
+  assertEqual(first.text, name, "width 0 keeps the full name");
+  assertEqual(first.pending, true, "width 0 is pending");
+  assert(first.text !== "", "never empty");
+
+  const negative = fitName(name, -1, units);
+  assertEqual(negative.text, name, "negative width keeps the full name");
+  assertEqual(negative.pending, true, "negative width is pending");
+
+  const later = fitName(name, 16, units);
+  assertEqual(later.pending, false, "real width is measured");
+  assert(later.text.includes("…"), "middle ellipsis once measured");
+  assert(later.text.length > 0, "measured name is not empty");
+  assert(later.text !== name, "long name is shortened");
+}
+
+function testFitNameDoesNotCacheZeroWidth() {
+  const name = "Shadow a binding to keep the typestate";
+  const cache = new Map<number, { text: string; pending: boolean }>();
+  const put = (width: number) => {
+    if (!(width > 0)) return fitName(name, width, units);
+    const hit = cache.get(width);
+    if (hit) return hit;
+    const fitted = fitName(name, width, units);
+    cache.set(width, fitted);
+    return fitted;
+  };
+  const zero = put(0);
+  assertEqual(zero.text, name, "zero-width result not used as a cached blank");
+  assertEqual(cache.size, 0, "width 0 is not cached");
+  const fitted = put(16);
+  assertEqual(put(16).text, fitted.text, "positive widths may be cached");
+  assert(fitted.text !== "", "cached positive width is not empty");
+}
+
 const tests = [
   testFitsUnchanged,
   testZeroOrNegativeWidth,
   testOnlyEllipsisFits,
+  testFitNameKeepsTextWhenWidthIsZero,
+  testFitNameDoesNotCacheZeroWidth,
   testMiddleSplitSixtyForty,
   testWiderBudgetKeepsMoreOfBothEnds,
   testPrefersMoreCharacters,
