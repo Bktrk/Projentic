@@ -16,7 +16,7 @@ export function AppTopbar({
   const setSidebarOpen = useStore((s) => s.setSidebarOpen);
 
   return (
-    <header className="flex shrink-0 items-center gap-2 border-b border-border bg-elevated/80 px-3 py-[var(--header-pad-y)] shadow-[var(--app-shadow-panel)] backdrop-blur-sm sm:px-4">
+    <header className="flex shrink-0 items-center gap-2 border-b border-border bg-elevated/90 px-3 py-[var(--header-pad-y)] shadow-[var(--app-shadow-panel)] sm:px-4">
       <Button
         variant="ghost"
         size="icon-sm"

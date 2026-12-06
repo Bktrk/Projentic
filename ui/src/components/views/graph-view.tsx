@@ -3575,7 +3575,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
         </svg>
 
         <div
-          className="absolute inset-x-3 bottom-3 z-20 flex items-center gap-1 rounded-lg border border-border bg-card/95 p-1 shadow-lg backdrop-blur-sm md:inset-x-auto md:right-3"
+          className="absolute inset-x-3 bottom-3 z-20 flex items-center gap-1 rounded-lg border border-border bg-card/95 p-1 shadow-lg md:inset-x-auto md:right-3"
           onPointerDown={(e) => e.stopPropagation()}
           onPointerMove={(e) => e.stopPropagation()}
           onPointerUp={(e) => e.stopPropagation()}

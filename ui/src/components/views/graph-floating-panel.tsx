@@ -106,7 +106,7 @@ export function GraphFloatingPanel({
     <div
       ref={rootRef}
       className={cn(
-        "absolute z-30 flex w-44 flex-col overflow-hidden rounded-lg border border-border bg-[color-mix(in_oklab,var(--app-card,#151820)_var(--app-glass,40%),transparent)] text-foreground shadow-lg ring-1 ring-border/60 backdrop-blur-[3px] touch-auto sm:w-48",
+        "absolute z-30 flex w-44 flex-col overflow-hidden rounded-lg border border-border bg-[color-mix(in_oklab,var(--app-card,#151820)_var(--app-glass,40%),transparent)] text-foreground shadow-lg ring-1 ring-border/60 touch-auto sm:w-48",
         className,
       )}
       style={{ left: pos.left, top: pos.top }}
