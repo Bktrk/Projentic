@@ -1,29 +1,41 @@
-# BPP
+# Projentic
 
-BPP is a desktop outline for building a project with an AI agent. You and the agent edit the same markdown file. The app reloads when that edit has finished, not while the file is still being written.
+Projentic is a desktop app for planning a project with an AI agent. You and the agent work on the same markdown file. The agent edits `project.md`, and the app refreshes once that edit is finished, never halfway through a write.
 
-![Outline](docs/screenshots/new-outline.png)
+![Outline view](docs/screenshots/outline.png)
+
+## Features
+
+- **One markdown file per project.** The file is the source of truth, so any editor or agent can change it.
+- **Reliable live refresh.** Saves are atomic (temp file, `fsync`, rename). A Rust file watcher waits for a quiet period, reads the file twice, and only reloads when the contents parse. The app's own saves never trigger a reload.
+- **Views:** Outline, Board, Graph, Relationships, Checklists, Calendar, Notes, Gallery and Pomodoro, plus Settings and a stories timeline.
+- **Force-directed graph** of tasks and their dependencies, with Forces, Jostle and Edges controls, pinning, and a depth control (scroll the graph to step through layers).
+- **Workspaces with several projects.** Turn project layers on and off, search across all of them, and import or export projects as markdown.
+- **Tasks** with status, due date, task group, tags, description, dependencies and an automatic priority.
+
+![Graph view](docs/screenshots/graph.png)
+
+![Task details](docs/screenshots/task-details.png)
+
+![Edit outline](docs/screenshots/edit-outline.png)
+
+![Notes](docs/screenshots/notes.png)
 
 ## Quick start
+
+Clone the repo:
 
 ```bash
 git clone https://github.com/Bktrk/projentic.git && cd projentic
 ```
 
-Install a C toolchain and the Tauri 2 Linux libraries, then Rust 1.92 or newer (current stable) with rustup, and Node 22.
+Install a C toolchain and the Tauri 2 Linux libraries.
 
 Fedora:
 
 ```bash
-sudo dnf install webkit2gtk4.1-devel \
-  openssl-devel \
-  gtk3-devel \
-  libappindicator-gtk3-devel \
-  librsvg2-devel \
-  curl \
-  wget \
-  file \
-  libxdo-devel
+sudo dnf install webkit2gtk4.1-devel openssl-devel gtk3-devel \
+  libappindicator-gtk3-devel librsvg2-devel curl wget file libxdo-devel
 sudo dnf group install "c-development"
 ```
 
@@ -31,135 +43,53 @@ Ubuntu or Debian:
 
 ```bash
 sudo apt update
-sudo apt install libwebkit2gtk-4.1-dev \
-  build-essential \
-  curl \
-  wget \
-  file \
-  libxdo-dev \
-  libssl-dev \
-  libayatana-appindicator3-dev \
-  librsvg2-dev \
-  libgtk-3-dev \
-  patchelf
+sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
+  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+  libgtk-3-dev patchelf
 ```
 
-Arch:
-
-```bash
-sudo pacman -Syu
-sudo pacman -S --needed \
-  webkit2gtk-4.1 \
-  base-devel \
-  curl \
-  wget \
-  file \
-  openssl \
-  appmenu-gtk-module \
-  libappindicator-gtk3 \
-  librsvg \
-  xdotool
-```
-
-Rust, via rustup:
-
-```bash
-curl --proto '=https' --tlsv1.2 https://sh.rustup.rs -sSf | sh
-```
-
-Install Node 22, which provides `npm`. From the repo, build the UI and start the app:
+Install Rust 1.92 or newer with [rustup](https://rustup.rs) and Node 22 (it provides `npm`). Then build the UI and run the app:
 
 ```bash
 cd ui && npm install && npm run build && cd ..
 cargo run -p bpp
 ```
 
-On a VM or a machine where WebKit’s GPU path is blank, set `WEBKIT_DISABLE_DMABUF_RENDERER=1`:
+If the window is blank (common in VMs), turn off WebKit's GPU path:
 
 ```bash
 WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND=x11 cargo run -p bpp
 ```
 
-## Why
+The app opens the sample projects in `examples/`.
 
-The previous app watched files from JavaScript, polled on a timer, and kept a second copy of the outline in `bp-data.json`. A save was a plain write, so a reader could observe a half-written file and treat it as a finished outline.
+### Your own projects
 
-This rewrite keeps one source of truth: the markdown file.
+| Variable | Meaning |
+| --- | --- |
+| `BPP_EXAMPLES` | Directory of `.md` outlines to load |
+| `BPP_WORKSPACE` | Directory where project files and `bpp-workspace.json` are written |
 
-- A save writes a temporary file in the same directory, calls `fsync`, then renames it over the target. Readers see the previous file or the whole new file.
-- A Rust watcher (`notify`) waits out a quiet period (400ms), reads the file twice 150ms apart, and only then accepts it.
-- The bytes have to parse as `bpmanager-outline v2`. A torn or nonsense write does not reload the UI.
-- Before its own rename, the app records the exact bytes it is about to publish. That save does not come back as a reload. A later edit from outside still does.
+## Project layout
 
-An external edit of `examples/engine-direction.md` while the window is open:
+| Path | Job |
+| --- | --- |
+| `crates/bpp-model` | Groups, tasks, notes, edges, checklists and graph pins |
+| `crates/bpp-markdown` | Parse and serialize the `bpmanager-outline v2` markdown format |
+| `crates/bpp-store` | Atomic writes and the settled file watcher |
+| `src-tauri` | Tauri shell: workspace loading and saving, file chooser, refresh events |
+| `ui` | React and TypeScript interface |
 
-![Live refresh](docs/screenshots/live-refresh.gif)
+Due dates, graph pins, force settings, custom checklists and colors are stored next to the markdown file in `name.md.bpp.json`. Settings, the project list, Pomodoro and stories live in `bpp-workspace.json` in the workspace directory.
 
-## Views
-
-Outline, board, graph, relationships, checklists, calendar, notes, gallery, and pomodoro, plus settings and the stories timeline. Keys `1`–`9` switch the project views. Edits save themselves after a short pause, through the same atomic writer, so the app does not reload its own save.
-
-A workspace can hold several projects. Each one is bound to its own markdown file. The sidebar searches across those projects, and the project switcher turns layers on and off. Edit outline opens the group, task, and tag editors. A task's side panel edits its relationships. Export project writes that project's markdown through the file chooser. Notes and descriptions import and export the same way.
-
-The look is the old app. Tokens and component rules are in `STYLE.md`.
-
-Task relationships open in the side panel. The file chooser used by import and export is the GTK dialog:
-
-![Task relationships](docs/screenshots/new-task-relationships.png)
-
-![File chooser](docs/screenshots/new-file-picker.png)
-
-The graph is the old force simulation (push, pull, spacing, center, flow), with the same Forces, Jostle, Edges, and group controls. Pins are kept. A short recording of a jostle:
-
-![Force graph moving](docs/screenshots/new-graph-motion.gif)
-
-Due dates, graph pins, force-slider values, custom checklists, group and tag colors, completion images, and focus time are not in the `bpmanager-outline v2` dialect. They are stored in `name.md.bpp.json` beside the markdown file. That file is written with the same temp, fsync, and rename path, and the watcher only applies it after the JSON parses. It does not repeat task names or descriptions.
-
-Settings, the project list, pomodoro, and story documents live in `bpp-workspace.json` in the workspace directory (`BPP_WORKSPACE`, or `workspace/` next to the examples). That file is written atomically too. The watcher watches the workspace tree and each bound markdown parent, and the window reloads only after a settled parse. The app's own bytes are ignored.
-
-Story import and export still use the `bpstories-timeline v1` dialect. That dialect does not keep ids, so the open story documents stay in the workspace file rather than being rebuilt from a markdown shadow.
-
-## Build and run
-
-Quick start installs Rust 1.92 or newer (current stable), Node 22, and the Tauri 2 Linux libraries, then builds the UI and runs the app. On a VM or a machine where WebKit’s GPU path is blank, that run is prefixed with `WEBKIT_DISABLE_DMABUF_RENDERER=1` and `GDK_BACKEND=x11`.
+## Tests
 
 ```bash
 cargo test
 ```
 
-`cargo run` serves the frontend that `npm run build` embedded. `src-tauri/tauri.conf.json` also has a dev URL on port 1420 for `cargo tauri dev`.
+The tests cover atomic replacement, the settled watcher (a chunked external write produces exactly one event with the finished text, and unparseable bytes never settle), the app's own saves not reloading, and markdown round-trips of every sample outline.
 
-Set `BPP_EXAMPLES` to point the sample list at another directory of `.md` outlines. Set `BPP_WORKSPACE` to choose where project files and `bpp-workspace.json` are written. `BPP_PICK_OPEN` (newline-separated paths) and `BPP_PICK_SAVE` stand in for the file chooser when a dialog cannot be driven.
+## License
 
-## Architecture
-
-| Crate | Job |
-| --- | --- |
-| `bpp-model` | Groups, tasks, notes, edges, checklists, graph pins, and a `FlowProgram` slot |
-| `bpp-markdown` | Parse and serialize `bpmanager-outline v2` (not pins, due dates, or checklists) |
-| `bpp-store` | Atomic writes and the settled watcher, for the markdown file and the sidecar |
-| `src-tauri` | Load and save the workspace, file chooser, and `workspace-settled` |
-| `ui` | The old React views. They do not watch the disk |
-
-The dialect matches the old files: a `#` title, `_Format: bpmanager-outline v2_`, `##` groups, tasks with `` `active` `` or `` `done` `` and a `t_` id, trailing `Depends:` / `Uses:` / `May use:`, and a `## Notes` section with `Linked groups|tasks|tags`. `` `in_progress` `` is an extra status tick so the middle board column survives a round-trip. Theme and window state stay out of the file. Intro text and `_Version:` lines are kept, so a save does not erase them.
-
-`FlowProgram` is reserved for a later visual flow designer: on awake, do something, wait, and if the user says a phrase, ask and continue. The type is on the outline. The markdown dialect does not read or write it yet.
-
-## Tests
-
-`cargo test` covers:
-
-- an atomic replace, including readers that only ever see a complete document
-- a chunked external write that produces exactly one settled event, whose text is the finished file
-- bytes that do not parse, which do not settle, and a later valid write, which does
-- the app’s own save, which does not reload, followed by an external write, which does
-- a round-trip of `examples/bpproj.md` and every outline copied from the old `Data/*.md` files: parse, serialize, parse again, same document
-- a workspace round-trip that rebuilds a project from its markdown and sidecar (due date, pin, completion image, focus time, group color, note, tag, checklist) and keeps settings and the story name in the workspace file
-
-## What does not match
-
-The sample outlines have no completion images, so Gallery is the same empty state as the old app. The sidecar can store an image; the workspace test writes one and reads it back.
-
-A task group's prose under its heading is not a field on the editor's group model, so a save of that project can drop it. Names, nesting, colors, tasks, and notes stay.
-
-The flow designer is still only the `FlowProgram` slot. The markdown dialect does not read or write it.
+See [LICENSE](LICENSE).
