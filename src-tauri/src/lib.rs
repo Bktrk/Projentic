@@ -1,6 +1,7 @@
 //! Thin Tauri shell. File IO, parsing, and the watcher live in the workspace
 //! crates. The webview only renders and sends edits back.
 
+mod fps;
 mod workspace;
 
 use std::fs;
@@ -386,6 +387,15 @@ async fn pick_save_path(app: tauri::AppHandle, suggested_name: String) -> Result
     picked.map(file_path_string).transpose()
 }
 
+#[tauri::command]
+fn fps_overlay_enabled() -> bool {
+    fps::enabled()
+}
+
+pub fn run_fps_cli(mode: Option<&str>) -> Result<(), String> {
+    fps::run_cli(mode)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -410,6 +420,7 @@ pub fn run() {
                     .unwrap_or_else(|poison| poison.into_inner());
                 session.directory_watch = Some(watch);
             }
+            fps::start_watch(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -423,7 +434,8 @@ pub fn run() {
             pick_save_path,
             read_text_file,
             read_text_path,
-            write_text_file
+            write_text_file,
+            fps_overlay_enabled
         ])
         .run(tauri::generate_context!())
         .expect("BPP failed to start");

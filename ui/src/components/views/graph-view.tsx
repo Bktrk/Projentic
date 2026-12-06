@@ -49,6 +49,7 @@ import {
   GraphGroupLegend,
   buildLegendRows,
 } from "@/components/views/graph-group-legend";
+import { GraphFpsOverlay, noteGraphSimTick } from "@/components/views/graph-fps-overlay";
 import { groupChildren, groupPath } from "@/lib/group-tree";
 import { cn } from "@/lib/utils";
 import {
@@ -1468,6 +1469,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
         );
         energy = maxBodySpeed(bodiesRef.current);
       }
+      noteGraphSimTick();
       paintNow();
       // Ease the last bit of motion so the velocity cutoff isn't a hard stop.
       if (!dragNode.current && energy < FORCE_SLEEP_ENERGY * 2.5) {
@@ -3666,6 +3668,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
           )}
         </div>
       )}
+      <GraphFpsOverlay active={active} />
     </div>
   );
 }

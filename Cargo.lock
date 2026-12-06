@@ -161,6 +161,7 @@ dependencies = [
  "bpp-markdown",
  "bpp-model",
  "bpp-store",
+ "notify",
  "serde",
  "serde_json",
  "tauri",
