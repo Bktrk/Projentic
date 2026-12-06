@@ -84,7 +84,11 @@ if (typeof window !== "undefined") {
   void import("@tauri-apps/api/window")
     .then(({ getCurrentWindow }) =>
       getCurrentWindow().onCloseRequested(async () => {
-        await flushPendingSave();
+        // Never let a failed or stuck save keep the window open.
+        await Promise.race([
+          flushPendingSave().catch(() => {}),
+          new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+        ]);
       }),
     )
     .catch(() => {});
