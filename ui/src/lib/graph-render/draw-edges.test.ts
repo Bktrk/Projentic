@@ -236,6 +236,7 @@ function sceneNode(
     labelStrike: false,
     pinFill: "#acc",
     pinHitFill: "#000",
+    outsideLinks: 0,
     ...extra,
   };
 }

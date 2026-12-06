@@ -71,6 +71,12 @@ export type SceneNode = {
   pinFill: string;
   /** Nearly-invisible pin hit fill (card @ 0.01). Unused when not pinned. */
   pinHitFill: string;
+  /**
+   * Count of edges whose other end is in a different project.
+   * 0 in single-project / ego views. Canvas draws a small hollow ring
+   * on the card's right edge when > 0.
+   */
+  outsideLinks: number;
 };
 
 /** Edge kind as stored on graph edges. */

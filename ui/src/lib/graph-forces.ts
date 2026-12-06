@@ -189,6 +189,9 @@ type FamilyBucket = {
   indices: number[];
   members: { x: number; y: number }[];
   circle: GroupCircle;
+  /** Frozen gravity well; not the live centroid. */
+  gx: number;
+  gy: number;
 };
 
 /** Reused buffers so each tick does not allocate. */
@@ -532,6 +535,32 @@ export type ForcePad = {
   maxY: number;
 };
 
+/**
+ * Center of an axis-aligned bbox over node positions.
+ * Uniform card size means card-AABB and center-AABB share this point.
+ * Empty → fallback (single-project origin).
+ */
+export function bodiesBBoxCenter(
+  bodies: Iterable<{ x: number; y: number }>,
+  fallbackCx: number,
+  fallbackCy: number,
+): { cx: number; cy: number } {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let n = 0;
+  for (const b of bodies) {
+    n += 1;
+    if (b.x < minX) minX = b.x;
+    if (b.x > maxX) maxX = b.x;
+    if (b.y < minY) minY = b.y;
+    if (b.y > maxY) maxY = b.y;
+  }
+  if (!n) return { cx: fallbackCx, cy: fallbackCy };
+  return { cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
+}
+
 function regionKeyList(
   regions: readonly ForcePad[] | null | undefined,
 ): string[] {
@@ -572,6 +601,11 @@ function padsNeedRebuild(
   return false;
 }
 
+/**
+ * Refresh only leftover / unsplit wells to the shared origin.
+ * Project-pad cx/cy stay frozen from rebuild (that pad's body bbox) so
+ * gravity does not chase a live AABB — including a shared global one.
+ */
 function updatePadCenters(
   cache: PadCache,
   regions: readonly ForcePad[] | null | undefined,
@@ -590,14 +624,6 @@ function updatePadCenters(
     if (sl.key === "" || sl.key === "leftover") {
       sl.cx = fallbackCx;
       sl.cy = fallbackCy;
-      continue;
-    }
-    for (let r = 0; r < regions.length; r++) {
-      if (regions[r].projectId === sl.key) {
-        sl.cx = (regions[r].minX + regions[r].maxX) / 2;
-        sl.cy = (regions[r].minY + regions[r].maxY) / 2;
-        break;
-      }
     }
   }
 }
@@ -684,12 +710,13 @@ function rebuildPadCache(
     const r = regions![i];
     const subset = buckets.get(r.projectId);
     if (!subset?.size) continue;
+    const mid = bodiesBBoxCenter(subset.values(), fallbackCx, fallbackCy);
     slices.push({
       key: r.projectId,
       bodies: subset,
       edges: edgeBuckets.get(r.projectId) ?? [],
-      cx: (r.minX + r.maxX) / 2,
-      cy: (r.minY + r.maxY) / 2,
+      cx: mid.cx,
+      cy: mid.cy,
       energy: Infinity,
       awake: true,
     });
@@ -742,11 +769,14 @@ function syncPadCache(
 
 /**
  * Walk each project pad as its own soup (own bodies, own edges, gravity at
- * the pad midpoint). Pads with no nodes are skipped. Bodies whose project is
- * missing from `regions` run as one leftover soup at (fallbackCx, fallbackCy).
- * Empty `regions` → one visit of the whole map (ego / single-layer graph).
+ * that pad's frozen body-bbox center). Pads with no nodes are skipped. Bodies
+ * whose project is missing from `regions` run as one leftover soup at
+ * (fallbackCx, fallbackCy). Empty `regions` → one visit of the whole map
+ * (ego / single-layer graph) at the fallback origin.
  * Body/edge maps are cached on `scratch` and rebuilt only when membership
  * or edges change (one partition pass over the bodies, not one per region).
+ * Gravity wells are captured at that rebuild so they do not drift with the
+ * bodies they pull, and they ignore a shared/global region AABB.
  */
 export function eachForcePad(
   bodies: Map<string, ForceBody>,
@@ -817,14 +847,26 @@ function rebuildFamilies(
     s.famKeys[i] = key;
     let fam = buckets.get(key);
     if (!fam) {
-      fam = { key, indices: [], members: [], circle: { x: 0, y: 0, r: pad } };
+      fam = {
+        key,
+        indices: [],
+        members: [],
+        circle: { x: 0, y: 0, r: pad },
+        gx: 0,
+        gy: 0,
+      };
       buckets.set(key, fam);
     }
     fam.indices.push(i);
     fam.members.push(b);
   }
   s.families.length = 0;
-  for (const fam of buckets.values()) s.families.push(fam);
+  for (const fam of buckets.values()) {
+    const mid = bodiesBBoxCenter(fam.members, 0, 0);
+    fam.gx = mid.cx;
+    fam.gy = mid.cy;
+    s.families.push(fam);
+  }
   if (s.famOf.length < n) {
     let cap = s.famOf.length || 16;
     while (cap < n) cap *= 2;
@@ -871,10 +913,30 @@ function syncFamilies(
   return families;
 }
 
+function familyGravityWell(
+  fam: FamilyBucket | undefined,
+  slices: PadSlice[],
+  fallbackCx: number,
+  fallbackCy: number,
+): { gx: number; gy: number } {
+  if (!fam) return { gx: fallbackCx, gy: fallbackCy };
+  const key = fam.key;
+  if (key) {
+    for (let i = 0; i < slices.length; i++) {
+      if (slices[i].key === key) {
+        return { gx: slices[i].cx, gy: slices[i].cy };
+      }
+    }
+  }
+  return { gx: fam.gx, gy: fam.gy };
+}
+
 /**
  * All-nodes group physics: intra-family soup as usual, cross-family repulsion
  * only when live family circles overlap, plus a soft circle push and a light
- * pull toward each family's centroid. No pad clamp — caller must skip that.
+ * pull toward each family's frozen body-bbox center (not the live centroid,
+ * which exerts no net hold and lets families slide onto one shared point).
+ * No pad clamp — caller must skip that.
  */
 export function stepGroupPhysics(
   bodies: Map<string, ForceBody>,
@@ -891,9 +953,13 @@ export function stepGroupPhysics(
   hw = 76,
   hh = 24,
   pad = GROUP_BLOB_PAD,
+  regions?: readonly ForcePad[] | null,
 ): number {
   const { repulse, link, rest, collide, gravity, bias } = resolveForceParams(params);
   const s = scratch ?? createForceScratch();
+  if (regions?.length && projectOf) {
+    syncPadCache(s, bodies, edges, regions, projectOf, cx, cy, edgeKey);
+  }
   syncScratch(s, bodies, edges, pinned, edgeKey);
   const list = s.list;
   const n = list.length;
@@ -902,6 +968,7 @@ export function stepGroupPhysics(
   const families = syncFamilies(s, list, projectOf, hw, hh, pad);
   const famOf = s.famOf;
   const overlap = s.overlap;
+  const padSlices = s.padCache.slices;
 
   const pullK = familyPullK(groupPull, params.mult);
   const fx = s.fx;
@@ -916,8 +983,9 @@ export function stepGroupPhysics(
     const b = list[0];
     if (!pin[0]) {
       const fam = families[famOf[0]];
-      const gx = fam?.circle.x ?? cx;
-      const gy = fam?.circle.y ?? cy;
+      const well = familyGravityWell(fam, padSlices, cx, cy);
+      const gx = well.gx;
+      const gy = well.gy;
       b.vx += (gx - b.x) * (gravity + pullK);
       b.vy += (gy - b.y) * (gravity + pullK);
       b.vx *= DAMP;
@@ -1031,8 +1099,9 @@ export function stepGroupPhysics(
       continue;
     }
     const fam = families[famOf[i]];
-    const gx = fam?.circle.x ?? cx;
-    const gy = fam?.circle.y ?? cy;
+    const well = familyGravityWell(fam, padSlices, cx, cy);
+    const gx = well.gx;
+    const gy = well.gy;
     const hub = Math.pow(degree[i] / maxDeg, 1.2);
     fx[i] += (gx - b.x) * (gravity * (1 - 0.9 * hub) + pullK);
     fy[i] += (gy - b.y) * (gravity * (1 - 0.9 * hub) + pullK);
@@ -1099,6 +1168,7 @@ export function runQuietTicksGrouped(
   hw = 76,
   hh = 24,
   pad = GROUP_BLOB_PAD,
+  regions?: readonly ForcePad[] | null,
 ): number {
   let energy = 0;
   for (let i = 0; i < ticks; i++) {
@@ -1117,6 +1187,7 @@ export function runQuietTicksGrouped(
       hw,
       hh,
       pad,
+      regions,
     );
     if (energy < FORCE_SLEEP_ENERGY) break;
   }

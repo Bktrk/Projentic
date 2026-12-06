@@ -82,6 +82,10 @@ import type {
   SceneNode,
   SceneRegion,
 } from "@/lib/graph-render/types";
+import {
+  outsideLinkCounts,
+  sceneEdgeVisible,
+} from "@/lib/graph-render/scene-links";
 import { cn } from "@/lib/utils";
 import {
   ArrowLeft,
@@ -551,7 +555,8 @@ function truncGraphLabel(label: string): string {
 
 type SceneBuildInput = {
   visibleNodes: DrawNode[];
-  visibleEdges: Edge[];
+  /** Same-project plus cross-project, already group-visibility filtered. */
+  allVisibleEdges: Edge[];
   nodeById: Map<string, DrawNode>;
   fadedIds: Set<string>;
   selectedSet: Set<string>;
@@ -571,6 +576,10 @@ type SceneBuildInput = {
 };
 
 function buildCanvasScene(input: SceneBuildInput): GraphScene {
+  const outside =
+    input.layeredAllMode
+      ? outsideLinkCounts(input.allVisibleEdges, input.taskProjectMap)
+      : null;
   const nodes: SceneNode[] = [];
   for (const n of input.visibleNodes) {
     const isCenter = n.kind === "center";
@@ -650,11 +659,24 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
       pinHitFill: resolveColor(
         "color-mix(in oklab, var(--app-card, #151820) 1%, transparent)",
       ),
+      outsideLinks: outside?.get(n.id) ?? 0,
     });
   }
 
   const edges: SceneEdge[] = [];
-  for (const e of input.visibleEdges) {
+  for (const e of input.allVisibleEdges) {
+    if (
+      !sceneEdgeVisible(
+        e.from,
+        e.to,
+        input.taskProjectMap,
+        input.selectedSet,
+        input.findId,
+        input.layeredAllMode,
+      )
+    ) {
+      continue;
+    }
     const a = input.nodeById.get(e.from);
     const b = input.nodeById.get(e.to);
     if (!a || !b) continue;
@@ -1662,6 +1684,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
         NODE_W / 2,
         NODE_H / 2,
         GROUP_BLOB_PAD,
+        projectRegionsRef.current,
       );
     } else {
       runQuietTicksByPads(
@@ -1687,7 +1710,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     quietFrames.current = 0;
     simRunningRef.current = true;
     setSimRunning(true);
-  }, [nodeIdSig, edgeSig, layoutTick, allLayoutGen, egoTaskId, isForce, sceneSpace]);
+  }, [nodeIdSig, edgeSig, layoutTick, allLayoutGen, egoTaskId, isForce, sceneSpace, layeredAllMode]);
 
   useEffect(() => {
     if (!isForce) return;
@@ -1886,6 +1909,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
             NODE_W / 2,
             NODE_H / 2,
             GROUP_BLOB_PAD,
+            projectRegionsRef.current,
           );
         } else {
           energy = stepForcesByPads(
@@ -2525,6 +2549,18 @@ export function GraphView({ active = true }: { active?: boolean }) {
     );
   }, [edges, visibleNodeIds, hiddenGroupIds]);
 
+  const allVisibleEdges = useMemo(() => {
+    const src: Edge[] = forceEdgesAll.map((e) => ({
+      from: e.from,
+      to: e.to,
+      kind: e.kind,
+    }));
+    if (hiddenGroupIds.size === 0) return src;
+    return src.filter(
+      (e) => visibleNodeIds.has(e.from) && visibleNodeIds.has(e.to),
+    );
+  }, [forceEdgesAll, visibleNodeIds, hiddenGroupIds]);
+
   const nodeById = useMemo(() => {
     const m = new Map<string, DrawNode>();
     for (const n of visibleNodes) m.set(n.id, n);
@@ -2562,7 +2598,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (useSvgRenderer) return null;
     return buildCanvasScene({
       visibleNodes,
-      visibleEdges,
+      allVisibleEdges,
       nodeById,
       fadedIds,
       selectedSet,
@@ -2583,7 +2619,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
   }, [
     useSvgRenderer,
     visibleNodes,
-    visibleEdges,
+    allVisibleEdges,
     nodeById,
     fadedIds,
     selectedSet,
