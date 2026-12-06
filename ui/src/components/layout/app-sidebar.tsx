@@ -73,7 +73,7 @@ export function AppSidebar<Id extends string>({
                   }
                 }}
                 className={cn(
-                  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors",
+                  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm",
                   active
                     ? "bg-secondary font-medium text-foreground"
                     : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
