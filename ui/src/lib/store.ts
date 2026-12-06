@@ -112,6 +112,10 @@ export interface OutlineExportPayload {
   version: 1 | 2;
   exportedAt: string;
   projectName?: string;
+  /** Intro between the header and the first group. Not shown. */
+  preamble?: string;
+  /** `_Version:` text. Not shown. */
+  versionNote?: string;
   groups: Array<{
     id: string;
     name: string;
@@ -122,6 +126,7 @@ export interface OutlineExportPayload {
     order: number;
     graphX?: number | null;
     graphY?: number | null;
+    body?: string;
   }>;
   tags: Array<{ id: string; name: string; color: string }>;
   tasks: Array<{
@@ -647,7 +652,15 @@ type Store = AppData & {
   updateProject: (
     id: string,
     partial: Partial<
-      Pick<Project, "name" | "description" | "color" | "sourcePath">
+      Pick<
+        Project,
+        | "name"
+        | "description"
+        | "color"
+        | "sourcePath"
+        | "markdownExportedAt"
+        | "markdownVersion"
+      >
     >,
   ) => void;
   deleteProject: (id: string) => void;
@@ -1882,6 +1895,7 @@ export const useStore = create<Store>()(
             order: siblings.length,
             graphX: null,
             graphY: null,
+            body: "",
           };
           return { groups: [...s.groups, group] };
         });
@@ -2693,9 +2707,13 @@ export const useStore = create<Store>()(
         if (isOutlineExport(clean)) {
           const name = (clean.projectName ?? "").trim() || "Imported";
           const alone = get().projects.length === 0;
-          const projectId = get().createProject(name, "", {
+          const projectId = get().createProject(name, (clean.preamble ?? "").trim(), {
             focus: alone,
             layerOn: alone,
+          });
+          get().updateProject(projectId, {
+            markdownExportedAt: clean.exportedAt || null,
+            markdownVersion: clean.versionNote || null,
           });
           const analysis = get().analyzeOutlineImport(projectId, clean);
           get().applyOutlineImportBase(analysis);
@@ -3279,12 +3297,18 @@ export const useStore = create<Store>()(
                 (src.color
                   ? hslOffsetBetween(parentHex, src.color)
                   : live.colorOffset);
-              return { ...live, color: null, colorOffset: offset ?? null };
+              return {
+                ...live,
+                color: null,
+                colorOffset: offset ?? null,
+                body: src.body ?? live.body ?? "",
+              };
             }
             return {
               ...live,
               color: src.color ?? live.color,
               colorOffset: null,
+              body: src.body ?? live.body ?? "",
             };
           }),
         }));

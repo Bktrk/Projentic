@@ -46,7 +46,7 @@ pub fn load_workspace_payload() -> Result<Option<String>, String> {
     let text = fs::read_to_string(&file).map_err(|error| error.to_string())?;
     let saved: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
     let mut state = saved;
-    let projects = state
+    let mut projects = state
         .get("projects")
         .and_then(|value| value.as_array())
         .cloned()
@@ -56,8 +56,8 @@ pub fn load_workspace_payload() -> Result<Option<String>, String> {
     let mut notes = Vec::new();
     let mut tags = Vec::new();
     let mut checklists = Vec::new();
-    for project in projects {
-        let Some(project_id) = project.get("id").and_then(|value| value.as_str()) else {
+    for project in &mut projects {
+        let Some(project_id) = project.get("id").and_then(|value| value.as_str()).map(str::to_string) else {
             continue;
         };
         let Some(path) = project.get("sourcePath").and_then(|value| value.as_str()) else {
@@ -76,9 +76,31 @@ pub fn load_workspace_payload() -> Result<Option<String>, String> {
                 }
             }
         }
-        push_outline(project_id, &outline, &mut tasks, &mut groups, &mut notes, &mut tags, &mut checklists);
+        if let Some(object) = project.as_object_mut() {
+            if !outline.preamble.trim().is_empty() {
+                object.insert("description".to_string(), json!(outline.preamble));
+            }
+            match outline.exported_at.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+                Some(exported) => {
+                    object.insert("markdownExportedAt".to_string(), json!(exported));
+                }
+                None => {
+                    object.remove("markdownExportedAt");
+                }
+            }
+            match outline.version_note.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+                Some(version) => {
+                    object.insert("markdownVersion".to_string(), json!(version));
+                }
+                None => {
+                    object.remove("markdownVersion");
+                }
+            }
+        }
+        push_outline(&project_id, &outline, &mut tasks, &mut groups, &mut notes, &mut tags, &mut checklists);
     }
     if let Some(object) = state.as_object_mut() {
+        object.insert("projects".to_string(), Value::Array(projects));
         object.insert("tasks".to_string(), Value::Array(tasks));
         object.insert("groups".to_string(), Value::Array(groups));
         object.insert("notes".to_string(), Value::Array(notes));
@@ -203,8 +225,8 @@ fn outline_for_project(state: &Value, project_id: &str, project: &Value) -> Outl
         .to_string();
     Outline {
         project_name: name,
-        exported_at: None,
-        version_note: None,
+        exported_at: nonempty_str(project.get("markdownExportedAt")),
+        version_note: nonempty_str(project.get("markdownVersion")),
         preamble: project.get("description").and_then(|value| value.as_str()).unwrap_or("").to_string(),
         groups: array_of(state, "groups")
             .filter(|value| owned_by(value, project_id))
@@ -302,6 +324,14 @@ fn array_of<'a>(state: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> 
         .flatten()
 }
 
+fn nonempty_str(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(|item| item.as_str())
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_string)
+}
+
 fn owned_by(value: &Value, project_id: &str) -> bool {
     value.get("projectId").and_then(|item| item.as_str()) == Some(project_id)
 }
@@ -312,7 +342,7 @@ fn group_from_json(value: &Value) -> Option<Group> {
         name: value.get("name").and_then(|item| item.as_str()).unwrap_or("Group").to_string(),
         parent_id: value.get("parentId").and_then(|item| item.as_str()).map(str::to_string),
         color: value.get("color").and_then(|item| item.as_str()).unwrap_or("#8fa3b8").to_string(),
-        body: String::new(),
+        body: value.get("body").and_then(|item| item.as_str()).unwrap_or("").to_string(),
         depends_on_ids: string_list(value.get("dependsOnIds")),
         order: value.get("order").and_then(|item| item.as_u64()).unwrap_or(0) as u32,
         graph_x: value.get("graphX").and_then(|item| item.as_f64()),
@@ -427,6 +457,7 @@ fn push_outline(
             "name": group.name,
             "parentId": group.parent_id,
             "color": group.color,
+            "body": group.body,
             "dependsOnIds": group.depends_on_ids,
             "order": group.order,
             "graphX": group.graph_x,
@@ -502,6 +533,15 @@ fn push_outline(
 mod tests {
     use super::*;
 
+    fn with_workspace<T>(dir: &std::path::Path, body: impl FnOnce() -> T) -> T {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+        std::env::set_var("BPP_WORKSPACE", dir);
+        let result = body();
+        std::env::remove_var("BPP_WORKSPACE");
+        result
+    }
+
     #[test]
     fn workspace_round_trip_rebuilds_outline_from_markdown_and_sidecar() {
         let dir = std::env::temp_dir().join(format!(
@@ -514,10 +554,11 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("BPP_WORKSPACE", &dir);
-        let payload = r##"{"state":{"version":16,"projects":[{"id":"p1","name":"Demo","description":"intro","sourcePath":""}],"tasks":[{"id":"t_paint","projectId":"p1","name":"Paint","description":"body","status":"active","kanbanColumn":"in_progress","tagIds":["tag_red"],"groupId":"g_art","dependsOnIds":[],"utilizeIds":[],"mayUtilizeIds":[],"order":0,"dueDate":"2026-12-01","graphX":12.5,"graphY":8,"completionImage":"data:image/png;base64,qq","focusSeconds":90,"createdAt":"2026-01-01T00:00:00Z","completedAt":null}],"groups":[{"id":"g_art","projectId":"p1","name":"Art","parentId":null,"color":"#112233","dependsOnIds":[],"order":0,"colorOffset":{"h":4,"s":-2,"l":1}}],"notes":[{"id":"n_hello","projectId":"p1","title":"Note","content":"hello","taskIds":[],"groupIds":[],"tagIds":[],"createdAt":"2026-01-02T00:00:00Z","updatedAt":"2026-01-03T00:00:00Z"}],"tags":[{"id":"tag_red","projectId":"p1","name":"red","color":"#ff0000"}],"customChecklists":[{"id":"cl1","projectId":"p1","name":"List","taskIds":["t_paint"],"createdAt":"c","updatedAt":"u"}],"settings":{"theme":"light","graphForces":{"push":40,"pull":6,"spacing":15,"center":1,"flow":50,"mult":1}},"stories":[{"id":"s1","name":"Tale"}],"activeProjectId":"p1"},"version":0}"##;
-        save_workspace_payload(payload, &mut |_| {}, &mut |_| {}).unwrap();
-        let loaded = load_workspace_payload().unwrap().unwrap();
+        let payload = r##"{"state":{"version":16,"projects":[{"id":"p1","name":"Demo","description":"intro","sourcePath":""}],"tasks":[{"id":"t_paint","projectId":"p1","name":"Paint","description":"body","status":"active","kanbanColumn":"in_progress","tagIds":["tag_red"],"groupId":"g_art","dependsOnIds":[],"utilizeIds":[],"mayUtilizeIds":[],"order":0,"dueDate":"2026-12-01","graphX":12.5,"graphY":8,"completionImage":"data:image/png;base64,qq","focusSeconds":90,"createdAt":"2026-01-01T00:00:00Z","completedAt":null}],"groups":[{"id":"g_art","projectId":"p1","name":"Art","parentId":null,"color":"#112233","body":"","dependsOnIds":[],"order":0,"colorOffset":{"h":4,"s":-2,"l":1}}],"notes":[{"id":"n_hello","projectId":"p1","title":"Note","content":"hello","taskIds":[],"groupIds":[],"tagIds":[],"createdAt":"2026-01-02T00:00:00Z","updatedAt":"2026-01-03T00:00:00Z"}],"tags":[{"id":"tag_red","projectId":"p1","name":"red","color":"#ff0000"}],"customChecklists":[{"id":"cl1","projectId":"p1","name":"List","taskIds":["t_paint"],"createdAt":"c","updatedAt":"u"}],"settings":{"theme":"light","graphForces":{"push":40,"pull":6,"spacing":15,"center":1,"flow":50,"mult":1}},"stories":[{"id":"s1","name":"Tale"}],"activeProjectId":"p1"},"version":0}"##;
+        let loaded = with_workspace(&dir, || {
+            save_workspace_payload(payload, &mut |_| {}, &mut |_| {}).unwrap();
+            load_workspace_payload().unwrap().unwrap()
+        });
         let value: Value = serde_json::from_str(&loaded).unwrap();
         let state = &value["state"];
         assert_eq!(state["tasks"][0]["name"], "Paint");
@@ -542,7 +583,134 @@ mod tests {
         assert!(!markdown.contains("2026-12-01"));
         assert!(!markdown.contains("base64"));
         assert!(!markdown.contains("#112233"));
-        std::env::remove_var("BPP_WORKSPACE");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn from_triangle_group_prose_survives_workspace_save() {
+        let source = fs::read_to_string(
+            examples_directory()
+                .expect("examples")
+                .join("from-triangle.md"),
+        )
+        .unwrap();
+        let outline = parse_outline(&source).unwrap();
+        let groups: Vec<Value> = outline
+            .groups
+            .iter()
+            .map(|group| {
+                json!({
+                    "id": group.id,
+                    "projectId": "p_tri",
+                    "name": group.name,
+                    "parentId": group.parent_id,
+                    "color": group.color,
+                    "body": group.body,
+                    "dependsOnIds": group.depends_on_ids,
+                    "order": group.order,
+                })
+            })
+            .collect();
+        let tasks: Vec<Value> = outline
+            .tasks
+            .iter()
+            .map(|task| {
+                json!({
+                    "id": task.id,
+                    "projectId": "p_tri",
+                    "name": task.name,
+                    "description": task.description,
+                    "status": if task.status == TaskStatus::Completed { "completed" } else { "active" },
+                    "kanbanColumn": match task.kanban_column {
+                        KanbanColumn::Done => "done",
+                        KanbanColumn::InProgress => "in_progress",
+                        KanbanColumn::Todo => "todo",
+                    },
+                    "tagIds": task.tag_ids,
+                    "groupId": task.group_id,
+                    "dependsOnIds": task.depends_on_ids,
+                    "utilizeIds": task.utilize_ids,
+                    "mayUtilizeIds": task.may_utilize_ids,
+                    "order": task.order,
+                })
+            })
+            .collect();
+        let notes: Vec<Value> = outline
+            .notes
+            .iter()
+            .map(|note| {
+                json!({
+                    "id": note.id,
+                    "projectId": "p_tri",
+                    "title": note.title,
+                    "content": note.content,
+                    "taskIds": note.task_ids,
+                    "groupIds": note.group_ids,
+                    "tagIds": note.tag_ids,
+                })
+            })
+            .collect();
+        let tags: Vec<Value> = outline
+            .tags
+            .iter()
+            .map(|tag| json!({ "id": tag.id, "projectId": "p_tri", "name": tag.name, "color": tag.color }))
+            .collect();
+        let payload = json!({
+            "state": {
+                "projects": [{
+                    "id": "p_tri",
+                    "name": outline.project_name,
+                    "description": outline.preamble,
+                    "markdownExportedAt": outline.exported_at,
+                    "markdownVersion": outline.version_note,
+                    "sourcePath": ""
+                }],
+                "groups": groups,
+                "tasks": tasks,
+                "notes": notes,
+                "tags": tags,
+            }
+        });
+        let dir = std::env::temp_dir().join(format!(
+            "bpp-tri-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let text = serde_json::to_string(&payload).unwrap();
+        let (markdown, loaded) = with_workspace(&dir, || {
+            save_workspace_payload(&text, &mut |_| {}, &mut |_| {}).unwrap();
+            let first = load_workspace_payload().unwrap().unwrap();
+            save_workspace_payload(&first, &mut |_| {}, &mut |_| {}).unwrap();
+            let path = workspace_directory().join("projects");
+            let written = fs::read_dir(&path)
+                .unwrap()
+                .find_map(|entry| {
+                    let entry = entry.unwrap();
+                    let name = entry.file_name();
+                    let name = name.to_string_lossy();
+                    if name.ends_with(".md") { Some(fs::read_to_string(entry.path()).unwrap()) } else { None }
+                })
+                .unwrap();
+            (written, load_workspace_payload().unwrap().unwrap())
+        });
+        assert!(markdown.contains("Start with what you have."));
+        assert!(markdown.contains("Get off `gl_VertexIndex` hardcoding."));
+        assert!(markdown.contains("_Version: 0.6 · testable paint loop (Ruks order)_"));
+        assert!(markdown.contains("_Exported: 2026-09-04T21:38:00.000Z_"));
+        assert!(markdown.contains("Read top to bottom."));
+        let value: Value = serde_json::from_str(&loaded).unwrap();
+        let groups = value["state"]["groups"].as_array().unwrap();
+        let open = groups.iter().find(|group| group["id"] == "g_bpeopen").unwrap();
+        assert_eq!(open["body"], "Start with what you have.");
+        assert_eq!(
+            value["state"]["projects"][0]["markdownVersion"],
+            "0.6 · testable paint loop (Ruks order)"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -38,7 +38,11 @@ export type OutlineMarkdownPayload = {
     color: string | null;
     dependsOnIds: string[];
     order: number;
+    /** Prose under the group heading. Not shown. */
+    body?: string;
   }>;
+  preamble?: string;
+  versionNote?: string;
   tags: Array<{ id: string; name: string; color: string }>;
   tasks: Array<{
     id: string;
@@ -261,18 +265,18 @@ export function parseOutlineHeadingTitle(raw: string): {
   };
 }
 
-function isMetaLine(line: string): boolean {
-  const t = line.trim();
-  if (!t) return true;
-  if (/^_Exported:/i.test(t)) return true;
-  if (/^_Format:/i.test(t)) return true;
-  if (/^Source:\s*`/i.test(t)) return true;
-  return false;
-}
-
-function parseHeadingForest(text: string): { title: string; roots: MdNode[] } {
+function parseHeadingForest(text: string): {
+  title: string;
+  roots: MdNode[];
+  preamble: string;
+  exportedAt: string;
+  versionNote: string;
+} {
   const lines = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").split("\n");
   let title = "Imported";
+  let exportedAt = "";
+  let versionNote = "";
+  const preambleLines: string[] = [];
   const roots: MdNode[] = [];
   const stack: MdNode[] = [];
   let i = 0;
@@ -283,7 +287,17 @@ function parseHeadingForest(text: string): { title: string; roots: MdNode[] } {
     if (h1) {
       title = h1[1].trim() || title;
       i++;
-      while (i < lines.length && isMetaLine(lines[i])) i++;
+      while (i < lines.length && !/^(#{2,6})\s+\S/.test(lines[i])) {
+        const trimmed = lines[i].trim();
+        const exported = trimmed.match(/^_Exported:\s*(.+)_$/i);
+        const version = trimmed.match(/^_Version:\s*(.+)_$/i);
+        if (exported) exportedAt = exported[1].trim();
+        else if (version) versionNote = version[1].trim();
+        else if (trimmed && !/^_Format:/i.test(trimmed) && !/^Source:\s*`/i.test(trimmed)) {
+          preambleLines.push(lines[i]);
+        }
+        i++;
+      }
     }
   }
 
@@ -335,7 +349,13 @@ function parseHeadingForest(text: string): { title: string; roots: MdNode[] } {
   }
   flushBody();
 
-  return { title, roots };
+  return {
+    title,
+    roots,
+    preamble: preambleLines.join("\n").trim(),
+    exportedAt,
+    versionNote,
+  };
 }
 
 export function looksLikeOutlineMarkdown(text: string): boolean {
@@ -355,7 +375,7 @@ export function looksLikeOutlineMarkdown(text: string): boolean {
 export function markdownToOutline(text: string): OutlineMarkdownPayload {
   const trimmed = text.replace(/^\uFEFF/, "").trim();
   const now = new Date().toISOString();
-  const { title, roots } = parseHeadingForest(trimmed);
+  const { title, roots, preamble, exportedAt, versionNote } = parseHeadingForest(trimmed);
 
   const groups: OutlineMarkdownPayload["groups"] = [];
   const tasks: OutlineMarkdownPayload["tasks"] = [];
@@ -430,6 +450,7 @@ export function markdownToOutline(text: string): OutlineMarkdownPayload {
       color: GROUP_COLORS[groups.length % GROUP_COLORS.length],
       dependsOnIds: [],
       order: groupOrder++,
+      body: node.body,
     });
     remember(node.name, id);
     remember(id, id);
@@ -581,7 +602,9 @@ export function markdownToOutline(text: string): OutlineMarkdownPayload {
   return {
     format: "bpmanager-outline",
     version: 2,
-    exportedAt: now,
+    exportedAt: exportedAt || now,
+    versionNote,
+    preamble,
     projectName: title,
     groups,
     tags: [...tagByName.values()],
@@ -593,12 +616,15 @@ export function markdownToOutline(text: string): OutlineMarkdownPayload {
 type OutlineLike = {
   projectName?: string;
   exportedAt?: string;
+  versionNote?: string;
+  preamble?: string;
   groups?: Array<{
     id: string;
     name: string;
     parentId?: string | null;
     order?: number;
     dependsOnIds?: string[];
+    body?: string;
   }>;
   tags?: Array<{ id: string; name: string }>;
   tasks?: Array<{
@@ -654,7 +680,10 @@ export function outlineToMarkdown(data: OutlineLike): string {
 
   const lines: string[] = [`# ${title}`, ""];
   if (data.exportedAt) lines.push(`_Exported: ${data.exportedAt}_`);
-  lines.push(`_Format: bpmanager-outline v2_`, "");
+  lines.push(`_Format: bpmanager-outline v2_`);
+  if ((data.versionNote || "").trim()) lines.push(`_Version: ${data.versionNote!.trim()}_`);
+  lines.push("");
+  if ((data.preamble || "").trim()) lines.push(data.preamble!.trim(), "");
 
   const renderTasks = (groupId: string, depth: number) => {
     for (const t of byGroup.get(groupId) || []) {
@@ -687,6 +716,8 @@ export function outlineToMarkdown(data: OutlineLike): string {
     const heading = "#".repeat(Math.min(depth, 6));
     const idPart = g.id ? ` \`${g.id}\`` : "";
     lines.push(`${heading} ${g.name}${idPart}`, "");
+    const groupBody = (g.body || "").trim();
+    if (groupBody) lines.push(groupBody, "");
     const groupDeps = formatEdgeLines({ dependsOn: g.dependsOnIds });
     if (groupDeps.length) lines.push(...groupDeps, "");
     renderTasks(g.id, depth);

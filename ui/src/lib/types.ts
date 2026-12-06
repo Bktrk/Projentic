@@ -356,6 +356,10 @@ export interface Project {
   order?: number;
   /** Absolute path of the outline/save this project was opened from (watch bind). */
   sourcePath?: string | null;
+  /** `_Exported:` line. Kept so a save does not invent or drop the date. Not shown. */
+  markdownExportedAt?: string | null;
+  /** `_Version:` line. Not shown. */
+  markdownVersion?: string | null;
 }
 
 /** Folder of project layers in the switcher — drag layers in, toggle all. */
@@ -528,6 +532,8 @@ export interface TaskGroup {
   /** Free-move position when this group appears as a node on its parent graph */
   graphX: number | null;
   graphY: number | null;
+  /** Prose under the group heading. Not shown; a save must keep it. */
+  body?: string;
 }
 
 export interface Task {

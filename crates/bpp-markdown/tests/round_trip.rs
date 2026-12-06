@@ -14,6 +14,67 @@ fn example_directory() -> PathBuf {
 }
 
 #[test]
+fn from_triangle_group_prose_survives_save() {
+    let source = fs::read_to_string(example_directory().join("from-triangle.md")).unwrap();
+    let outline = parse_outline(&source).unwrap();
+    let open = outline.group("g_bpeopen").unwrap();
+    assert_eq!(open.body.trim(), "Start with what you have.");
+    let buffer = outline.group("g_bpevb").unwrap();
+    assert!(buffer.body.contains("gl_VertexIndex"));
+    let written = serialize_outline(&outline);
+    assert!(written.contains("Start with what you have."));
+    assert!(written.contains("Get off `gl_VertexIndex` hardcoding."));
+    assert!(written.contains("_Version: 0.6 · testable paint loop (Ruks order)_"));
+    assert!(written.contains("Read top to bottom."));
+    let again = parse_outline(&written).unwrap();
+    assert_eq!(again.group("g_bpeopen").unwrap().body, open.body);
+    assert_eq!(again.group("g_bpevb").unwrap().body, buffer.body);
+    assert_eq!(again.preamble, outline.preamble);
+    assert_eq!(again.version_note, outline.version_note);
+    assert_eq!(again.exported_at, outline.exported_at);
+}
+
+#[test]
+fn sample_outlines_keep_header_and_group_prose() {
+    let directory = example_directory();
+    let mut paths: Vec<_> = fs::read_dir(&directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("md"))
+        .collect();
+    paths.sort();
+    for path in paths {
+        let source = fs::read_to_string(&path).unwrap();
+        let parsed = parse_outline(&source).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let written = serialize_outline(&parsed);
+        let again = parse_outline(&written).unwrap();
+        assert_eq!(again.preamble, parsed.preamble, "{}", path.display());
+        assert_eq!(again.version_note, parsed.version_note, "{}", path.display());
+        assert_eq!(again.exported_at, parsed.exported_at, "{}", path.display());
+        for group in &parsed.groups {
+            let kept = again.group(&group.id).unwrap_or_else(|| panic!("{} missing {}", path.display(), group.id));
+            assert_eq!(kept.body, group.body, "{} {}", path.display(), group.id);
+            if !group.body.trim().is_empty() {
+                assert!(
+                    written.contains(group.body.trim()),
+                    "{} dropped group prose under {}",
+                    path.display(),
+                    group.name
+                );
+            }
+        }
+        for task in &parsed.tasks {
+            let kept = again.task(&task.id).unwrap();
+            assert_eq!(kept.description, task.description, "{} {}", path.display(), task.id);
+        }
+        for note in &parsed.notes {
+            let kept = again.notes.iter().find(|item| item.id == note.id).unwrap();
+            assert_eq!(kept.content, note.content, "{} {}", path.display(), note.id);
+        }
+    }
+}
+
+#[test]
 fn sample_outlines_round_trip() {
     let directory = example_directory();
     let mut paths: Vec<_> = fs::read_dir(&directory)

@@ -53,8 +53,8 @@ pub struct Group {
     pub name: String,
     pub parent_id: Option<String>,
     pub color: String,
-    /// Prose that sits on the group itself, before its tasks. Empty in the
-    /// sample outlines. Preserved so a save does not drop it.
+    /// Prose under the group heading, before its tasks. Not shown in the UI.
+    /// A save writes it back unchanged.
     pub body: String,
     pub depends_on_ids: Vec<String>,
     pub order: u32,
