@@ -357,8 +357,35 @@ function clampBodyToRegion(
   if (!region) return;
   const hw = NODE_W / 2;
   const hh = NODE_H / 2;
-  body.x = Math.max(region.minX + hw, Math.min(region.maxX - hw, body.x));
-  body.y = Math.max(region.minY + hh, Math.min(region.maxY - hh, body.y));
+  const minX = region.minX + hw;
+  const maxX = region.maxX - hw;
+  const minY = region.minY + hh;
+  const maxY = region.maxY - hh;
+  // Drop speed into the frame so a node resting on it can reach FORCE_SLEEP_ENERGY.
+  // The old check used pre-clamp speed, which stays at the integrator cap forever.
+  if (body.x < minX) {
+    body.x = minX;
+    if (body.vx < 0) body.vx = 0;
+  } else if (body.x > maxX) {
+    body.x = maxX;
+    if (body.vx > 0) body.vx = 0;
+  }
+  if (body.y < minY) {
+    body.y = minY;
+    if (body.vy < 0) body.vy = 0;
+  } else if (body.y > maxY) {
+    body.y = maxY;
+    if (body.vy > 0) body.vy = 0;
+  }
+}
+
+function maxBodySpeed(bodies: Map<string, ForceBody>): number {
+  let maxV = 0;
+  for (const b of bodies.values()) {
+    const sp = Math.hypot(b.vx, b.vy);
+    if (sp > maxV) maxV = sp;
+  }
+  return maxV;
 }
 
 function clampAllBodies(
@@ -1151,7 +1178,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
       }
       const dragId = dragNode.current?.id;
       if (dragId) pinnedRef.current.add(dragId);
-      const energy = stepForcesByPads(
+      stepForcesByPads(
         bodiesRef.current,
         forceEdgesRef.current,
         pinnedRef.current,
@@ -1169,6 +1196,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
         taskProjectMapRef.current,
         projectRegionsRef.current,
       );
+      const energy = maxBodySpeed(bodiesRef.current);
       paintNow();
       const asleep = energy < FORCE_SLEEP_ENERGY && !dragNode.current;
       if (asleep) {
