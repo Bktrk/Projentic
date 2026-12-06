@@ -269,7 +269,6 @@ function applyOutlineHardReplace(projectId: string, raw: unknown) {
       completionImage: null,
       graphX: t.graphX ?? null,
       graphY: t.graphY ?? null,
-      focusSeconds: 0,
     });
   }
 

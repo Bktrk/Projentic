@@ -49,9 +49,6 @@ const GalleryView = lazy(() =>
 const SettingsView = lazy(() =>
   import("@/components/views/settings-view").then((m) => ({ default: m.SettingsView })),
 );
-const PomodoroView = lazy(() =>
-  import("@/components/views/pomodoro-view").then((m) => ({ default: m.PomodoroView })),
-);
 const ChecklistsView = lazy(() =>
   import("@/components/views/checklists-view").then((m) => ({ default: m.ChecklistsView })),
 );
@@ -307,7 +304,6 @@ export function App() {
     view !== "notes" &&
     view !== "settings" &&
     view !== "gallery" &&
-    view !== "pomodoro" &&
     view !== "checklists" &&
     ((view !== "calendar" && view !== "deps") || calendarDetailOpen);
 
@@ -350,7 +346,6 @@ export function App() {
                         {pane("calendar", <LazyPane><CalendarView /></LazyPane>)}
                         {pane("notes", <LazyPane><NotesView /></LazyPane>)}
                         {pane("gallery", <LazyPane><GalleryView /></LazyPane>)}
-                        {pane("pomodoro", <LazyPane><PomodoroView /></LazyPane>)}
                         {pane("settings", <LazyPane><SettingsView /></LazyPane>)}
                       </>
                     )}

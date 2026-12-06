@@ -19,36 +19,10 @@ export type ViewType =
   | "calendar"
   | "notes"
   | "gallery"
-  | "pomodoro"
   | "settings";
 
 export type StoriesView = "timeline" | "indexes" | "settings";
 
-export type PomodoroPhase = "work" | "short_break" | "long_break";
-
-export interface PomodoroSettings {
-  workMinutes: number;
-  shortBreakMinutes: number;
-  longBreakMinutes: number;
-  /** Work sessions before a long break */
-  sessionsUntilLongBreak: number;
-}
-
-export interface PomodoroState {
-  phase: PomodoroPhase;
-  /** Seconds left in current phase */
-  remainingSec: number;
-  running: boolean;
-  /** Absolute end time (ms) while running — keeps time honest in background */
-  endsAt: number | null;
-  /** Completed work sessions in the current cycle (0..sessionsUntilLongBreak-1) */
-  workSessionsCompleted: number;
-  /**
-   * Goal task id of the checklist to focus on.
-   * Work time credits the next incomplete step on that checklist.
-   */
-  linkedChecklistId: string | null;
-}
 export type AccentPalette = "slate" | "teal" | "indigo" | "rose" | "amber";
 export type ThemeMode = "dark" | "light";
 export type ChromeStyle = "classic" | "sheet";
@@ -110,7 +84,6 @@ export const DEFAULT_NAV_ORDER: ViewType[] = [
   "calendar",
   "notes",
   "gallery",
-  "pomodoro",
   "settings",
 ];
 
@@ -128,22 +101,6 @@ export function mergeNavOrder(order?: ViewType[] | null): ViewType[] {
   }
   return out;
 }
-
-export const DEFAULT_POMODORO_SETTINGS: PomodoroSettings = {
-  workMinutes: 25,
-  shortBreakMinutes: 5,
-  longBreakMinutes: 15,
-  sessionsUntilLongBreak: 4,
-};
-
-export const DEFAULT_POMODORO_STATE: PomodoroState = {
-  phase: "work",
-  remainingSec: 25 * 60,
-  running: false,
-  endsAt: null,
-  workSessionsCompleted: 0,
-  linkedChecklistId: null,
-};
 
 function hashHue(id: string): number {
   let h = 0;
@@ -348,7 +305,7 @@ export interface Project {
   color?: string | null;
   /** When nested in a layer folder, shade relative to the folder color. */
   colorOffset?: ColorOffset | null;
-  /** Graph, nav, pomodoro — per project (theme/chrome are app-wide only). */
+  /** Graph and nav — per project (theme/chrome are app-wide only). */
   settings?: AppSettings;
   /**
    * Layer visibility. On layers are unioned in the main views.
@@ -565,8 +522,6 @@ export interface Task {
   /** Free-move graph position (null = auto-place once) */
   graphX: number | null;
   graphY: number | null;
-  /** Accumulated Pomodoro focus time (seconds) while this task was linked */
-  focusSeconds: number;
 }
 
 export interface Note {
@@ -613,7 +568,6 @@ export interface AppSettings {
   privacyNoticeDismissed: boolean;
   defaultView: ViewType;
   navOrder: ViewType[];
-  pomodoro: PomodoroSettings;
   graphLayout: GraphLayoutStyle;
   graphGrow: GraphGrowDir;
   graphLockOnMove: boolean;
@@ -673,7 +627,6 @@ export interface AppData {
   selectedNoteId: string | null;
   selectedIndexId: string | null;
   sidebarOpen: boolean;
-  pomodoro: PomodoroState;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -689,7 +642,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   privacyNoticeDismissed: false,
   defaultView: "list",
   navOrder: [...DEFAULT_NAV_ORDER],
-  pomodoro: { ...DEFAULT_POMODORO_SETTINGS },
   graphLayout: "force",
   graphGrow: "free",
   graphLockOnMove: false,
@@ -901,11 +853,6 @@ export function normalizeProjectSettings(
       ? (raw!.defaultView as ViewType)
       : fallback.defaultView,
     navOrder: mergeNavOrder(raw?.navOrder ?? fallback.navOrder),
-    pomodoro: {
-      ...DEFAULT_POMODORO_SETTINGS,
-      ...(fallback.pomodoro ?? {}),
-      ...(raw?.pomodoro ?? {}),
-    },
     graphLayout:
       raw?.graphLayout === "placed" || raw?.graphLayout === "force"
         ? raw.graphLayout

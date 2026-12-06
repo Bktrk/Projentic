@@ -9,7 +9,6 @@ import {
   ListChecks,
   NotebookPen,
   Settings,
-  Timer,
 } from "lucide-react";
 import { useState } from "react";
 import { ProjectSwitcher } from "./project-switcher";
@@ -33,7 +32,6 @@ const NAV: { id: ViewType; label: string; icon: React.ElementType }[] = [
   { id: "calendar", label: "Calendar", icon: CalendarDays },
   { id: "notes", label: "Notes", icon: NotebookPen },
   { id: "gallery", label: "Gallery", icon: ImageIcon },
-  { id: "pomodoro", label: "Pomodoro", icon: Timer },
   { id: "settings", label: "Settings", icon: Settings },
 ];
 

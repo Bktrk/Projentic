@@ -9,7 +9,7 @@ Live app is BPP\\rust_tao. Ignore webapp_version. Ignore rbpp. This replaces bpp
 
 ### Keep the product `done` `t_bpkeep`
 
-Outline, Board, Graph, Relationships, Checklists, Calendar, Notes, Gallery, Pomodoro, Settings. Stories. Same dialogs and the existing shortcut set plus the save hotkey. Fail: a subset, tray, OS notify, or a command palette.
+Outline, Board, Graph, Relationships, Checklists, Calendar, Notes, Gallery, Settings. Stories. Same dialogs and the existing shortcut set plus the save hotkey. Fail: a subset, tray, OS notify, or a command palette.
 
 ### Keep the look `done` `t_bplook`
 
@@ -126,7 +126,7 @@ rust_tao is the live tree.
 
 ### Do not invent tray or OS notifications `active` `t_bpnotray`
 
-Pomodoro is Web Audio. Toasts stay sonner.
+Toasts stay sonner.
 
 ### Do not hardcode an OS path `active` `t_bpnopath`
 

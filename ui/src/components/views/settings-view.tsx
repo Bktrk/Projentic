@@ -238,7 +238,6 @@ export function SettingsView() {
                   calendar: "Calendar",
                   notes: "Notes",
                   gallery: "Gallery",
-                  pomodoro: "Pomodoro",
                   settings: "Settings",
                 };
                 return (

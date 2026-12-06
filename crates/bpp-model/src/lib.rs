@@ -105,9 +105,6 @@ pub struct Task {
     /// Gallery image. Data URL. Sidecar only.
     #[serde(default)]
     pub completion_image: Option<String>,
-    /// Pomodoro seconds accumulated on this task. Sidecar only.
-    #[serde(default)]
-    pub focus_seconds: u64,
     #[serde(default)]
     pub created_at: String,
     #[serde(default)]
@@ -235,8 +232,6 @@ pub struct TaskExtra {
     #[serde(default)]
     pub completion_image: Option<String>,
     #[serde(default)]
-    pub focus_seconds: u64,
-    #[serde(default)]
     pub created_at: String,
     #[serde(default)]
     pub completed_at: Option<String>,
@@ -349,7 +344,6 @@ pub fn apply_extras(outline: &mut Outline, extras: &OutlineExtras) {
         task.graph_y = None;
         task.due_date = None;
         task.completion_image = None;
-        task.focus_seconds = 0;
         task.created_at.clear();
         task.completed_at = None;
     }
@@ -386,7 +380,6 @@ pub fn apply_extras(outline: &mut Outline, extras: &OutlineExtras) {
             task.graph_x = extra.graph_x;
             task.graph_y = extra.graph_y;
             task.completion_image = extra.completion_image.clone();
-            task.focus_seconds = extra.focus_seconds;
             task.created_at = extra.created_at.clone();
             task.completed_at = extra.completed_at.clone();
         }
@@ -411,7 +404,6 @@ pub fn extract_extras(outline: &Outline) -> OutlineExtras {
                     || task.graph_x.is_some()
                     || task.graph_y.is_some()
                     || task.completion_image.is_some()
-                    || task.focus_seconds > 0
                     || !task.created_at.is_empty()
                     || task.completed_at.is_some()
             })
@@ -421,7 +413,6 @@ pub fn extract_extras(outline: &Outline) -> OutlineExtras {
                 graph_x: task.graph_x,
                 graph_y: task.graph_y,
                 completion_image: task.completion_image.clone(),
-                focus_seconds: task.focus_seconds,
                 created_at: task.created_at.clone(),
                 completed_at: task.completed_at.clone(),
             })
@@ -482,5 +473,43 @@ pub fn extras_path(outline_path: &std::path::Path) -> std::path::PathBuf {
     match outline_path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join(name),
         _ => std::path::PathBuf::from(name),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extras_ignore_legacy_pomodoro_fields() {
+        let json = r#"{
+            "pomodoro": {
+                "phase": "work",
+                "remainingSec": 1500,
+                "running": true,
+                "endsAt": 1,
+                "workSessionsCompleted": 2,
+                "linkedChecklistId": "t1"
+            },
+            "settings": {
+                "pomodoro": {
+                    "workMinutes": 25,
+                    "shortBreakMinutes": 5,
+                    "longBreakMinutes": 15,
+                    "sessionsUntilLongBreak": 4
+                }
+            },
+            "tasks": [
+                {
+                    "id": "t1",
+                    "focusSeconds": 90,
+                    "dueDate": "2026-12-01"
+                }
+            ]
+        }"#;
+        let extras = parse_extras(json).expect("old pomodoro fields must not fail deserialization");
+        assert_eq!(extras.tasks.len(), 1);
+        assert_eq!(extras.tasks[0].id, "t1");
+        assert_eq!(extras.tasks[0].due_date.as_deref(), Some("2026-12-01"));
     }
 }

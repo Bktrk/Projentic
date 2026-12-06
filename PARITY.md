@@ -23,7 +23,6 @@ The shared view, dialog, row, and panel components are the old source. The shell
 | Nav Calendar | Sidebar nav, 6th | match |
 | Nav Notes | Sidebar nav, 7th | match |
 | Nav Gallery | Sidebar nav, 8th | match |
-| Nav Pomodoro | Sidebar nav, 9th | match |
 | Settings | Sidebar footer, pinned, above Export | match |
 | Export project | Sidebar footer, pinned, last | match |
 | New project | Switcher menu | match |
@@ -80,9 +79,6 @@ The shared view, dialog, row, and panel components are the old source. The shell
 | Summarize / Linked | Notes editor | match |
 | Delete note dialog | Notes | match |
 | Gallery grid or empty state | Gallery main | match |
-| Pomodoro Focus / Short break / Long break | Pomodoro, under the title | match |
-| Start / Pause / Reset / Skip | Pomodoro timer | match |
-| Focus on checklist / Durations | Pomodoro, below the timer | match |
 | Settings Apps → BPStories | Settings, first section | match |
 | Appearance Brightness / Theme / Chrome / Main color / HSL / Glass / Tint | Settings, under Apps | match |
 | Graph layout and grow | Settings, under Appearance | match |

@@ -259,7 +259,6 @@ pub fn parse_outline(text: &str) -> Result<Outline, OutlineParseError> {
                 graph_x: None,
                 graph_y: None,
                 completion_image: None,
-                focus_seconds: 0,
                 created_at: String::new(),
                 completed_at: None,
             });
@@ -419,7 +418,6 @@ fn emit_task(node: &MdNode, group_id: &str, builder: &mut Builder, pending: &mut
         graph_x: None,
         graph_y: None,
         completion_image: None,
-        focus_seconds: 0,
         created_at: String::new(),
         completed_at: None,
     });

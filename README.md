@@ -8,7 +8,7 @@ Projentic is a desktop app for planning a project with an AI agent. You and the 
 
 - **One markdown file per project.** The file is the source of truth, so any editor or agent can change it.
 - **Reliable live refresh.** Saves are atomic (temp file, `fsync`, rename). A Rust file watcher waits for a quiet period, reads the file twice, and only reloads when the contents parse. The app's own saves never trigger a reload.
-- **Views:** Outline, Board, Graph, Relationships, Checklists, Calendar, Notes, Gallery and Pomodoro, plus Settings and a stories timeline.
+- **Views:** Outline, Board, Graph, Relationships, Checklists, Calendar, Notes and Gallery, plus Settings and a stories timeline.
 - **Force-directed graph** of tasks and their dependencies, with Forces, Jostle and Edges controls, pinning, and a depth control (scroll the graph to step through layers).
 - **Workspaces with several projects.** Turn project layers on and off, search across all of them, and import or export projects as markdown.
 - **Tasks** with status, due date, task group, tags, description, dependencies and an automatic priority.
@@ -80,7 +80,7 @@ The app opens the sample projects in `examples/`.
 | `src-tauri` | Tauri shell: workspace loading and saving, file chooser, refresh events |
 | `ui` | React and TypeScript interface |
 
-Due dates, graph pins, force settings, custom checklists and colors are stored next to the markdown file in `name.md.bpp.json`. Settings, the project list, Pomodoro and stories live in `bpp-workspace.json` in the workspace directory.
+Due dates, graph pins, force settings, custom checklists and colors are stored next to the markdown file in `name.md.bpp.json`. Settings, the project list and stories live in `bpp-workspace.json` in the workspace directory.
 
 ## Dev: FPS overlay
 

@@ -14,7 +14,6 @@ const TITLES: Record<ViewType, string> = {
   calendar: "Calendar",
   notes: "Notes",
   gallery: "Gallery",
-  pomodoro: "Pomodoro",
   settings: "Settings",
 };
 

@@ -417,7 +417,6 @@ fn task_from_json(value: &Value) -> Option<Task> {
             .get("completionImage")
             .and_then(|item| item.as_str())
             .map(str::to_string),
-        focus_seconds: value.get("focusSeconds").and_then(|item| item.as_u64()).unwrap_or(0),
         created_at: value.get("createdAt").and_then(|item| item.as_str()).unwrap_or("").to_string(),
         completed_at: value
             .get("completedAt")
@@ -521,7 +520,6 @@ fn push_outline(
             "createdAt": task.created_at,
             "completedAt": task.completed_at,
             "completionImage": task.completion_image,
-            "focusSeconds": task.focus_seconds,
         }));
     }
     for note in &outline.notes {
@@ -593,7 +591,6 @@ mod tests {
         assert_eq!(state["tasks"][0]["dueDate"], "2026-12-01");
         assert_eq!(state["tasks"][0]["graphX"], 12.5);
         assert_eq!(state["tasks"][0]["completionImage"], "data:image/png;base64,qq");
-        assert_eq!(state["tasks"][0]["focusSeconds"], 90);
         assert_eq!(state["tasks"][0]["kanbanColumn"], "in_progress");
         assert_eq!(state["tasks"][0]["createdAt"], "2026-01-01T00:00:00Z");
         assert_eq!(state["groups"][0]["color"], "#112233");
@@ -611,6 +608,31 @@ mod tests {
         assert!(!markdown.contains("2026-12-01"));
         assert!(!markdown.contains("base64"));
         assert!(!markdown.contains("#112233"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn workspace_loads_legacy_pomodoro_fields() {
+        let dir = std::env::temp_dir().join(format!(
+            "bpp-ws-pomo-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let payload = r##"{"state":{"version":16,"projects":[{"id":"p1","name":"Demo","description":"intro","sourcePath":""}],"tasks":[{"id":"t_paint","projectId":"p1","name":"Paint","description":"body","status":"active","kanbanColumn":"todo","tagIds":[],"groupId":"g_art","dependsOnIds":[],"utilizeIds":[],"mayUtilizeIds":[],"order":0,"focusSeconds":90,"createdAt":"2026-01-01T00:00:00Z"}],"groups":[{"id":"g_art","projectId":"p1","name":"Art","parentId":null,"color":"#112233","body":"","dependsOnIds":[],"order":0}],"notes":[],"tags":[],"customChecklists":[],"settings":{"theme":"light","pomodoro":{"workMinutes":25,"shortBreakMinutes":5,"longBreakMinutes":15,"sessionsUntilLongBreak":4}},"pomodoro":{"phase":"work","remainingSec":1500,"running":false,"endsAt":null,"workSessionsCompleted":0,"linkedChecklistId":null},"activeProjectId":"p1"},"version":0}"##;
+        let loaded = with_workspace(&dir, || {
+            save_workspace_payload(payload, &mut |_| {}, &mut |_| {}).unwrap();
+            load_workspace_payload().unwrap().unwrap()
+        });
+        let value: Value = serde_json::from_str(&loaded).unwrap();
+        let state = &value["state"];
+        assert_eq!(state["tasks"][0]["name"], "Paint");
+        assert_eq!(state["settings"]["theme"], "light");
+        assert_eq!(state["activeProjectId"], "p1");
         let _ = fs::remove_dir_all(&dir);
     }
 
