@@ -62,6 +62,21 @@ import {
   rectEdge,
   rectsOverlap,
 } from "@/lib/graph-render/graph-geometry";
+import {
+  createCanvasRenderer,
+  type CanvasGraphRenderer,
+} from "@/lib/graph-render/canvas-renderer";
+import {
+  clearColorCache,
+  resolveColor,
+  resolveTheme,
+} from "@/lib/graph-render/colors";
+import type {
+  GraphScene,
+  SceneEdge,
+  SceneNode,
+  SceneRegion,
+} from "@/lib/graph-render/types";
 import { cn } from "@/lib/utils";
 import {
   ArrowLeft,
@@ -515,6 +530,258 @@ function maxBodySpeed(bodies: Map<string, ForceBody>): number {
   return maxV;
 }
 
+const RENDERER_STORAGE_KEY = "projentic.renderer";
+const PIN_UNLOCK_TITLE = "Unlock — let forces move this node";
+const GLASS_CARD_FILL =
+  "color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent)";
+
+function readUseSvgRenderer(): boolean {
+  if (typeof localStorage === "undefined") return false;
+  try {
+    return localStorage.getItem(RENDERER_STORAGE_KEY) === "svg";
+  } catch {
+    return false;
+  }
+}
+
+function truncGraphLabel(label: string): string {
+  return label.length > 16 ? `${label.slice(0, 15)}…` : label;
+}
+
+type SceneBuildInput = {
+  visibleNodes: DrawNode[];
+  visibleEdges: Edge[];
+  nodeById: Map<string, DrawNode>;
+  fadedIds: Set<string>;
+  selectedSet: Set<string>;
+  hasSel: boolean;
+  findId: string | null;
+  depthActive: boolean;
+  depthOpacityOf: (task: Task | null | undefined) => number;
+  cardLayers: Map<string, number>;
+  graphViewLayer: number;
+  edgeStyle: { width: number; fade: number; groupColor: boolean };
+  layeredAllMode: boolean;
+  groupPhysics: boolean;
+  projectRegions: ProjectRegion[];
+  layerProjects: { id: string; name: string }[];
+  tintByProjectId: Map<string, string>;
+  taskProjectMap: Map<string, string>;
+};
+
+function buildCanvasScene(input: SceneBuildInput): GraphScene {
+  const nodes: SceneNode[] = [];
+  for (const n of input.visibleNodes) {
+    const isCenter = n.kind === "center";
+    const isSub = n.kind === "subgroup";
+    const depthOp = input.depthOpacityOf(n.task);
+    const cardLayer =
+      input.depthActive && n.task
+        ? (input.cardLayers.get(n.task.id) ?? 0)
+        : 0;
+    const depth = input.depthActive
+      ? depthTransform(cardLayer)
+      : { scale: 1, ty: 0 };
+    const faded = !!(n.task && input.fadedIds.has(n.task.id));
+    const done = n.task?.status === "completed";
+    const nodeSel = !!(n.task && input.selectedSet.has(n.task.id));
+    const onFocusFloor =
+      input.depthActive && !!n.task && cardLayer === input.graphViewLayer;
+    const nodeOpacity = onFocusFloor
+      ? 1
+      : Math.min(faded ? 0.72 : 1, depthOp);
+    const fillCss = faded
+      ? n.projectTint
+        ? `color-mix(in oklab, ${n.projectTint} 12%, ${GLASS_CARD_FILL})`
+        : GLASS_CARD_FILL
+      : n.projectTint
+        ? `color-mix(in oklab, ${n.projectTint} 22%, ${GLASS_CARD_FILL})`
+        : GLASS_CARD_FILL;
+    const strokeCss =
+      nodeSel || input.findId === n.id
+        ? "var(--app-accent)"
+        : onFocusFloor
+          ? "color-mix(in oklab, var(--app-accent) 40%, var(--app-border, #2a2e38))"
+          : isSub
+            ? (n.badgeColor ?? "var(--app-accent)")
+            : isCenter
+              ? "color-mix(in oklab, var(--app-accent) 55%, transparent)"
+              : "var(--app-border, #2a2e38)";
+    const strokeWidth =
+      nodeSel || input.findId === n.id
+        ? 1.8
+        : isCenter || isSub
+          ? 1.8
+          : onFocusFloor
+            ? 1.4
+            : 1.25;
+    const labelCss = faded
+      ? "color-mix(in oklab, var(--app-fg, #e8eaed) 52%, transparent)"
+      : done
+        ? "color-mix(in oklab, var(--app-fg, #e8eaed) 28%, transparent)"
+        : "var(--app-fg, #e8eaed)";
+    nodes.push({
+      id: n.id,
+      kind: n.kind,
+      label: truncGraphLabel(n.label),
+      badgeColor: n.badgeColor,
+      projectTint: n.projectTint,
+      pinned: n.pinned,
+      done,
+      faded,
+      selected: nodeSel,
+      found: input.findId === n.id,
+      layer: cardLayer,
+      depthOp,
+      depthScale: depth.scale,
+      depthTy: depth.ty,
+      clickable: !input.depthActive || depthOp >= 0.15,
+      fill: resolveColor(fillCss),
+      strokeColor: resolveColor(strokeCss),
+      strokeWidth,
+      rectOpacity: nodeOpacity,
+      badgeFill: n.badgeColor ?? "#6b7280",
+      labelFill: resolveColor(labelCss),
+      labelSize: 12,
+      labelWeight: isSub ? 600 : 500,
+      labelStrike: done,
+      pinFill: resolveColor("var(--app-accent)"),
+      pinHitFill: resolveColor(
+        "color-mix(in oklab, var(--app-card, #151820) 1%, transparent)",
+      ),
+    });
+  }
+
+  const edges: SceneEdge[] = [];
+  for (const e of input.visibleEdges) {
+    const a = input.nodeById.get(e.from);
+    const b = input.nodeById.get(e.to);
+    if (!a || !b) continue;
+    const depthA = input.depthOpacityOf(a.task);
+    const depthB = input.depthOpacityOf(b.task);
+    if (input.depthActive && (depthA <= 0 || depthB <= 0)) continue;
+    const depthOp = Math.min(depthA, depthB);
+    const edgeFaded =
+      !!(a.task && input.fadedIds.has(a.task.id)) ||
+      !!(b.task && input.fadedIds.has(b.task.id));
+    const leaving = input.hasSel && input.selectedSet.has(e.from);
+    const arriving = input.hasSel && input.selectedSet.has(e.to);
+    const baseColor =
+      input.edgeStyle.groupColor && a.badgeColor
+        ? a.badgeColor
+        : "var(--app-accent)";
+    const outShadeCss = `color-mix(in oklab, ${baseColor} 55%, white)`;
+    const inShadeCss = baseColor;
+    const fadeEnd = Math.max(0, Math.min(100, input.edgeStyle.fade));
+    const baseW = 0.7 + (input.edgeStyle.width / 100) * 3.6;
+    const width =
+      e.kind === "mayUtilize"
+        ? baseW * 0.7
+        : e.kind === "utilize"
+          ? baseW * 0.85
+          : baseW;
+    const otherStrokeCss =
+      "color-mix(in oklab, var(--app-accent) 28%, transparent)";
+    const solidStrokeCss = input.hasSel
+      ? leaving
+        ? outShadeCss
+        : arriving
+          ? inShadeCss
+          : otherStrokeCss
+      : baseColor;
+    const inShade = resolveColor(inShadeCss);
+    const outShade = resolveColor(outShadeCss);
+    const mode = input.hasSel
+      ? leaving
+        ? "leaving"
+        : arriving
+          ? "arriving"
+          : "other"
+      : "plain";
+    const opacity = Math.min(
+      depthOp,
+      edgeFaded
+        ? 0.28
+        : input.hasSel && !leaving && !arriving
+          ? 0.35
+          : e.kind === "mayUtilize"
+            ? 0.7
+            : e.kind === "utilize"
+              ? 0.85
+              : 0.95,
+    );
+    edges.push({
+      from: e.from,
+      to: e.to,
+      kind: e.kind,
+      baseColor: resolveColor(baseColor),
+      inShade,
+      outShade,
+      fadeEnd,
+      width,
+      mode,
+      faded: edgeFaded,
+      depthOp,
+      opacity,
+      dash: e.kind === "mayUtilize" ? [7, 5] : null,
+      arrowFill: resolveColor(
+        input.hasSel ? (leaving ? outShadeCss : inShadeCss) : outShadeCss,
+      ),
+      solidStroke: resolveColor(solidStrokeCss),
+    });
+  }
+
+  const regions: SceneRegion[] = [];
+  if (input.layeredAllMode) {
+    for (const r of input.projectRegions) {
+      const project = input.layerProjects.find((p) => p.id === r.projectId);
+      const tint = input.tintByProjectId.get(r.projectId);
+      const strokeCss = tint ?? "var(--app-border, #2a2e38)";
+      const memberIds: string[] = [];
+      for (const [id, pid] of input.taskProjectMap) {
+        if (pid === r.projectId) memberIds.push(id);
+      }
+      const rec: SceneRegion & { memberIds?: string[] } = {
+        projectId: r.projectId,
+        minX: r.minX,
+        minY: r.minY,
+        maxX: r.maxX,
+        maxY: r.maxY,
+        tint: tint ?? null,
+        name: project?.name ?? "Project",
+        shape: input.groupPhysics ? "blob" : "rect",
+        fill: resolveColor(GLASS_CARD_FILL),
+        stroke: resolveColor(strokeCss),
+        strokeWidth: 1.5,
+        opacity: 0.85,
+        rx: 12,
+        dotFill: resolveColor(tint ?? "var(--app-accent)"),
+        labelFill: resolveColor(
+          "color-mix(in oklab, var(--app-fg, #e8eaed) 72%, transparent)",
+        ),
+        labelSize: 11,
+        labelWeight: 600,
+        memberIds,
+      };
+      regions.push(rec);
+    }
+  }
+
+  return { nodes, edges, regions };
+}
+
+function positionsForPaint(
+  bodies: Map<string, ForceBody>,
+  nodes: DrawNode[],
+): Map<string, ForceBody> {
+  if (bodies.size > 0) return bodies;
+  const m = new Map<string, ForceBody>();
+  for (const n of nodes) {
+    m.set(n.id, { id: n.id, x: n.x, y: n.y, vx: 0, vy: 0 });
+  }
+  return m;
+}
+
 function clampAllBodies(
   bodies: Map<string, ForceBody>,
   taskProjectMap: Map<string, string>,
@@ -605,6 +872,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
   };
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const [useSvgRenderer] = useState(readUseSvgRenderer);
+  const rendererRef = useRef<CanvasGraphRenderer | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const edgeCountRef = useRef(0);
   const containerRectRef = useRef({ left: 0, top: 0, width: 0, height: 0 });
   const refreshContainerRect = useCallback(() => {
     const el = containerRef.current;
@@ -641,32 +912,39 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (cameraGesturingRef.current) return;
     refreshContainerRect();
     cameraGesturingRef.current = true;
-    if (paintCacheRef.current.edges.length > CAMERA_PLAIN_EDGES_MIN) {
+    const n = useSvgRenderer
+      ? paintCacheRef.current.edges.length
+      : edgeCountRef.current;
+    if (useSvgRenderer && n > CAMERA_PLAIN_EDGES_MIN) {
       setPaintEdgesPlain(paintCacheRef.current, true);
     }
-  }, [refreshContainerRect]);
+  }, [refreshContainerRect, useSvgRenderer]);
   const endCameraGestureSoon = useCallback((ms = CAMERA_MOVE_TAIL_MS) => {
     if (gestureEndTimerRef.current) clearTimeout(gestureEndTimerRef.current);
     gestureEndTimerRef.current = window.setTimeout(() => {
       gestureEndTimerRef.current = 0;
       cameraGesturingRef.current = false;
-      setPaintEdgesPlain(paintCacheRef.current, false);
+      if (useSvgRenderer) setPaintEdgesPlain(paintCacheRef.current, false);
     }, ms);
-  }, []);
+  }, [useSvgRenderer]);
   /** Discrete zoom (wheel / slider / buttons): hold the flag through the move plus tail. */
   const markCameraMoving = useCallback(() => {
     beginCameraGesture();
     endCameraGestureSoon();
   }, [beginCameraGesture, endCameraGestureSoon]);
   const writeCameraDom = useCallback(() => {
-    const g = cameraGRef.current;
     const p = panRef.current;
     const sc = scaleRef.current;
-    // Attribute transform stays correct on WebKitGTK; will-change is on the <g>.
-    if (g) g.setAttribute("transform", `translate(${p.x} ${p.y}) scale(${sc})`);
+    if (useSvgRenderer) {
+      const g = cameraGRef.current;
+      // Attribute transform stays correct on WebKitGTK; will-change is on the <g>.
+      if (g) g.setAttribute("transform", `translate(${p.x} ${p.y}) scale(${sc})`);
+    } else {
+      rendererRef.current?.setCamera({ x: p.x, y: p.y, k: sc });
+    }
     const sl = zoomSliderRef.current;
     if (sl) sl.value = String(sc);
-  }, []);
+  }, [useSvgRenderer]);
   /** Step displayed scale toward the wheel target, keeping the cursor world-point fixed. */
   const applyZoomTowardTarget = useCallback((instant: boolean) => {
     const target = zoomTargetRef.current;
@@ -1375,6 +1653,12 @@ export function GraphView({ active = true }: { active?: boolean }) {
       : undefined;
 
   const paintNow = useCallback(() => {
+    if (!useSvgRenderer) {
+      rendererRef.current?.setPositions(
+        positionsForPaint(bodiesRef.current, nodesRef.current),
+      );
+      return;
+    }
     const svg = svgRef.current;
     if (!svg) return;
     if (
@@ -1405,7 +1689,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     ) {
       setPaintEdgesPlain(paintCacheRef.current, true);
     }
-  }, []);
+  }, [useSvgRenderer]);
 
   const wakeSim = useCallback(() => {
     quietFrames.current = 0;
@@ -1508,10 +1792,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const loop = (now: number) => {
       // Skip tick+paint during camera moves only on big graphs. Small graphs
       // keep ticking: the camera is a <g> transform, so pausing freezes then
-      // jumps after pan/zoom.
+      // jumps after pan/zoom. Canvas still paints via setCamera.
+      const edgeN = useSvgRenderer
+        ? paintCacheRef.current.edges.length
+        : edgeCountRef.current;
       if (
         cameraGesturingRef.current &&
-        paintCacheRef.current.edges.length > CAMERA_PLAIN_EDGES_MIN
+        edgeN > CAMERA_PLAIN_EDGES_MIN
       ) {
         simRafRef.current = requestAnimationFrame(loop);
         return;
@@ -1627,6 +1914,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     applyDragEase,
     setTaskGraphPos,
     setGroupGraphPos,
+    useSvgRenderer,
   ]);
 
   const unlockNode = useCallback(
@@ -2190,6 +2478,118 @@ export function GraphView({ active = true }: { active?: boolean }) {
   }, [visibleNodes]);
   const nodesRef = useRef(visibleNodes);
   nodesRef.current = visibleNodes;
+  const nodeByIdRef = useRef(nodeById);
+  nodeByIdRef.current = nodeById;
+  edgeCountRef.current = visibleEdges.length;
+
+  const appearanceTheme = useStore((s) => s.settings.theme);
+  const appearanceAccent = useStore((s) => s.settings.accent);
+  const appearanceCustomAccent = useStore((s) => s.settings.customAccent);
+  const appearanceTint = useStore((s) => s.settings.tintStrength ?? 28);
+  const appearanceGlass = useStore((s) => s.settings.glassOpacity ?? 40);
+  const appearanceBright = useStore((s) => s.settings.brightness ?? 50);
+  const [themeEpoch, setThemeEpoch] = useState(0);
+
+  useEffect(() => {
+    if (useSvgRenderer) return;
+    const bump = () => {
+      clearColorCache();
+      setThemeEpoch((n) => n + 1);
+    };
+    const mo = new MutationObserver(bump);
+    mo.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["style", "data-theme", "data-accent", "data-chrome"],
+    });
+    return () => mo.disconnect();
+  }, [useSvgRenderer]);
+
+  const canvasScene = useMemo(() => {
+    if (useSvgRenderer) return null;
+    return buildCanvasScene({
+      visibleNodes,
+      visibleEdges,
+      nodeById,
+      fadedIds,
+      selectedSet,
+      hasSel,
+      findId,
+      depthActive,
+      depthOpacityOf,
+      cardLayers,
+      graphViewLayer,
+      edgeStyle,
+      layeredAllMode,
+      groupPhysics,
+      projectRegions,
+      layerProjects,
+      tintByProjectId,
+      taskProjectMap,
+    });
+  }, [
+    useSvgRenderer,
+    visibleNodes,
+    visibleEdges,
+    nodeById,
+    fadedIds,
+    selectedSet,
+    hasSel,
+    findId,
+    depthActive,
+    depthOpacityOf,
+    cardLayers,
+    graphViewLayer,
+    edgeStyle,
+    layeredAllMode,
+    groupPhysics,
+    projectRegions,
+    layerProjects,
+    tintByProjectId,
+    taskProjectMap,
+    themeEpoch,
+    appearanceTheme,
+    appearanceAccent,
+    appearanceCustomAccent,
+    appearanceTint,
+    appearanceGlass,
+    appearanceBright,
+  ]);
+
+  const graphReady = !!projectId && groups.length > 0;
+
+  useLayoutEffect(() => {
+    if (useSvgRenderer || !graphReady) return;
+    const el = canvasRef.current;
+    if (!el) return;
+    const r = createCanvasRenderer();
+    rendererRef.current = r;
+    r.mount(el);
+    r.resize(size.w, size.h, window.devicePixelRatio || 1);
+    r.setTheme(resolveTheme());
+    r.setCamera({ x: panRef.current.x, y: panRef.current.y, k: scaleRef.current });
+    return () => {
+      r.dispose();
+      if (rendererRef.current === r) rendererRef.current = null;
+    };
+  }, [useSvgRenderer, graphReady]);
+
+  useLayoutEffect(() => {
+    if (useSvgRenderer) return;
+    rendererRef.current?.resize(
+      size.w,
+      size.h,
+      typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
+    );
+  }, [useSvgRenderer, size.w, size.h]);
+
+  useLayoutEffect(() => {
+    if (useSvgRenderer || !canvasScene) return;
+    const r = rendererRef.current;
+    if (!r) return;
+    r.setTheme(resolveTheme());
+    r.setScene(canvasScene);
+    r.setPositions(positionsForPaint(bodiesRef.current, nodesRef.current));
+  }, [useSvgRenderer, canvasScene]);
 
   // Force paint caches live DOM handles. Hide/unhide remounts SVG nodes, so
   // rebuild whenever the visible set changes (not only full scene nodeIdSig).
@@ -2200,7 +2600,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
   }, [visibleNodes, visibleEdges]);
 
   useLayoutEffect(() => {
-    if (isForce) {
+    if (useSvgRenderer && isForce) {
       paintCacheRef.current = rebuildPaintCache(svgRef.current);
       paintForceSvg(
         paintCacheRef.current,
@@ -2222,6 +2622,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
         setPaintEdgesPlain(paintCacheRef.current, true);
       }
     }
+    if (!useSvgRenderer) paintNow();
     flushCamera();
   }, [
     isForce,
@@ -2237,11 +2638,14 @@ export function GraphView({ active = true }: { active?: boolean }) {
     reachAhead,
     groupPhysics,
     flushCamera,
+    useSvgRenderer,
+    paintNow,
   ]);
 
   // Re-apply after any React commit that would write gradient/marker attrs back.
   useLayoutEffect(() => {
     if (
+      useSvgRenderer &&
       cameraGesturingRef.current &&
       paintCacheRef.current.edges.length > CAMERA_PLAIN_EDGES_MIN
     ) {
@@ -2338,24 +2742,37 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const y = Math.min(m.y0, m.y1);
     const w = Math.abs(m.x1 - m.x0);
     const h = Math.abs(m.y1 - m.y0);
-    setMarqueeBox({ x, y, w, h });
-    if (!m.moved) return;
-    for (const n of nodesRef.current) {
-      if (!n.task) continue;
-      const p = bodiesRef.current.get(n.id) ?? n;
-      if (
-        rectsOverlap(
-          p.x - NODE_W / 2,
-          p.y - NODE_H / 2,
-          NODE_W,
-          NODE_H,
-          x,
-          y,
-          w,
-          h,
-        )
-      ) {
-        m.hit.add(n.id);
+    if (useSvgRenderer) {
+      setMarqueeBox({ x, y, w, h });
+      if (!m.moved) return;
+      for (const n of nodesRef.current) {
+        if (!n.task) continue;
+        const p = bodiesRef.current.get(n.id) ?? n;
+        if (
+          rectsOverlap(
+            p.x - NODE_W / 2,
+            p.y - NODE_H / 2,
+            NODE_W,
+            NODE_H,
+            x,
+            y,
+            w,
+            h,
+          )
+        ) {
+          m.hit.add(n.id);
+        }
+      }
+    } else {
+      const r = rendererRef.current;
+      r?.setOverlay({
+        marquee: w + h > 0 ? { x, y, w, h } : null,
+      });
+      if (!m.moved) return;
+      const ids = r?.nodesInRect(x, y, x + w, y + h) ?? [];
+      for (const id of ids) {
+        const n = nodeByIdRef.current.get(id);
+        if (n?.task) m.hit.add(id);
       }
     }
     selectTasks([...new Set([...m.base, ...m.hit])]);
@@ -2377,7 +2794,14 @@ export function GraphView({ active = true }: { active?: boolean }) {
       seedId,
       moved: false,
     };
-    setMarqueeBox({ x: p.x, y: p.y, w: 0, h: 0 });
+    if (useSvgRenderer) {
+      setMarqueeBox({ x: p.x, y: p.y, w: 0, h: 0 });
+    } else {
+      rendererRef.current?.setOverlay({
+        marquee: { x: p.x, y: p.y, w: 0, h: 0 },
+      });
+      if (containerRef.current) containerRef.current.style.cursor = "crosshair";
+    }
     try {
       containerRef.current?.setPointerCapture?.(e.pointerId);
     } catch {
@@ -2400,7 +2824,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
       dragPan.current = null;
       dragNode.current = null;
       marqueeRef.current = null;
-      setMarqueeBox(null);
+      if (useSvgRenderer) setMarqueeBox(null);
+      else rendererRef.current?.setOverlay({ marquee: null });
       const pts = [...pointersRef.current.values()];
       const dx = pts[0]!.x - pts[1]!.x;
       const dy = pts[0]!.y - pts[1]!.y;
@@ -2556,10 +2981,14 @@ export function GraphView({ active = true }: { active?: boolean }) {
     }
     if (dragNode.current && !dragNode.current.released) {
       onNodePointerMove(e);
+      if (!useSvgRenderer) updateCanvasHover(e.clientX, e.clientY);
       return;
     }
     const d = dragPan.current;
-    if (!d) return;
+    if (!d) {
+      if (!useSvgRenderer) updateCanvasHover(e.clientX, e.clientY);
+      return;
+    }
     e.preventDefault();
     killSelection();
     // Start the pan gesture on the first real move so a plain click never
@@ -2586,7 +3015,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (marqueeRef.current) {
       const m = marqueeRef.current;
       marqueeRef.current = null;
-      setMarqueeBox(null);
+      if (useSvgRenderer) setMarqueeBox(null);
+      else rendererRef.current?.setOverlay({ marquee: null });
       if (!m.moved && m.seedId && !m.seedId.startsWith("g:")) {
         toggleTaskSelection(m.seedId);
       }
@@ -2605,6 +3035,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (d && Math.hypot(e.clientX - d.px, e.clientY - d.py) < 4) {
       clearTaskSelection();
     }
+    if (!useSvgRenderer) updateCanvasHover(e.clientX, e.clientY);
   };
 
   const onNodePointerDown = (e: React.PointerEvent, n: DrawNode) => {
@@ -2640,6 +3071,80 @@ export function GraphView({ active = true }: { active?: boolean }) {
       body.vx = 0;
       body.vy = 0;
     }
+  };
+
+  const updateCanvasHover = (clientX: number, clientY: number) => {
+    if (useSvgRenderer) return;
+    const el = containerRef.current;
+    if (!el) return;
+    if (ctrlHeldRef.current || marqueeRef.current) {
+      el.style.cursor = "crosshair";
+      el.removeAttribute("title");
+      return;
+    }
+    if (dragNode.current) {
+      el.style.cursor = "grab";
+      el.removeAttribute("title");
+      return;
+    }
+    const world = clientToWorld(clientX, clientY);
+    const hit = rendererRef.current?.hitTest(world.x, world.y) ?? null;
+    if (hit?.kind === "pin") {
+      el.style.cursor = "pointer";
+      el.title = PIN_UNLOCK_TITLE;
+    } else if (hit?.kind === "node") {
+      el.style.cursor = "grab";
+      el.removeAttribute("title");
+    } else {
+      el.style.cursor = "";
+      el.removeAttribute("title");
+    }
+  };
+
+  const onGraphPointerDown = (e: React.PointerEvent) => {
+    if (useSvgRenderer) {
+      onBgPointerDown(e);
+      return;
+    }
+    refreshContainerRect();
+    const world = clientToWorld(e.clientX, e.clientY);
+    const hit = rendererRef.current?.hitTest(world.x, world.y) ?? null;
+    if (hit?.kind === "pin") {
+      e.preventDefault();
+      e.stopPropagation();
+      unlockNode(hit.id);
+      return;
+    }
+    if (hit?.kind === "node") {
+      const n = nodeByIdRef.current.get(hit.id);
+      if (n) onNodePointerDown(e, n);
+      return;
+    }
+    onBgPointerDown(e);
+  };
+
+  const onGraphDoubleClick = (e: React.MouseEvent) => {
+    if (useSvgRenderer) return;
+    const world = clientToWorld(e.clientX, e.clientY);
+    const hit = rendererRef.current?.hitTest(world.x, world.y) ?? null;
+    if (hit?.kind !== "node") return;
+    const n = nodeByIdRef.current.get(hit.id);
+    if (!n) return;
+    e.stopPropagation();
+    if (n.kind === "subgroup" && n.group) {
+      enterGroupLayer(n.group.id);
+    } else if (n.task) {
+      selectTask(n.task.id);
+    }
+  };
+
+  const onGraphPointerLeave = () => {
+    if (useSvgRenderer) return;
+    if (marqueeRef.current || dragNode.current) return;
+    const el = containerRef.current;
+    if (!el) return;
+    if (!ctrlHeldRef.current) el.style.cursor = "";
+    el.removeAttribute("title");
   };
 
   const onWheel = (e: React.WheelEvent) => {
@@ -3217,12 +3722,14 @@ export function GraphView({ active = true }: { active?: boolean }) {
         style={{
           userSelect: "none",
           WebkitUserSelect: "none",
-          cursor: ctrlHeld || marqueeBox ? "crosshair" : undefined,
+          cursor: ctrlHeld || (useSvgRenderer && marqueeBox) ? "crosshair" : undefined,
         }}
-        onPointerDown={onBgPointerDown}
+        onPointerDown={onGraphPointerDown}
         onPointerMove={onBgPointerMove}
         onPointerUp={onBgPointerUp}
         onPointerCancel={onBgPointerUp}
+        onDoubleClick={onGraphDoubleClick}
+        onPointerLeave={onGraphPointerLeave}
         onWheel={onWheel}
         onDragStart={(e) => e.preventDefault()}
       >
@@ -3261,6 +3768,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
           </div>
         ) : null}
 
+        {useSvgRenderer ? (
         <svg
           ref={svgRef}
           className="absolute inset-0 h-full w-full select-none"
@@ -3651,6 +4159,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
             )}
           </g>
         </svg>
+        ) : (
+        <canvas
+          ref={canvasRef}
+          className="absolute inset-0 h-full w-full select-none"
+          style={{ userSelect: "none", display: "block" }}
+        />
+        )}
 
         <div
           className="absolute inset-x-3 bottom-3 z-20 flex items-center gap-1 rounded-lg border border-border bg-card/95 p-1 shadow-lg md:inset-x-auto md:right-3"
