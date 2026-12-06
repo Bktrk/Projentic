@@ -2453,13 +2453,22 @@ export const useStore = create<Store>()(
             remainingSec: phaseDurationSec(phase, s.settings.pomodoro),
           },
         })),
-      pomodoroTick: () =>
+      pomodoroTick: () => {
+        const current = get();
+        if (!current.pomodoro.running) return;
+        const preview = current.pomodoro.endsAt
+          ? Math.max(0, Math.ceil((current.pomodoro.endsAt - Date.now()) / 1000))
+          : Math.max(0, current.pomodoro.remainingSec - 1);
+        if (preview > 0 && preview === current.pomodoro.remainingSec) return;
         set((s) => {
           if (!s.pomodoro.running) return s;
           const left = s.pomodoro.endsAt
             ? Math.max(0, Math.ceil((s.pomodoro.endsAt - Date.now()) / 1000))
             : Math.max(0, s.pomodoro.remainingSec - 1);
-          if (left > 0) return { pomodoro: { ...s.pomodoro, remainingSec: left } };
+          if (left > 0) {
+            if (left === s.pomodoro.remainingSec) return s;
+            return { pomodoro: { ...s.pomodoro, remainingSec: left } };
+          }
           const credit =
             s.pomodoro.phase === "work"
               ? phaseDurationSec("work", s.settings.pomodoro)
@@ -2473,7 +2482,8 @@ export const useStore = create<Store>()(
               s.customChecklists ?? [],
             ),
           };
-        }),
+        });
+      },
       pomodoroLinkChecklist: (goalTaskId) =>
         set((s) => ({ pomodoro: { ...s.pomodoro, linkedChecklistId: goalTaskId } })),
 
