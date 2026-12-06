@@ -90,6 +90,18 @@ const PAINT_POS_EPS = 0.01;
 const CAMERA_MOVE_TAIL_MS = 150;
 /** Swap to plain edges (and skip sim ticks) during camera moves only above this. */
 const CAMERA_PLAIN_EDGES_MIN = 300;
+/** Wheel zoom: scale *= exp(-normalizedDeltaPx * k). ~10% per 100px mouse notch. */
+const ZOOM_WHEEL_K = 0.001;
+/** Lerp toward the wheel zoom target each camera rAF frame. */
+const ZOOM_EASE = 0.32;
+
+/** Convert wheel delta to pixels (deltaMode 0=px, 1=lines, 2=pages). */
+function wheelDeltaPx(e: { deltaX: number; deltaY: number; deltaMode: number }): number {
+  const raw = e.deltaY !== 0 ? e.deltaY : e.deltaX;
+  if (e.deltaMode === 1) return raw * 16;
+  if (e.deltaMode === 2) return raw * 800;
+  return raw;
+}
 
 function killSelection() {
   const sel = window.getSelection?.();
@@ -625,6 +637,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const cameraGRef = useRef<SVGGElement | null>(null);
   const zoomSliderRef = useRef<HTMLInputElement | null>(null);
   const cameraRafRef = useRef(0);
+  const zoomTargetRef = useRef<number | null>(null);
+  const zoomAnchorRef = useRef<{ x: number; y: number } | null>(null);
   /**
    * Shared "camera is moving" flag — ref only (no React setState).
    * Wheel zoom, zoom slider/buttons, pan, and pinch set it for the gesture
@@ -667,22 +681,49 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const sl = zoomSliderRef.current;
     if (sl) sl.value = String(sc);
   }, []);
+  /** Step displayed scale toward the wheel target, keeping the cursor world-point fixed. */
+  const applyZoomTowardTarget = useCallback((instant: boolean) => {
+    const target = zoomTargetRef.current;
+    if (target == null) return;
+    const prev = scaleRef.current || 1;
+    const eased = instant ? target : prev + (target - prev) * ZOOM_EASE;
+    const arrived = instant || Math.abs(target - eased) < 1e-4;
+    const s = arrived ? target : eased;
+    const origin = zoomAnchorRef.current;
+    if (origin && Math.abs(s - prev) > 1e-12) {
+      const wx = (origin.x - panRef.current.x) / prev;
+      const wy = (origin.y - panRef.current.y) / prev;
+      panRef.current = { x: origin.x - wx * s, y: origin.y - wy * s };
+    }
+    scaleRef.current = s;
+    if (arrived) {
+      zoomTargetRef.current = null;
+      zoomAnchorRef.current = null;
+    }
+  }, []);
   /** Immediate camera write (layout / fit / gesture end). */
   const flushCamera = useCallback(() => {
     if (cameraRafRef.current) {
       cancelAnimationFrame(cameraRafRef.current);
       cameraRafRef.current = 0;
     }
+    applyZoomTowardTarget(true);
     writeCameraDom();
-  }, [writeCameraDom]);
-  /** rAF-coalesced camera write (wheel / pinch / pan storms). */
+  }, [applyZoomTowardTarget, writeCameraDom]);
+  /** rAF-coalesced camera write; keeps easing wheel zoom across a few frames. */
   const applyCamera = useCallback(() => {
     if (cameraRafRef.current) return;
-    cameraRafRef.current = requestAnimationFrame(() => {
-      cameraRafRef.current = 0;
+    const tick = () => {
+      applyZoomTowardTarget(false);
       writeCameraDom();
-    });
-  }, [writeCameraDom]);
+      if (zoomTargetRef.current != null) {
+        cameraRafRef.current = requestAnimationFrame(tick);
+      } else {
+        cameraRafRef.current = 0;
+      }
+    };
+    cameraRafRef.current = requestAnimationFrame(tick);
+  }, [applyZoomTowardTarget, writeCameraDom]);
   useEffect(
     () => () => {
       if (cameraRafRef.current) cancelAnimationFrame(cameraRafRef.current);
@@ -2136,6 +2177,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
   );
 
   const zoomTo = useCallback((next: number, origin?: { x: number; y: number }) => {
+    zoomTargetRef.current = null;
+    zoomAnchorRef.current = null;
     let cx: number;
     let cy: number;
     if (origin) {
@@ -2597,12 +2640,18 @@ export function GraphView({ active = true }: { active?: boolean }) {
     // 3) Shift, pinch, or no depth → zoom
     // Shift+wheel often remaps to deltaX (deltaY=0) on Linux/WebKit/Chromium.
     if (shift || pinchZoom || !depthActive) {
-      const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
-      const factor = delta > 0 ? 0.92 : delta < 0 ? 1.08 : 1;
-      if (factor !== 1) {
+      const pixels = wheelDeltaPx(e);
+      if (pixels !== 0) {
         markCameraMoving();
         const pt = localPoint(e.clientX, e.clientY);
-        zoomTo(scaleRef.current * factor, pt);
+        const from = zoomTargetRef.current ?? scaleRef.current;
+        const next = Math.min(
+          SCALE_MAX,
+          Math.max(SCALE_MIN, from * Math.exp(-pixels * ZOOM_WHEEL_K)),
+        );
+        zoomTargetRef.current = next;
+        zoomAnchorRef.current = pt;
+        applyCamera();
       }
       return;
     }
