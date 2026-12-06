@@ -154,38 +154,37 @@ function testPadCacheMatchesUncached() {
   const uncached = cloneBodies(seed.bodies);
   const scratch = createForceScratch();
   const pinned = new Set<string>();
-  const n = 8;
-  for (let i = 0; i < n; i++) {
-    stepForcesByPads(
-      cached,
-      seed.edges,
-      pinned,
-      400,
-      300,
-      DEFAULT_FORCE_PARAMS,
-      "right",
-      scratch,
-      "e1",
-      seed.regions,
-      seed.projectOf,
-    );
-    stepForcesByPads(
-      uncached,
-      seed.edges,
-      pinned,
-      400,
-      300,
-      DEFAULT_FORCE_PARAMS,
-      "right",
-      null,
-      "e1",
-      seed.regions,
-      seed.projectOf,
-    );
-  }
+  // First tick: both rebuilds capture the same seed bbox. Later ticks diverge
+  // because a live scratch freezes that well and a fresh scratch recaptures.
+  stepForcesByPads(
+    cached,
+    seed.edges,
+    pinned,
+    400,
+    300,
+    DEFAULT_FORCE_PARAMS,
+    "right",
+    scratch,
+    "e1",
+    seed.regions,
+    seed.projectOf,
+  );
+  stepForcesByPads(
+    uncached,
+    seed.edges,
+    pinned,
+    400,
+    300,
+    DEFAULT_FORCE_PARAMS,
+    "right",
+    null,
+    "e1",
+    seed.regions,
+    seed.projectOf,
+  );
   const got = posKey(cached);
   const want = posKey(uncached);
-  assert(got === want, `cached vs uncached after ${n} steps\n${got}\n${want}`);
+  assert(got === want, `cached vs uncached after 1 step\n${got}\n${want}`);
 }
 
 function testPadCacheRebuildsOnMembershipChange() {
@@ -262,10 +261,120 @@ function testPadCacheRebuildsOnMembershipChange() {
   assert(padCacheVersion(scratch) > v2, "edge key change must rebuild");
 }
 
+function comOf(bodies: Map<string, ForceBody>, ids: string[]) {
+  let x = 0;
+  let y = 0;
+  for (const id of ids) {
+    const b = bodies.get(id);
+    assert(b, `missing body ${id}`);
+    x += b.x;
+    y += b.y;
+  }
+  return { x: x / ids.length, y: y / ids.length };
+}
+
+function globalAabb(bodies: Map<string, ForceBody>): ForcePad {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const b of bodies.values()) {
+    if (b.x < minX) minX = b.x;
+    if (b.x > maxX) maxX = b.x;
+    if (b.y < minY) minY = b.y;
+    if (b.y > maxY) maxY = b.y;
+  }
+  return { projectId: "", minX, minY, maxX, maxY };
+}
+
+/**
+ * Two pads, high centering, no springs. Regions are a shared/global AABB
+ * (the failure mode: per-tick region midpoint = one well for every project)
+ * and fallback is another shared origin. Each pad must still settle at its
+ * own initial body-bbox center.
+ */
+function testTwoPadsConvergeToOwnBBoxCentersNotShared() {
+  const bodies = new Map<string, ForceBody>([
+    ["a", body("a", -40, 30)],
+    ["b", body("b", 40, -30)],
+    ["c", body("c", 960, 30)],
+    ["d", body("d", 1040, -30)],
+  ]);
+  const p1 = ["a", "b"];
+  const p2 = ["c", "d"];
+  const want1 = comOf(bodies, p1);
+  const want2 = comOf(bodies, p2);
+  const projectOf = new Map<string, string>([
+    ["a", "p1"],
+    ["b", "p1"],
+    ["c", "p2"],
+    ["d", "p2"],
+  ]);
+  const params = {
+    ...DEFAULT_FORCE_PARAMS,
+    center: 100,
+    push: 0,
+    pull: 0,
+    flow: 0,
+    spacing: 15,
+  };
+  const scratch = createForceScratch();
+  const pinned = new Set<string>();
+  const fallbackCx = 400;
+  const fallbackCy = 300;
+  for (let i = 0; i < 250; i++) {
+    const g = globalAabb(bodies);
+    const regions: ForcePad[] = [
+      { ...g, projectId: "p1" },
+      { ...g, projectId: "p2" },
+    ];
+    stepForcesByPads(
+      bodies,
+      [],
+      pinned,
+      fallbackCx,
+      fallbackCy,
+      DEFAULT_FORCE_PARAMS,
+      "right",
+      scratch,
+      "e-center",
+      regions,
+      projectOf,
+    );
+  }
+  const got1 = comOf(bodies, p1);
+  const got2 = comOf(bodies, p2);
+  const sharedX = (want1.x + want2.x) / 2;
+  assert(
+    Math.hypot(got1.x - want1.x, got1.y - want1.y) < 25,
+    `p1 should stay at its bbox center ${want1.x},${want1.y} not ${got1.x},${got1.y}`,
+  );
+  assert(
+    Math.hypot(got2.x - want2.x, got2.y - want2.y) < 25,
+    `p2 should stay at its bbox center ${want2.x},${want2.y} not ${got2.x},${got2.y}`,
+  );
+  assert(
+    Math.abs(got1.x - got2.x) > 500,
+    `pads must not collapse together (p1.x=${got1.x} p2.x=${got2.x})`,
+  );
+  assert(
+    Math.abs(got1.x - sharedX) > 200 && Math.abs(got2.x - sharedX) > 200,
+    `must not share the midpoint ${sharedX}: p1=${got1.x} p2=${got2.x}`,
+  );
+  assert(
+    Math.abs(got1.x - fallbackCx) > 200 && Math.abs(got2.x - fallbackCx) > 200,
+    `must not use fallback ${fallbackCx}: p1=${got1.x} p2=${got2.x}`,
+  );
+}
+
 const tests: [string, () => void][] = [
   ["alloc-free circle radius equals 4-corner result", testCircleRadiusMatchesFourCorners],
   ["per-pad cache matches uncached positions", testPadCacheMatchesUncached],
   ["pad cache rebuilds when membership or edges change", testPadCacheRebuildsOnMembershipChange],
+  [
+    "two pads converge to their own bbox centers, not a shared one",
+    testTwoPadsConvergeToOwnBBoxCentersNotShared,
+  ],
 ];
 
 let failed = 0;

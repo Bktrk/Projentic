@@ -51,6 +51,7 @@ function sceneNode(partial: Partial<SceneNode> & { id: string }): SceneNode {
     labelStrike: false,
     pinFill: "#fff",
     pinHitFill: "#000",
+    outsideLinks: 0,
     ...partial,
   };
 }

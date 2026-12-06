@@ -208,6 +208,7 @@ function node(partial: Partial<SceneNode> & { id: string }): SceneNode {
     labelStrike: false,
     pinFill: "rgb(99, 102, 241)",
     pinHitFill: "rgba(21, 24, 32, 0.01)",
+    outsideLinks: 0,
     ...partial,
   };
 }
@@ -472,6 +473,64 @@ function testDrawOrderLaterOnTop() {
   assertClose(translations[1].args[0] as number, 30 - NODE_W / 2, "then b");
 }
 
+function testOutsideLinkRingAtRightEdge() {
+  const { ctx, calls } = recordingContext();
+  const pos = new Map([["n", { x: 0, y: 0 }]]);
+  drawNodes(
+    ctx,
+    [
+      node({
+        id: "n",
+        outsideLinks: 2,
+        projectTint: "#4ade80",
+        badgeFill: "#ff0000",
+      }),
+    ],
+    pos,
+    theme,
+  );
+  const arcs = ops(calls, "arc");
+  assertEqual(arcs.length, 2, "badge + outside ring");
+  assertEqual(arcs[0].args[2], 4.5, "badge r");
+  assertEqual(arcs[1].args[0], NODE_W - 10, "ring x at right edge");
+  assertEqual(arcs[1].args[1], NODE_H / 2, "ring y mid");
+  assertEqual(arcs[1].args[2], 3.5, "ring r");
+  const strokes = ops(calls, "stroke");
+  assertEqual(strokes.length, 2, "card stroke + hollow ring");
+  assertEqual(strokes[1].args[0], "#4ade80", "ring uses projectTint");
+  assertEqual(strokes[1].args[1], 1.25, "ring width");
+  assertEqual(strokes[1].args[2], 1, "ring not faded with rectOpacity");
+  const text = ops(calls, "fillText")[0];
+  assertEqual(text.args[1], 26, "label x unchanged");
+}
+
+function testOutsideLinkRingFallsBackToBadgeFill() {
+  const { ctx, calls } = recordingContext();
+  const pos = new Map([["n", { x: 0, y: 0 }]]);
+  drawNodes(
+    ctx,
+    [
+      node({
+        id: "n",
+        outsideLinks: 1,
+        projectTint: null,
+        badgeFill: "#aabbcc",
+      }),
+    ],
+    pos,
+    theme,
+  );
+  const strokes = ops(calls, "stroke");
+  assertEqual(strokes[1].args[0], "#aabbcc", "ring uses badgeFill");
+}
+
+function testNoOutsideRingWhenCountZero() {
+  const { ctx, calls } = recordingContext();
+  const pos = new Map([["n", { x: 0, y: 0 }]]);
+  drawNodes(ctx, [node({ id: "n", outsideLinks: 0 })], pos, theme);
+  assertEqual(ops(calls, "arc").length, 1, "badge only");
+}
+
 function testSaveRestoreBalanced() {
   const { ctx, calls } = recordingContext();
   const pos = new Map([["n", { x: 0, y: 0 }]]);
@@ -480,6 +539,18 @@ function testSaveRestoreBalanced() {
     ops(calls, "save").length,
     ops(calls, "restore").length,
     "save/restore pair",
+  );
+  const { ctx: ctx2, calls: calls2 } = recordingContext();
+  drawNodes(
+    ctx2,
+    [node({ id: "n", outsideLinks: 1 })],
+    new Map([["n", { x: 0, y: 0 }]]),
+    theme,
+  );
+  assertEqual(
+    ops(calls2, "save").length,
+    ops(calls2, "restore").length,
+    "save/restore with outside ring",
   );
 }
 
@@ -497,6 +568,9 @@ const tests: [string, () => void][] = [
   ["line-through uses font metrics", testLineThroughFromMetrics],
   ["no line-through when labelStrike is false", testNoStrikeWhenNotDone],
   ["later array entries paint on top", testDrawOrderLaterOnTop],
+  ["outside-link hollow ring at card right edge", testOutsideLinkRingAtRightEdge],
+  ["outside-link ring falls back to badgeFill", testOutsideLinkRingFallsBackToBadgeFill],
+  ["no outside ring when outsideLinks is 0", testNoOutsideRingWhenCountZero],
   ["save/restore is balanced", testSaveRestoreBalanced],
 ];
 

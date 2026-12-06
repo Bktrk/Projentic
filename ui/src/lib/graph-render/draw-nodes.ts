@@ -21,6 +21,11 @@ const PIN_HIT_R = 10;
 /** Label `x={26} y={h/2+4}` (SVG alphabetic baseline). */
 const LABEL_X = 26;
 const LABEL_Y = NODE_H / 2 + 4;
+/** Hollow ring on the right edge for nodes with cross-project links. */
+const OUTSIDE_X = NODE_W - 10;
+const OUTSIDE_Y = NODE_H / 2;
+const OUTSIDE_R = 3.5;
+const OUTSIDE_STROKE = 1.25;
 
 /** `ctx.font` shorthands, keyed by size+weight for the current family. */
 const fontCache = new Map<string, string>();
@@ -100,6 +105,17 @@ export function drawNodes(
     ctx.beginPath();
     ctx.arc(BADGE_X, BADGE_Y, BADGE_R, 0, Math.PI * 2);
     ctx.fill();
+
+    if (n.outsideLinks > 0) {
+      ctx.save();
+      ctx.strokeStyle = n.projectTint ?? n.badgeFill;
+      ctx.lineWidth = OUTSIDE_STROKE;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(OUTSIDE_X, OUTSIDE_Y, OUTSIDE_R, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     if (n.pinned) {
       ctx.fillStyle = n.pinHitFill;

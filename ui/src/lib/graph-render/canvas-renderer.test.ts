@@ -265,6 +265,7 @@ function node(id: string, extra: Partial<SceneNode> = {}): SceneNode {
     labelStrike: false,
     pinFill: "rgb(99, 102, 241)",
     pinHitFill: "rgba(21, 24, 32, 0.01)",
+    outsideLinks: 0,
     ...extra,
   };
 }
