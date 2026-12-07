@@ -51,6 +51,7 @@ function mapGraphTreeItems(nodes: SidebarTreeNode[]): SidebarTreeItem[] {
     id: n.id,
     label: n.label,
     icon: n.kind === "project" ? FolderKanban : Layers,
+    color: n.color,
     children: mapGraphTreeItems(n.children),
   }));
 }

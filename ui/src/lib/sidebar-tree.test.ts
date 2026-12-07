@@ -1,3 +1,4 @@
+import { projectColor } from "./types";
 import {
   buildGraphSidebarTree,
   parseStoredExpanded,
@@ -65,6 +66,26 @@ const walk = (nodes: typeof cycled) => {
   }
 };
 walk(cycled);
+
+const painted = buildGraphSidebarTree(
+  [
+    { id: "p1", name: "Alpha", order: 1, color: "#e05c5c" },
+    { id: "p2", name: "Beta", order: 2 },
+    { id: "p3", name: "In folder", order: 0, layerFolderId: "f1" },
+  ],
+  [{ id: "g1", name: "First", projectId: "p1", parentId: null, order: 1 }],
+  [{ id: "f1", order: 0, color: "#3d7ee6" }],
+);
+assert(painted.find((n) => n.id === "p1")!.color === "#e05c5c", "stored project color is on the project row");
+assert(
+  painted.find((n) => n.id === "p2")!.color === projectColor({ id: "p2" }),
+  "a project with no stored color uses the same fallback as the graph",
+);
+assert(
+  painted.find((n) => n.id === "p3")!.color === projectColor({ id: "p3", layerFolderId: "f1" }, [{ id: "f1", color: "#3d7ee6" }]),
+  "a folder member uses the folder color, same as the graph frame",
+);
+assert(painted.find((n) => n.id === "p1")!.children[0].color === undefined, "group rows do not carry a project swatch");
 
 assert(toggleExpanded([], "graph").join(",") === "graph", "toggle adds");
 assert(toggleExpanded(["graph", "p1"], "graph").join(",") === "p1", "toggle removes and keeps others");

@@ -1,3 +1,5 @@
+import { projectColor, type ColorOffset } from "./types";
+
 export const GRAPH_TREE_STORAGE_KEY = "projentic.sidebarTree.graph";
 
 export type SidebarTreeKind = "project" | "group";
@@ -7,6 +9,8 @@ export type SidebarTreeNode = {
   label: string;
   kind: SidebarTreeKind;
   projectId: string;
+  /** Resolved project color (same source as the graph frame). Groups have none. */
+  color?: string;
   children: SidebarTreeNode[];
 };
 
@@ -15,9 +19,11 @@ export type TreeProject = {
   name: string;
   order?: number;
   layerFolderId?: string | null;
+  color?: string | null;
+  colorOffset?: ColorOffset | null;
 };
 
-export type TreeFolder = { id: string; order: number };
+export type TreeFolder = { id: string; order: number; color?: string | null };
 
 export type TreeGroup = {
   id: string;
@@ -109,6 +115,7 @@ export function buildGraphSidebarTree(
     label: p.name,
     kind: "project" as const,
     projectId: p.id,
+    color: projectColor(p, [...folders]),
     children: groupNodesForProject(groups, p.id),
   }));
 }

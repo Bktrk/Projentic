@@ -1,7 +1,10 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
+import { ColorDot } from "@/components/ui/color-dot";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { sidebarNavRowClass } from "@/components/layout/app-sidebar";
+import { colorChipStyle } from "@/lib/color";
+import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { parseStoredExpanded, toggleExpanded } from "@/lib/sidebar-tree";
 
@@ -11,6 +14,8 @@ export type SidebarTreeItem = {
   id: string;
   label: string;
   icon?: React.ElementType;
+  /** Project swatch; omit on groups. */
+  color?: string;
   children?: SidebarTreeItem[];
 };
 
@@ -109,6 +114,7 @@ function TreeBranch({
       <TreeRow
         label={item.label}
         icon={item.icon}
+        color={item.color}
         depth={depth}
         active={activeId === item.id}
         expandable={kids.length > 0}
@@ -138,6 +144,7 @@ function TreeBranch({
 function TreeRow({
   label,
   icon: Icon,
+  color,
   depth,
   active,
   expandable,
@@ -147,6 +154,7 @@ function TreeRow({
 }: {
   label: string;
   icon?: React.ElementType;
+  color?: string;
   depth: number;
   active: boolean;
   expandable: boolean;
@@ -154,6 +162,8 @@ function TreeRow({
   onSelect: () => void;
   onToggle: () => void;
 }) {
+  const theme = useStore((s) => s.settings.theme);
+  const tint = color && active ? colorChipStyle(color, theme) : undefined;
   return (
     <div className="relative">
       <button
@@ -165,9 +175,13 @@ function TreeRow({
           onToggle();
         }}
         className={cn(sidebarNavRowClass(active), "select-none", expandable && "pr-8")}
-        style={depth > 0 ? { paddingLeft: `calc(0.625rem + ${depth * 1.625}rem)` } : undefined}
+        style={{
+          ...(depth > 0 ? { paddingLeft: `calc(0.625rem + ${depth * 1.625}rem)` } : {}),
+          ...tint,
+        }}
       >
         {Icon ? <Icon className="h-4 w-4 shrink-0 opacity-80" /> : null}
+        {color ? <ColorDot color={color} className="h-2.5 w-2.5" /> : null}
         <MiddleTruncate>{label}</MiddleTruncate>
       </button>
       {expandable ? (
