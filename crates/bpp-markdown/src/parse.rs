@@ -349,7 +349,7 @@ fn walk_outline(
     pending: &mut Vec<PendingEdge>,
 ) {
     // A `g_` id marks a group even with nothing under it yet (an empty group).
-    let group_id_tick = node.id.as_deref().map_or(false, |id| id.starts_with("g_"));
+    let group_id_tick = node.id.as_deref().is_some_and(|id| id.starts_with("g_"));
     if !node.children.is_empty() || group_id_tick {
         let group_id = emit_group(node, parent_group_id, builder, pending);
         for child in &node.children {
@@ -628,7 +628,7 @@ fn parse_forest(lines: &[&str]) -> Vec<MdNode> {
     roots
 }
 
-fn attach(node: MdNode, stack: &mut Vec<MdNode>, roots: &mut Vec<MdNode>) {
+fn attach(node: MdNode, stack: &mut [MdNode], roots: &mut Vec<MdNode>) {
     if let Some(parent) = stack.last_mut() {
         parent.children.push(node);
     } else {
@@ -782,10 +782,7 @@ fn strip_task_trailing(body: &str) -> (String, Edges, Vec<String>) {
     let mut lines: Vec<&str> = body.split('\n').collect();
     let mut edges = Edges::default();
     let mut tag_names = Vec::new();
-    loop {
-        let Some(last) = lines.last().copied() else {
-            break;
-        };
+    while let Some(last) = lines.last().copied() {
         let trimmed = last.trim();
         if trimmed.is_empty() {
             lines.pop();
@@ -813,10 +810,7 @@ fn strip_task_trailing(body: &str) -> (String, Edges, Vec<String>) {
 fn strip_note_links(body: &str) -> (String, NoteLinks) {
     let mut lines: Vec<&str> = body.split('\n').collect();
     let mut links = NoteLinks::default();
-    loop {
-        let Some(last) = lines.last().copied() else {
-            break;
-        };
+    while let Some(last) = lines.last().copied() {
         let trimmed = last.trim();
         if trimmed.is_empty() {
             lines.pop();

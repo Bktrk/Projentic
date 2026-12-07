@@ -345,11 +345,10 @@ fn event_is_relevant(event: &Event, target: &Path) -> bool {
 }
 
 fn is_content_event(kind: EventKind) -> bool {
-    match kind {
-        EventKind::Access(_) => false,
-        EventKind::Modify(notify::event::ModifyKind::Metadata(_)) => false,
-        _ => true,
-    }
+    !matches!(
+        kind,
+        EventKind::Access(_) | EventKind::Modify(notify::event::ModifyKind::Metadata(_))
+    )
 }
 
 fn fingerprint(bytes: &[u8]) -> u64 {
@@ -362,7 +361,7 @@ fn fingerprint(bytes: &[u8]) -> u64 {
 }
 
 fn notify_to_io(error: notify::Error) -> io::Error {
-    io::Error::new(ErrorKind::Other, error)
+    io::Error::other(error)
 }
 
 /// Watches the workspace tree, plus any extra parent directories that hold a

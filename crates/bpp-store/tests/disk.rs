@@ -87,16 +87,13 @@ fn readers_see_only_complete_documents_during_atomic_replace() {
     let reader = thread::spawn(move || {
         let mut saw_new = false;
         while !stop_reader.load(Ordering::Relaxed) {
-            match fs::read(&read_path) {
-                Ok(bytes) => {
-                    let intact =
-                        bytes == old_for_reader.as_bytes() || bytes == new_for_reader.as_bytes();
-                    assert!(intact, "torn read, length {}", bytes.len());
-                    if bytes == new_for_reader.as_bytes() {
-                        saw_new = true;
-                    }
+            if let Ok(bytes) = fs::read(&read_path) {
+                let intact =
+                    bytes == old_for_reader.as_bytes() || bytes == new_for_reader.as_bytes();
+                assert!(intact, "torn read, length {}", bytes.len());
+                if bytes == new_for_reader.as_bytes() {
+                    saw_new = true;
                 }
-                Err(_) => {}
             }
         }
         saw_new

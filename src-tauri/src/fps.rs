@@ -79,11 +79,11 @@ fn watch_with_notify(handle: &AppHandle, path: &Path) -> io::Result<()> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let (sender, receiver) = mpsc::channel::<Result<Event, notify::Error>>();
-    let mut watcher = RecommendedWatcher::new(sender, notify::Config::default())
-        .map_err(|error| io::Error::new(io::ErrorKind::Other, error))?;
+    let mut watcher =
+        RecommendedWatcher::new(sender, notify::Config::default()).map_err(io::Error::other)?;
     watcher
         .watch(parent, RecursiveMode::NonRecursive)
-        .map_err(|error| io::Error::new(io::ErrorKind::Other, error))?;
+        .map_err(io::Error::other)?;
     let _watcher = watcher;
     loop {
         match receiver.recv() {

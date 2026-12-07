@@ -801,7 +801,7 @@ mod tests {
         let mut paths: Vec<_> = fs::read_dir(&fixtures)
             .expect("undo fixtures")
             .map(|entry| entry.unwrap().path())
-            .filter(|path| path.extension().map_or(false, |ext| ext == "json"))
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
             .collect();
         paths.sort();
         assert!(
