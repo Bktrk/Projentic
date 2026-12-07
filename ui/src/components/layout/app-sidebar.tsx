@@ -10,6 +10,16 @@ export type AppNavItem<Id extends string = string> = {
   icon: React.ElementType;
 };
 
+/** Shared nav-row look — also used by the sidebar tree. Do not restyle. */
+export function sidebarNavRowClass(active: boolean) {
+  return cn(
+    "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm",
+    active
+      ? "bg-secondary font-medium text-foreground"
+      : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
+  );
+}
+
 /** Shared left rail — same collapse / overlay / chrome for every app. */
 export function AppSidebar<Id extends string>({
   items,
@@ -17,12 +27,17 @@ export function AppSidebar<Id extends string>({
   onNavigate,
   extras,
   footer,
+  renderItem,
 }: {
   items: AppNavItem<Id>[];
   activeId: Id;
   onNavigate: (id: Id) => void;
   extras?: ReactNode;
   footer: ReactNode;
+  renderItem?: (
+    item: AppNavItem<Id>,
+    ctx: { active: boolean; onNavigate: () => void },
+  ) => ReactNode;
 }) {
   const sidebarOpen = useStore((s) => s.sidebarOpen);
   const setSidebarOpen = useStore((s) => s.setSidebarOpen);
@@ -62,22 +77,20 @@ export function AppSidebar<Id extends string>({
           {items.map((item) => {
             const Icon = item.icon;
             const active = activeId === item.id;
+            const go = () => {
+              onNavigate(item.id);
+              if (typeof window !== "undefined" && window.innerWidth < 768) {
+                setSidebarOpen(false);
+              }
+            };
+            const custom = renderItem?.(item, { active, onNavigate: go });
+            if (custom) return <div key={item.id}>{custom}</div>;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
-                  onNavigate(item.id);
-                  if (typeof window !== "undefined" && window.innerWidth < 768) {
-                    setSidebarOpen(false);
-                  }
-                }}
-                className={cn(
-                  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm",
-                  active
-                    ? "bg-secondary font-medium text-foreground"
-                    : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
-                )}
+                onClick={go}
+                className={sidebarNavRowClass(active)}
               >
                 <Icon className="h-4 w-4 shrink-0 opacity-80" />
                 {item.label}
