@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronDown, Loader2, Plus, SendHorizontal, X } from "lucide-react";
+import { Check, ChevronDown, Loader2, Plus, X } from "lucide-react";
 import { Button, IconButton } from "@/components/ui/button";
 import { PROJECT_MODE_OPTIONS, Segmented } from "@/components/ui/segmented";
 import { DetailPanelBody, DetailPanelHeader } from "@/components/ui/detail-panel";
@@ -20,7 +20,7 @@ import { currentSendContext, useSendAs } from "@/lib/agent-send-mode";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { AgentChecklistCreator } from "./agent-checklist-creator";
-import { ChatDialog, SendMessageDialog } from "./agent-chat-dialogs";
+import { ChatDialog } from "./agent-chat-dialogs";
 import { ConnectBotForm } from "./connect-bot-form";
 
 const NO_ENTRIES: ChatEntry[] = [];
@@ -51,10 +51,12 @@ function BotRow({
   bot,
   selected,
   onPick,
+  draggable = true,
 }: {
   bot: AgentConnectionInfo;
   selected: boolean;
   onPick: () => void;
+  draggable?: boolean;
 }) {
   const disconnect = useAgentConnection((s) => s.disconnect);
   const status = useBotStatus(bot.id);
@@ -95,7 +97,7 @@ function BotRow({
         <button
           type="button"
           onClick={onPick}
-          onPointerDown={(e) => dragBot(e, bot.id)}
+          onPointerDown={draggable ? (e) => dragBot(e, bot.id) : undefined}
           className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
         >
           <span className="flex w-4 shrink-0 justify-center">
@@ -120,6 +122,45 @@ function BotRow({
           {error}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+/** Every connected bot (select one) plus the connect-bot entry. */
+export function BotList({
+  bots,
+  selectedId,
+  onPick,
+  onConnect,
+  draggable = true,
+  className,
+}: {
+  bots: AgentConnectionInfo[];
+  selectedId: string;
+  onPick: (bot: AgentConnectionInfo) => void;
+  onConnect: () => void;
+  draggable?: boolean;
+  className?: string;
+}) {
+  return (
+    <div className={cn("space-y-0.5 p-1.5", className)}>
+      {bots.map((bot) => (
+        <BotRow
+          key={bot.id}
+          bot={bot}
+          selected={bot.id === selectedId}
+          draggable={draggable}
+          onPick={() => onPick(bot)}
+        />
+      ))}
+      <button
+        type="button"
+        onClick={onConnect}
+        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+      >
+        <Plus className="h-3.5 w-3.5" />
+        connect bot
+      </button>
     </div>
   );
 }
@@ -162,27 +203,16 @@ function BotPicker({ bots, selected, onConnect }: { bots: AgentConnectionInfo[];
         inert={!open}
       >
         <div className="min-h-0 overflow-hidden">
-          <div className="space-y-0.5 border-t border-border p-1.5">
-            {bots.map((bot) => (
-              <BotRow
-                key={bot.id}
-                bot={bot}
-                selected={bot.id === selected.id}
-                onPick={() => {
-                  select(bot.id);
-                  setOpen(false);
-                }}
-              />
-            ))}
-            <button
-              type="button"
-              onClick={onConnect}
-              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              connect bot
-            </button>
-          </div>
+          <BotList
+            bots={bots}
+            selectedId={selected.id}
+            className="border-t border-border"
+            onPick={(bot) => {
+              select(bot.id);
+              setOpen(false);
+            }}
+            onConnect={onConnect}
+          />
         </div>
       </div>
     </section>
@@ -261,17 +291,8 @@ const dragBot = (e: React.PointerEvent<HTMLElement>, botId: string) => {
   useBotDrag.getState().begin(botId, { x: e.clientX, y: e.clientY }, e.currentTarget.getBoundingClientRect());
 };
 
-export type BotsPanelDialogs = {
-  sendOpen: boolean;
-  setSendOpen: (open: boolean) => void;
-};
-
-/** Right-panel contents: bot picker, send msg / send job, latest message. */
-export function AgentBotsPanel({ sendOpen, setSendOpen }: BotsPanelDialogs) {
-  const bots = useAgentConnection((s) => s.connections) ?? [];
-  const selected = useSelectedBot();
-  const [chatOpen, setChatOpen] = useState(false);
-  const [connectOpen, setConnectOpen] = useState(false);
+/** Send as, Send job and its result line for one bot. Shared by the docked panel and the full page. */
+export function JobControls({ bot }: { bot: AgentConnectionInfo }) {
   const [sending, setSending] = useState(false);
   const [jobNote, setJobNote] = useState<{ botId: string; ok: boolean; text: string } | null>(null);
   const selectedTaskIds = useStore((s) => s.selectedTaskIds);
@@ -283,11 +304,11 @@ export function AgentBotsPanel({ sendOpen, setSendOpen }: BotsPanelDialogs) {
     selectedTaskIds,
     SESSION_START,
   );
-  const canSend = !!selected && (selectedTaskIds.length > 0 || !!checklist);
+  const canSend = selectedTaskIds.length > 0 || !!checklist;
 
   const sendJob = async () => {
-    if (!selected || sending) return;
-    const note = (ok: boolean, text: string) => setJobNote({ botId: selected.id, ok, text });
+    if (sending) return;
+    const note = (ok: boolean, text: string) => setJobNote({ botId: bot.id, ok, text });
     const { tasks: all, projects } = useStore.getState();
     const project = projects.find((p) => p.id === activeProjectId);
     if (!project?.sourcePath) return note(false, "This project has no md file yet, so there is nothing for the bot to read.");
@@ -300,7 +321,7 @@ export function AgentBotsPanel({ sendOpen, setSendOpen }: BotsPanelDialogs) {
     setSending(true);
     try {
       await agentSendJob({
-        id: selected.id,
+        id: bot.id,
         jobId,
         project: project.sourcePath,
         mode: currentSendContext().mode,
@@ -310,7 +331,7 @@ export function AgentBotsPanel({ sendOpen, setSendOpen }: BotsPanelDialogs) {
           checklist: checklist ? { id: checklist.id, name: checklist.name, items } : null,
         }),
       });
-      note(true, `Job ${jobId} sent to ${selected.name}.`);
+      note(true, `Job ${jobId} sent to ${bot.name}.`);
     } catch (e) {
       note(false, errorText(e));
     } finally {
@@ -318,39 +339,65 @@ export function AgentBotsPanel({ sendOpen, setSendOpen }: BotsPanelDialogs) {
     }
   };
 
-  if (!selected) return null;
+  return (
+    <>
+      <ModeControls />
+      <div className="flex items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          className="flex-1"
+          disabled={!canSend || sending}
+          onClick={() => void sendJob()}
+        >
+          {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+          Send job
+        </Button>
+      </div>
+      {jobNote && jobNote.botId === bot.id ? (
+        <p role={jobNote.ok ? "status" : "alert"} className={cn("text-xs", jobNote.ok ? "text-emerald-500" : "text-destructive")}>
+          {jobNote.text}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** Docked bots panel: bot picker, send job, latest message (opens the chat), checklist creator. */
+export function BotsPanel() {
+  const connections = useAgentConnection((s) => s.connections);
+  const bots = connections ?? [];
+  const selected = useSelectedBot();
+  const [chatOpen, setChatOpen] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
+
+  if (!selected) {
+    return (
+      <>
+        <DetailPanelHeader title="Bots" />
+        <DetailPanelBody className="space-y-3">
+          {connections ? (
+            <>
+              <p className="text-xs text-muted-foreground">
+                Copy the webhook URL and sender key from the routine panel in Grok Bot.
+              </p>
+              <ConnectBotForm defaultName="Org" />
+            </>
+          ) : null}
+        </DetailPanelBody>
+      </>
+    );
+  }
 
   return (
     <>
       <DetailPanelHeader title="Bots" />
       <DetailPanelBody className="space-y-3">
         <BotPicker bots={bots} selected={selected} onConnect={() => setConnectOpen(true)} />
-        <ModeControls />
-        <div className="flex items-center gap-2">
-          <Button type="button" className="flex-1" onClick={() => setSendOpen(true)}>
-            <SendHorizontal className="h-4 w-4" />
-            Send msg
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            className="flex-1"
-            disabled={!canSend || sending}
-            onClick={() => void sendJob()}
-          >
-            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-            Send job
-          </Button>
-        </div>
-        {jobNote && jobNote.botId === selected.id ? (
-          <p role={jobNote.ok ? "status" : "alert"} className={cn("text-xs", jobNote.ok ? "text-emerald-500" : "text-destructive")}>
-            {jobNote.text}
-          </p>
-        ) : null}
+        <JobControls bot={selected} />
         <LatestMessage bot={selected} onOpen={() => setChatOpen(true)} />
         <AgentChecklistCreator />
       </DetailPanelBody>
-      <SendMessageDialog bot={selected} open={sendOpen} onOpenChange={setSendOpen} />
       <ChatDialog bot={selected} open={chatOpen} onOpenChange={setChatOpen} />
       <ConnectBotDialog open={connectOpen} onOpenChange={setConnectOpen} defaultName="" />
     </>

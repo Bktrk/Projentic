@@ -6,6 +6,7 @@ import { EmptyProjectsState } from "@/components/layout/project-switcher";
 import { TaskList } from "@/components/tasks/task-list";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { BottomSheet } from "@/components/ui/sheet";
+import { BotsDock } from "@/components/views/agent-bots-dock";
 import { ResizableRails } from "@/components/ui/resizable-rails";
 import { applyThemeColors, isThemeStreaming } from "@/lib/color";
 import { registerLocalServiceWorker, readTextFile } from "@/lib/local-files";
@@ -360,6 +361,7 @@ export function App() {
                       </>
                     )}
                   </main>
+                  <BotsDock />
                   {showDetail && (
                     <BottomSheet
                       className="z-[70]"

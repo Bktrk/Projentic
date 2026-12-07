@@ -7,11 +7,13 @@ import {
   latestBotEntry,
   relativeTime,
   resolveSelectedId,
-  shouldOpenSendOnTab,
+  isTypingTarget,
+  shouldToggleBotsOnTab,
   shouldStickToBottom,
   type TabContext,
 } from "./agent-chat";
 import type { ChatEntry } from "./agent-connection";
+import { parseStoredOpen } from "./bots-dock";
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -58,20 +60,37 @@ eq(composerKeyAction({ key: "a" }), null, "other keys ignored");
 // Tab guard
 const base: TabContext = {
   key: "Tab",
-  viewActive: true,
-  hasSelectedBot: true,
+  fullViewActive: false,
   typingTarget: false,
   dialogOpen: false,
 };
-assert(shouldOpenSendOnTab(base), "plain Tab opens");
-assert(!shouldOpenSendOnTab({ ...base, viewActive: false }), "other views untouched");
-assert(!shouldOpenSendOnTab({ ...base, hasSelectedBot: false }), "needs a bot");
-assert(!shouldOpenSendOnTab({ ...base, typingTarget: true }), "not while typing");
-assert(!shouldOpenSendOnTab({ ...base, dialogOpen: true }), "not over a dialog");
-assert(!shouldOpenSendOnTab({ ...base, shiftKey: true }), "shift+Tab untouched");
-assert(!shouldOpenSendOnTab({ ...base, ctrlKey: true }), "ctrl+Tab untouched");
-assert(!shouldOpenSendOnTab({ ...base, altKey: true }), "alt+Tab untouched");
-assert(!shouldOpenSendOnTab({ ...base, key: "Enter" }), "only Tab");
+assert(shouldToggleBotsOnTab(base), "plain Tab toggles in any main view");
+assert(!shouldToggleBotsOnTab({ ...base, fullViewActive: true }), "full bots page has no dock");
+assert(!shouldToggleBotsOnTab({ ...base, typingTarget: true }), "not while typing");
+assert(!shouldToggleBotsOnTab({ ...base, dialogOpen: true }), "not over a dialog");
+assert(!shouldToggleBotsOnTab({ ...base, isComposing: true }), "not while composing");
+assert(!shouldToggleBotsOnTab({ ...base, shiftKey: true }), "shift+Tab untouched");
+assert(!shouldToggleBotsOnTab({ ...base, ctrlKey: true }), "ctrl+Tab untouched");
+assert(!shouldToggleBotsOnTab({ ...base, metaKey: true }), "meta+Tab untouched");
+assert(!shouldToggleBotsOnTab({ ...base, altKey: true }), "alt+Tab untouched");
+assert(!shouldToggleBotsOnTab({ ...base, key: "Enter" }), "only Tab");
+
+// typing target: input, textarea, select, contenteditable and the code editor all count
+const el = (tagName: string, extra: Record<string, unknown> = {}) =>
+  ({ tagName, isContentEditable: false, closest: () => null, ...extra }) as unknown as EventTarget;
+assert(isTypingTarget(el("INPUT")), "input is typing");
+assert(isTypingTarget(el("TEXTAREA")), "textarea is typing");
+assert(isTypingTarget(el("SELECT")), "select is typing");
+assert(isTypingTarget(el("DIV", { isContentEditable: true })), "contenteditable is typing");
+assert(isTypingTarget(el("DIV", { closest: () => ({}) })), "code editor is typing");
+assert(!isTypingTarget(el("BUTTON")), "button is not typing");
+assert(!isTypingTarget(null), "no target is not typing");
+
+// dock open state: only "1" is open
+assert(parseStoredOpen("1"), "stored 1 is open");
+assert(!parseStoredOpen("0"), "stored 0 is closed");
+assert(!parseStoredOpen(null), "nothing stored is closed");
+assert(!parseStoredOpen("true"), "junk is closed");
 
 // relative time
 const now = Date.parse("2026-12-07T02:00:00Z");

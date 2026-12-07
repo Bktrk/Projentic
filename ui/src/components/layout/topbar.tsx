@@ -1,9 +1,10 @@
-import { Plus } from "lucide-react";
+import { Bot, Plus } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { useActiveProject, useProjectGroups } from "@/lib/selectors";
 import { Button } from "@/components/ui/button";
 import { AppTopbar } from "@/components/layout/app-topbar";
 import { AgentConnectionLabel } from "@/components/layout/agent-connection-label";
+import { useBotsDock } from "@/lib/bots-dock";
 import type { ViewType } from "@/lib/types";
 
 const TITLES: Record<ViewType, string> = {
@@ -27,10 +28,25 @@ export function Topbar() {
   const createNote = useStore((s) => s.createNote);
   const requestGroupNudge = useStore((s) => s.requestGroupNudge);
   const groups = useProjectGroups(projectId);
+  const botsOpen = useBotsDock((s) => s.open);
+  const toggleBots = useBotsDock((s) => s.toggle);
 
   return (
     <AppTopbar title={TITLES[view] ?? "Outline"} contextName={project?.name}>
       <AgentConnectionLabel />
+      {view !== "agent-jobs" && (
+        <Button
+          variant={botsOpen ? "secondary" : "ghost"}
+          size="icon-sm"
+          className="hidden md:inline-flex"
+          onClick={toggleBots}
+          aria-pressed={botsOpen}
+          aria-label="Bots panel"
+          title="Bots panel (Tab)"
+        >
+          <Bot className="h-4 w-4" />
+        </Button>
+      )}
       {projectId && view === "notes" && (
         <Button size="sm" onClick={() => createNote(projectId)}>
           <Plus className="h-3.5 w-3.5" />

@@ -41,20 +41,19 @@ export function composerKeyAction(e: KeyLike): "send" | null {
 
 export type TabContext = KeyLike & {
   altKey?: boolean;
-  /** The Agent jobs view is the active view. */
-  viewActive: boolean;
-  hasSelectedBot: boolean;
+  /** The full-page bots view is showing; it has no docked panel to toggle. */
+  fullViewActive: boolean;
   /** Focus is in an input, textarea, select, contenteditable or code editor. */
   typingTarget: boolean;
   /** Any dialog is already open. */
   dialogOpen: boolean;
 };
 
-/** Plain Tab, only inside the Agent jobs view with a bot selected and nothing being typed in. */
-export function shouldOpenSendOnTab(c: TabContext): boolean {
+/** Plain Tab toggles the docked bots panel, but never while typing, over a dialog, or on the full page. */
+export function shouldToggleBotsOnTab(c: TabContext): boolean {
   if (c.key !== "Tab") return false;
   if (c.shiftKey || c.ctrlKey || c.metaKey || c.altKey || c.isComposing) return false;
-  return c.viewActive && c.hasSelectedBot && !c.typingTarget && !c.dialogOpen;
+  return !c.fullViewActive && !c.typingTarget && !c.dialogOpen;
 }
 
 export function isTypingTarget(t: EventTarget | null): boolean {

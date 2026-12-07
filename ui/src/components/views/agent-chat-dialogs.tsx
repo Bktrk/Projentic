@@ -32,14 +32,12 @@ function Composer({
   bot,
   rows,
   placeholder,
-  onSent,
   inputRef,
   className,
 }: {
   bot: AgentConnectionInfo;
   rows: number;
   placeholder: string;
-  onSent?: () => void;
   inputRef?: React.RefObject<HTMLTextAreaElement | null>;
   className?: string;
 }) {
@@ -56,7 +54,6 @@ function Composer({
     try {
       await sendMessage(bot.id, body);
       setText("");
-      onSent?.();
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -98,45 +95,6 @@ function Composer({
   );
 }
 
-/** Centered popup with one textfield. */
-export function SendMessageDialog({
-  bot,
-  open,
-  onOpenChange,
-}: {
-  bot: AgentConnectionInfo | null;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const input = useRef<HTMLTextAreaElement>(null);
-  return (
-    <Dialog open={open && !!bot} onOpenChange={onOpenChange}>
-      <DialogContent
-        onOpenAutoFocus={(e) => {
-          e.preventDefault();
-          input.current?.focus();
-        }}
-      >
-        {bot ? (
-          <>
-            <DialogHeader>
-              <DialogTitle>Message {bot.name}</DialogTitle>
-              <DialogDescription>Enter sends, Shift+Enter adds a line, Esc closes.</DialogDescription>
-            </DialogHeader>
-            <Composer
-              bot={bot}
-              rows={4}
-              placeholder="Write a message…"
-              inputRef={input}
-              onSent={() => onOpenChange(false)}
-            />
-          </>
-        ) : null}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 function Bubble({ entry, now }: { entry: ChatEntry; now: number }) {
   const mine = entry.role === "user";
   return (
@@ -154,7 +112,8 @@ function Bubble({ entry, now }: { entry: ChatEntry; now: number }) {
   );
 }
 
-function ChatBody({ bot }: { bot: AgentConnectionInfo }) {
+/** Scrollable history + composer. Two grid rows: used by the chat dialog and the full-page view. */
+export function ChatThread({ bot, autoFocus = false }: { bot: AgentConnectionInfo; autoFocus?: boolean }) {
   const entries = useAgentConnection((s) => s.chats[bot.id]) ?? NO_ENTRIES;
   const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -188,10 +147,6 @@ function ChatBody({ bot }: { bot: AgentConnectionInfo }) {
 
   return (
     <>
-      <DialogHeader>
-        <DialogTitle>{bot.name}</DialogTitle>
-        <DialogDescription>Chat history. Enter sends, Shift+Enter adds a line.</DialogDescription>
-      </DialogHeader>
       <div
         ref={scroller}
         onScroll={onScroll}
@@ -204,7 +159,7 @@ function ChatBody({ bot }: { bot: AgentConnectionInfo }) {
         )}
       </div>
       <Composer bot={bot} rows={2} placeholder="Write a message…" inputRef={composer} />
-      <FocusOnMount target={composer} />
+      {autoFocus ? <FocusOnMount target={composer} /> : null}
     </>
   );
 }
@@ -232,7 +187,15 @@ export function ChatDialog({
         className="h-[min(80vh,42rem)] max-w-2xl grid-rows-[auto_minmax(0,1fr)_auto]"
         onOpenAutoFocus={(e) => e.preventDefault()}
       >
-        {bot ? <ChatBody bot={bot} /> : null}
+        {bot ? (
+          <>
+            <DialogHeader>
+              <DialogTitle>{bot.name}</DialogTitle>
+              <DialogDescription>Chat history. Enter sends, Shift+Enter adds a line.</DialogDescription>
+            </DialogHeader>
+            <ChatThread bot={bot} autoFocus />
+          </>
+        ) : null}
       </DialogContent>
     </Dialog>
   );
