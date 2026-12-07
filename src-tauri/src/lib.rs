@@ -124,7 +124,8 @@ fn emit_merged(handle: &AppHandle, path: &str) {
 }
 
 fn read_merged(path: &str) -> Result<Outline, String> {
-    let source = fs::read_to_string(path).map_err(|error| format!("could not read {path}: {error}"))?;
+    let source =
+        fs::read_to_string(path).map_err(|error| format!("could not read {path}: {error}"))?;
     let mut outline = parse_outline(&source).map_err(|error| error.to_string())?;
     let sidecar = extras_path(Path::new(path));
     if sidecar.is_file() {
@@ -229,7 +230,8 @@ fn save_outline(state: State<'_, AppState>, path: String, outline: Outline) -> R
                     .save(&extras_text)
                     .map_err(|error| error.to_string());
             }
-            return write_atomically(&sidecar, extras_text.as_bytes()).map_err(|error| error.to_string());
+            return write_atomically(&sidecar, extras_text.as_bytes())
+                .map_err(|error| error.to_string());
         }
     }
     write_atomically(Path::new(&path), text.as_bytes()).map_err(|error| error.to_string())?;
@@ -336,13 +338,21 @@ fn paths_from_env(name: &str) -> Option<Vec<String>> {
         .filter(|path| !path.is_empty())
         .map(str::to_string)
         .collect();
-    if paths.is_empty() { None } else { Some(paths) }
+    if paths.is_empty() {
+        None
+    } else {
+        Some(paths)
+    }
 }
 
 #[tauri::command]
 async fn pick_open_files(app: tauri::AppHandle, multiple: bool) -> Result<Vec<String>, String> {
     if let Some(paths) = paths_from_env("BPP_PICK_OPEN") {
-        return Ok(if multiple { paths } else { paths.into_iter().take(1).collect() });
+        return Ok(if multiple {
+            paths
+        } else {
+            paths.into_iter().take(1).collect()
+        });
     }
     use tauri_plugin_dialog::DialogExt;
     let (sender, receiver) = std::sync::mpsc::channel();
@@ -367,7 +377,10 @@ async fn pick_open_files(app: tauri::AppHandle, multiple: bool) -> Result<Vec<St
 }
 
 #[tauri::command]
-async fn pick_save_path(app: tauri::AppHandle, suggested_name: String) -> Result<Option<String>, String> {
+async fn pick_save_path(
+    app: tauri::AppHandle,
+    suggested_name: String,
+) -> Result<Option<String>, String> {
     if let Some(path) = paths_from_env("BPP_PICK_SAVE").and_then(|paths| paths.into_iter().next()) {
         return Ok(Some(path));
     }
@@ -403,7 +416,8 @@ pub fn run() {
         .setup(|app| {
             let directory = workspace::workspace_directory();
             let _ = fs::create_dir_all(directory.join("projects"));
-            if let Ok((watch, receiver)) = DirectoryWatch::start(&directory, WatchConfig::default()) {
+            if let Ok((watch, receiver)) = DirectoryWatch::start(&directory, WatchConfig::default())
+            {
                 for path in workspace::bound_source_paths() {
                     watch.watch_path(&path);
                 }

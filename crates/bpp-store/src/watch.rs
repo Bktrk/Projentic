@@ -395,7 +395,14 @@ impl DirectoryWatch {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_for_thread = Arc::clone(&stop);
         let join = thread::spawn(move || {
-            directory_loop(directory, config, notify_receiver, settled_sender, gate_for_thread, stop_for_thread);
+            directory_loop(
+                directory,
+                config,
+                notify_receiver,
+                settled_sender,
+                gate_for_thread,
+                stop_for_thread,
+            );
         });
         Ok((
             Self {

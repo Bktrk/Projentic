@@ -45,14 +45,22 @@ fn sample_outlines_keep_header_and_group_prose() {
     paths.sort();
     for path in paths {
         let source = fs::read_to_string(&path).unwrap();
-        let parsed = parse_outline(&source).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let parsed =
+            parse_outline(&source).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let written = serialize_outline(&parsed);
         let again = parse_outline(&written).unwrap();
         assert_eq!(again.preamble, parsed.preamble, "{}", path.display());
-        assert_eq!(again.version_note, parsed.version_note, "{}", path.display());
+        assert_eq!(
+            again.version_note,
+            parsed.version_note,
+            "{}",
+            path.display()
+        );
         assert_eq!(again.exported_at, parsed.exported_at, "{}", path.display());
         for group in &parsed.groups {
-            let kept = again.group(&group.id).unwrap_or_else(|| panic!("{} missing {}", path.display(), group.id));
+            let kept = again
+                .group(&group.id)
+                .unwrap_or_else(|| panic!("{} missing {}", path.display(), group.id));
             assert_eq!(kept.body, group.body, "{} {}", path.display(), group.id);
             if !group.body.trim().is_empty() {
                 assert!(
@@ -65,7 +73,13 @@ fn sample_outlines_keep_header_and_group_prose() {
         }
         for task in &parsed.tasks {
             let kept = again.task(&task.id).unwrap();
-            assert_eq!(kept.description, task.description, "{} {}", path.display(), task.id);
+            assert_eq!(
+                kept.description,
+                task.description,
+                "{} {}",
+                path.display(),
+                task.id
+            );
         }
         for note in &parsed.notes {
             let kept = again.notes.iter().find(|item| item.id == note.id).unwrap();

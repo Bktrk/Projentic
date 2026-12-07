@@ -376,7 +376,10 @@ pub fn apply_extras(outline: &mut Outline, extras: &OutlineExtras) {
                 tag.name = name.clone();
             }
         } else if let Some(name) = &extra.name {
-            let color = extra.color.clone().unwrap_or_else(|| color_at(outline.tags.len()));
+            let color = extra
+                .color
+                .clone()
+                .unwrap_or_else(|| color_at(outline.tags.len()));
             outline.tags.push(Tag {
                 id: extra.id.clone(),
                 name: name.clone(),

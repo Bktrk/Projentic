@@ -1,5 +1,7 @@
 use bpp_markdown::{parse_outline, serialize_outline};
-use bpp_model::{apply_extras, color_at, extract_extras, parse_extras, serialize_extras, Outline, Tag};
+use bpp_model::{
+    apply_extras, color_at, extract_extras, parse_extras, serialize_extras, Outline, Tag,
+};
 
 const SOURCE: &str = "# Rusty notes
 
@@ -110,6 +112,9 @@ fn tag_names_and_ids_survive_repeated_saves() {
     assert_eq!(third.notes[0].tag_ids, vec!["tag_cache", "tag_gpu"]);
 
     for tick in heading_ticks(&md3) {
-        assert!(!tick.starts_with("tag_"), "tag id written as a name: {tick}");
+        assert!(
+            !tick.starts_with("tag_"),
+            "tag id written as a name: {tick}"
+        );
     }
 }

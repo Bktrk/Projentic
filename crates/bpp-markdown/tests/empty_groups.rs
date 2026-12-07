@@ -22,7 +22,14 @@ fn empty_groups_stay_groups_through_a_save() {
         .map(|g| (g.id.as_str(), g.parent_id.as_deref()))
         .collect();
     groups.sort();
-    assert_eq!(groups, vec![("g_child", Some("g_full")), ("g_empty", None), ("g_full", None)]);
+    assert_eq!(
+        groups,
+        vec![
+            ("g_child", Some("g_full")),
+            ("g_empty", None),
+            ("g_full", None)
+        ]
+    );
     let tasks: Vec<&str> = first.tasks.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(tasks, vec!["t_one"]);
     let text = serialize_outline(&first);

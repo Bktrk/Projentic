@@ -74,7 +74,10 @@ pub fn start_watch(app: &AppHandle) {
 }
 
 fn watch_with_notify(handle: &AppHandle, path: &Path) -> io::Result<()> {
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let (sender, receiver) = mpsc::channel::<Result<Event, notify::Error>>();
     let mut watcher = RecommendedWatcher::new(sender, notify::Config::default())
         .map_err(|error| io::Error::new(io::ErrorKind::Other, error))?;
