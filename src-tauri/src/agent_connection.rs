@@ -12,11 +12,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use projentic_model::ProjectMode;
 use reqwest::blocking::Client;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use bpp_model::ProjectMode;
 use tauri::{AppHandle, Emitter};
 
 use crate::agent_chat::{self, ChatEntry, ChatRole};
@@ -932,7 +932,8 @@ mod tests {
         let paths = temp_paths("sendfail");
         let (url, handle) = mock_server("500 Internal Server Error");
         save_all(&paths, &[config("c_00000001", "Org", &url, "org.md")]).unwrap();
-        let error = send_message(&paths, "c_00000001", "keep me", "", ProjectMode::Review).unwrap_err();
+        let error =
+            send_message(&paths, "c_00000001", "keep me", "", ProjectMode::Review).unwrap_err();
         handle.join().unwrap();
         assert!(error.contains("not delivered"));
         assert!(!error.contains("secret-key"));

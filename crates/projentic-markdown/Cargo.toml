@@ -1,5 +1,5 @@
 [package]
-name = "bpp-markdown"
+name = "projentic-markdown"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,4 +7,4 @@ authors.workspace = true
 description = "Parse and serialize the bpmanager-outline v2 markdown dialect."
 
 [dependencies]
-bpp-model = { path = "../bpp-model" }
+projentic-model = { path = "../projentic-model" }

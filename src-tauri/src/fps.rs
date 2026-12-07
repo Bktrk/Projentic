@@ -1,4 +1,4 @@
-//! Terminal-toggled FPS overlay flag. `bpp fps on|off|toggle` writes a small
+//! Terminal-toggled FPS overlay flag. `projentic fps on|off|toggle` writes a small
 //! file under the XDG config dir and exits; the running app watches it.
 
 use std::fs;
@@ -8,8 +8,8 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use bpp_store::write_atomically;
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use projentic_store::write_atomically;
 use tauri::{AppHandle, Emitter};
 
 const FLAG_NAME: &str = "fps";
@@ -38,7 +38,7 @@ fn read_enabled(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Handle `bpp fps on|off|toggle`. Prints the new state and returns without
+/// Handle `projentic fps on|off|toggle`. Prints the new state and returns without
 /// starting Tauri.
 pub fn run_cli(mode: Option<&str>) -> Result<(), String> {
     let next = match mode {
@@ -46,7 +46,7 @@ pub fn run_cli(mode: Option<&str>) -> Result<(), String> {
         Some("off") => false,
         Some("toggle") => !enabled(),
         _ => {
-            return Err("usage: bpp fps on|off|toggle".into());
+            return Err("usage: projentic fps on|off|toggle".into());
         }
     };
     write_flag(next)?;

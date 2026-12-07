@@ -6,8 +6,8 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bpp_markdown::parse_outline;
-use bpp_store::{write_atomically, OutlineWatch, WatchConfig};
+use projentic_markdown::parse_outline;
+use projentic_store::{write_atomically, OutlineWatch, WatchConfig};
 
 static DIRECTORY_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -19,7 +19,7 @@ impl TemporaryDirectory {
     fn new() -> Self {
         let ticket = DIRECTORY_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "bpp-store-{}-{}-{ticket}",
+            "projentic-store-{}-{}-{ticket}",
             std::process::id(),
             Instant::now().elapsed().as_nanos()
         ));

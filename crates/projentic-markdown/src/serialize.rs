@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 
-use bpp_model::{KanbanColumn, Outline, Task, TaskStatus};
+use projentic_model::{KanbanColumn, Outline, Task, TaskStatus};
 
 /// Serialize an outline to `bpmanager-outline v2`.
 ///
 /// The writer is deterministic: the same document always produces the same
 /// bytes. A second parse of those bytes equals the document that was written,
-/// aside from [`bpp_model::Outline::flow`], which this dialect does not store.
+/// aside from [`projentic_model::Outline::flow`], which this dialect does not store.
 pub fn serialize_outline(outline: &Outline) -> String {
     let title = {
         let trimmed = outline.project_name.trim();
@@ -67,7 +67,7 @@ pub fn serialize_outline(outline: &Outline) -> String {
         .iter()
         .filter(|group| group.parent_id.is_none())
         .collect();
-    let mut children: HashMap<&str, Vec<&bpp_model::Group>> = HashMap::new();
+    let mut children: HashMap<&str, Vec<&projentic_model::Group>> = HashMap::new();
     for group in &groups {
         if let Some(parent_id) = group.parent_id.as_deref() {
             children.entry(parent_id).or_default().push(group);
@@ -152,10 +152,10 @@ pub fn serialize_outline(outline: &Outline) -> String {
 }
 
 fn render_group(
-    group: &bpp_model::Group,
+    group: &projentic_model::Group,
     depth: usize,
     lines: &mut Vec<String>,
-    children: &HashMap<&str, Vec<&bpp_model::Group>>,
+    children: &HashMap<&str, Vec<&projentic_model::Group>>,
     tasks_by_group: &HashMap<&str, Vec<&Task>>,
     tags_by_id: &HashMap<&str, &str>,
 ) {

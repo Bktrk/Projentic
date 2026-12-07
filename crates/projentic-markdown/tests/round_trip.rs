@@ -1,8 +1,8 @@
 use std::fs;
 use std::path::PathBuf;
 
-use bpp_markdown::{parse_outline, serialize_outline};
-use bpp_model::{
+use projentic_markdown::{parse_outline, serialize_outline};
+use projentic_model::{
     apply_extras, extract_extras, parse_extras, serialize_extras, Checklist, FlowProgram, FlowStep,
     KanbanColumn, ProjectMode, TaskStatus,
 };
@@ -99,7 +99,7 @@ fn sample_outlines_round_trip() {
     paths.sort();
     assert!(
         paths.len() >= 8,
-        "expected bpproj.md and the Data outlines, found {}",
+        "expected projentic.md and the Data outlines, found {}",
         paths.len()
     );
 
@@ -116,10 +116,10 @@ fn sample_outlines_round_trip() {
 }
 
 #[test]
-fn bpproj_keeps_groups_tasks_and_edges() {
-    let source = fs::read_to_string(example_directory().join("bpproj.md")).unwrap();
+fn projentic_example_keeps_groups_tasks_and_edges() {
+    let source = fs::read_to_string(example_directory().join("projentic.md")).unwrap();
     let outline = parse_outline(&source).unwrap();
-    assert_eq!(outline.project_name, "BPP desktop");
+    assert_eq!(outline.project_name, "Projentic desktop");
     assert_eq!(
         outline.exported_at.as_deref(),
         Some("2026-08-30T00:58:33.000Z")
@@ -345,12 +345,18 @@ fn mode_line_round_trips() {
     assert!(parsed.preamble.is_empty());
     let written = serialize_outline(&parsed);
     assert!(written.contains("_Format: bpmanager-outline v2_\n_Mode: build_\n"));
-    assert_eq!(parse_outline(&written).unwrap().mode, Some(ProjectMode::Build));
+    assert_eq!(
+        parse_outline(&written).unwrap().mode,
+        Some(ProjectMode::Build)
+    );
     let mut review = parsed;
     review.mode = Some(ProjectMode::Review);
     let written = serialize_outline(&review);
     assert!(written.contains("_Mode: review_"));
-    assert_eq!(parse_outline(&written).unwrap().mode, Some(ProjectMode::Review));
+    assert_eq!(
+        parse_outline(&written).unwrap().mode,
+        Some(ProjectMode::Review)
+    );
 }
 
 #[test]

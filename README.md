@@ -52,13 +52,13 @@ Install Rust 1.92 or newer with [rustup](https://rustup.rs) and Node 22 (it prov
 
 ```bash
 cd ui && npm install && npm run build && cd ..
-cargo run -p bpp
+cargo run -p projentic
 ```
 
 If the window is blank (common in VMs), turn off WebKit's GPU path:
 
 ```bash
-WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND=x11 cargo run -p bpp
+WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND=x11 cargo run -p projentic
 ```
 
 The app opens the sample projects in `examples/`.
@@ -67,20 +67,20 @@ The app opens the sample projects in `examples/`.
 
 | Variable | Meaning |
 | --- | --- |
-| `BPP_EXAMPLES` | Directory of `.md` outlines to load |
-| `BPP_WORKSPACE` | Directory where project files and `bpp-workspace.json` are written |
+| `PROJENTIC_EXAMPLES` | Directory of `.md` outlines to load |
+| `PROJENTIC_WORKSPACE` | Directory where project files and `projentic-workspace.json` are written |
 
 ## Project layout
 
 | Path | Job |
 | --- | --- |
-| `crates/bpp-model` | Groups, tasks, notes, edges, checklists and graph pins |
-| `crates/bpp-markdown` | Parse and serialize the `bpmanager-outline v2` markdown format |
-| `crates/bpp-store` | Atomic writes and the settled file watcher |
+| `crates/projentic-model` | Groups, tasks, notes, edges, checklists and graph pins |
+| `crates/projentic-markdown` | Parse and serialize the `bpmanager-outline v2` markdown format |
+| `crates/projentic-store` | Atomic writes and the settled file watcher |
 | `src-tauri` | Tauri shell: workspace loading and saving, file chooser, refresh events |
 | `ui` | React and TypeScript interface |
 
-Due dates, graph pins, force settings, custom checklists and colors are stored next to the markdown file in `name.md.bpp.json`. Settings, the project list and stories live in `bpp-workspace.json` in the workspace directory.
+Due dates, graph pins, force settings, custom checklists and colors are stored next to the markdown file in `name.md.projentic.json`. Settings, the project list and stories live in `projentic-workspace.json` in the workspace directory. If those files are missing, the app still reads the old `name.md.bpp.json` and `bpp-workspace.json` names (and copies them to the new names). The `BPP_EXAMPLES` and `BPP_WORKSPACE` environment variables still work as fallbacks.
 
 Agents writing these files should follow [AGENTS.md](AGENTS.md).
 
@@ -89,9 +89,9 @@ Agents writing these files should follow [AGENTS.md](AGENTS.md).
 While the app is running, another terminal can show or hide a tiny graph FPS readout. Each command writes `~/.config/projentic/fps` and exits immediately:
 
 ```bash
-cargo run -p bpp -- fps on
-cargo run -p bpp -- fps off
-cargo run -p bpp -- fps toggle
+cargo run -p projentic -- fps on
+cargo run -p projentic -- fps off
+cargo run -p projentic -- fps toggle
 ```
 
 ## Tests

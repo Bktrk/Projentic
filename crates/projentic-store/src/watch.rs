@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use bpp_markdown::parse_outline;
-use bpp_model::{parse_extras, Outline, OutlineExtras};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use projentic_markdown::parse_outline;
+use projentic_model::{is_extras_file_name, parse_extras, Outline, OutlineExtras};
 
 use crate::atomic::{parent_directory, write_atomically};
 
@@ -41,7 +41,7 @@ pub struct SettledOutline {
     pub source: String,
 }
 
-/// A parseable sidecar (`*.bpp.json`) whose bytes stopped changing.
+/// A parseable sidecar (`*.projentic.json`, or the older `*.bpp.json`) whose bytes stopped changing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettledExtras {
     pub path: PathBuf,
@@ -555,7 +555,10 @@ fn is_workspace_file(path: &Path) -> bool {
 }
 
 fn is_workspace_name(name: &str) -> bool {
-    name == "bpp-workspace.json" || name.ends_with(".md") || name.ends_with(".bpp.json")
+    name == "projentic-workspace.json"
+        || name == "bpp-workspace.json"
+        || name.ends_with(".md")
+        || is_extras_file_name(name)
 }
 
 fn acceptable(path: &Path, bytes: &[u8]) -> bool {
@@ -565,10 +568,10 @@ fn acceptable(path: &Path, bytes: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
     };
-    if name.ends_with(".bpp.json") {
+    if is_extras_file_name(name) {
         return parse_extras(text).is_ok();
     }
-    if name == "bpp-workspace.json" {
+    if name == "projentic-workspace.json" || name == "bpp-workspace.json" {
         return !text.trim().is_empty();
     }
     if name.ends_with(".md") {

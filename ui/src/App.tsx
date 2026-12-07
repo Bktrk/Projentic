@@ -270,12 +270,12 @@ export function App() {
       setStoriesOpen(false);
     };
     const onPop = () => setStoriesOpen(window.location.pathname.startsWith("/stories"));
-    window.addEventListener("bpp-open-stories", open);
-    window.addEventListener("bpp-close-stories", close);
+    window.addEventListener("projentic-open-stories", open);
+    window.addEventListener("projentic-close-stories", close);
     window.addEventListener("popstate", onPop);
     return () => {
-      window.removeEventListener("bpp-open-stories", open);
-      window.removeEventListener("bpp-close-stories", close);
+      window.removeEventListener("projentic-open-stories", open);
+      window.removeEventListener("projentic-close-stories", close);
       window.removeEventListener("popstate", onPop);
     };
   }, []);

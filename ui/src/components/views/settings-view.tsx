@@ -154,7 +154,7 @@ export function SettingsView() {
             onClick={(e) => {
               e.preventDefault();
               setStoriesView("settings");
-              const open = new CustomEvent("bpp-open-stories", { cancelable: true });
+              const open = new CustomEvent("projentic-open-stories", { cancelable: true });
               if (!window.dispatchEvent(open)) return;
               window.location.assign("/stories");
             }}

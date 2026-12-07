@@ -1,5 +1,5 @@
 [package]
-name = "bpp-store"
+name = "projentic-store"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,6 +7,6 @@ authors.workspace = true
 description = "Atomic outline writes and a settle-then-parse file watcher."
 
 [dependencies]
-bpp-markdown = { path = "../bpp-markdown" }
-bpp-model = { path = "../bpp-model" }
+projentic-markdown = { path = "../projentic-markdown" }
+projentic-model = { path = "../projentic-model" }
 notify = "6.1"

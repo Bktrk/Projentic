@@ -1,4 +1,4 @@
-//! Domain types for a BPP outline.
+//! Domain types for a Projentic outline.
 //!
 //! The markdown file is the source of truth for groups, tasks, notes, and
 //! edges. Appearance and window state stay out of the outline.
@@ -200,7 +200,7 @@ impl Default for GraphPreferences {
     }
 }
 
-/// Fields the outline dialect does not carry. Written to `name.md.bpp.json`
+/// Fields the outline dialect does not carry. Written to `name.md.projentic.json`
 /// next to the markdown file. It never repeats task names or descriptions.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -512,22 +512,101 @@ pub fn serialize_extras(extras: &OutlineExtras) -> String {
     serde_json::to_string_pretty(extras).unwrap_or_else(|_| "{}".to_string()) + "\n"
 }
 
-/// `notes.md` → `notes.md.bpp.json` in the same directory.
-pub fn extras_path(outline_path: &std::path::Path) -> std::path::PathBuf {
+pub const EXTRAS_SUFFIX: &str = ".projentic.json";
+/// Previous sidecar name. Still read when the new file is missing.
+pub const LEGACY_EXTRAS_SUFFIX: &str = ".bpp.json";
+
+fn extras_path_with(outline_path: &std::path::Path, suffix: &str) -> std::path::PathBuf {
     let mut name = outline_path
         .file_name()
         .map(|value| value.to_os_string())
         .unwrap_or_default();
-    name.push(".bpp.json");
+    name.push(suffix);
     match outline_path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join(name),
         _ => std::path::PathBuf::from(name),
     }
 }
 
+/// `notes.md` → `notes.md.projentic.json` in the same directory. Use this when writing.
+pub fn extras_path(outline_path: &std::path::Path) -> std::path::PathBuf {
+    extras_path_with(outline_path, EXTRAS_SUFFIX)
+}
+
+pub fn legacy_extras_path(outline_path: &std::path::Path) -> std::path::PathBuf {
+    extras_path_with(outline_path, LEGACY_EXTRAS_SUFFIX)
+}
+
+/// Prefer the new sidecar. If it is missing and the old `.bpp.json` exists, copy
+/// that file over once and return the new path; if the copy fails, return the old path.
+pub fn resolve_extras_path(outline_path: &std::path::Path) -> std::path::PathBuf {
+    let neu = extras_path(outline_path);
+    if neu.is_file() {
+        return neu;
+    }
+    let old = legacy_extras_path(outline_path);
+    if old.is_file() {
+        if let Some(parent) = neu.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if std::fs::copy(&old, &neu).is_ok() && neu.is_file() {
+            return neu;
+        }
+        return old;
+    }
+    neu
+}
+
+/// True if this is a sidecar we should watch (new or legacy name).
+pub fn is_extras_file_name(name: &str) -> bool {
+    name.ends_with(EXTRAS_SUFFIX) || name.ends_with(LEGACY_EXTRAS_SUFFIX)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extras_path_uses_the_new_suffix() {
+        let path = extras_path(std::path::Path::new("notes.md"));
+        assert!(path.to_string_lossy().ends_with("notes.md.projentic.json"));
+        assert_eq!(
+            legacy_extras_path(std::path::Path::new("notes.md")).to_string_lossy(),
+            "notes.md.bpp.json"
+        );
+        assert!(is_extras_file_name("notes.md.projentic.json"));
+        assert!(is_extras_file_name("notes.md.bpp.json"));
+        assert!(!is_extras_file_name("notes.md"));
+    }
+
+    #[test]
+    fn resolve_extras_path_copies_the_legacy_sidecar() {
+        let dir = std::env::temp_dir().join(format!(
+            "projentic-extras-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let md = dir.join("plan.md");
+        let old = legacy_extras_path(&md);
+        std::fs::write(&old, "{\"tasks\":[]}\n").unwrap();
+        let resolved = resolve_extras_path(&md);
+        assert_eq!(resolved, extras_path(&md));
+        assert_eq!(
+            std::fs::read_to_string(&resolved).unwrap().trim(),
+            "{\"tasks\":[]}"
+        );
+        // A second resolve keeps the new file, even if we leave the old one.
+        std::fs::write(&old, "{\"tasks\":[]}\n").unwrap();
+        assert_eq!(resolve_extras_path(&md), extras_path(&md));
+        assert!(std::fs::read_to_string(extras_path(&md))
+            .unwrap()
+            .contains("tasks"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn extras_ignore_legacy_pomodoro_fields() {

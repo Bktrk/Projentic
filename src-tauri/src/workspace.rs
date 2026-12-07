@@ -7,19 +7,27 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use bpp_markdown::{parse_outline, serialize_outline};
-use bpp_model::{
-    apply_extras, extract_extras, extras_path, parse_extras, serialize_extras, Checklist,
-    ColorOffset, GraphPreferences, Group, KanbanColumn, Note, Outline, ProjectMode, Tag, Task,
-    TaskStatus,
+use projentic_markdown::{parse_outline, serialize_outline};
+use projentic_model::{
+    apply_extras, extract_extras, extras_path, parse_extras, resolve_extras_path, serialize_extras,
+    Checklist, ColorOffset, GraphPreferences, Group, KanbanColumn, Note, Outline, ProjectMode, Tag,
+    Task, TaskStatus,
 };
-use bpp_store::write_atomically;
+use projentic_store::write_atomically;
 use serde_json::{json, Map, Value};
 
 use crate::examples_directory;
 
+/// Prefer the new name, then the old `BPP_*` name, so existing shells keep working.
+pub(crate) fn env_or_legacy(new: &str, legacy: &str) -> Result<String, std::env::VarError> {
+    std::env::var(new).or_else(|_| std::env::var(legacy))
+}
+
+pub const WORKSPACE_FILE_NAME: &str = "projentic-workspace.json";
+pub const LEGACY_WORKSPACE_FILE_NAME: &str = "bpp-workspace.json";
+
 pub fn workspace_directory() -> PathBuf {
-    if let Ok(value) = std::env::var("BPP_WORKSPACE") {
+    if let Ok(value) = env_or_legacy("PROJENTIC_WORKSPACE", "BPP_WORKSPACE") {
         let path = PathBuf::from(value);
         if path.is_dir() || fs::create_dir_all(&path).is_ok() {
             return path;
@@ -38,7 +46,19 @@ pub fn workspace_directory() -> PathBuf {
 }
 
 fn workspace_file() -> PathBuf {
-    workspace_directory().join("bpp-workspace.json")
+    let dir = workspace_directory();
+    let neu = dir.join(WORKSPACE_FILE_NAME);
+    if neu.is_file() {
+        return neu;
+    }
+    let old = dir.join(LEGACY_WORKSPACE_FILE_NAME);
+    if old.is_file() {
+        if std::fs::copy(&old, &neu).is_ok() && neu.is_file() {
+            return neu;
+        }
+        return old;
+    }
+    neu
 }
 
 pub fn load_workspace_payload() -> Result<Option<String>, String> {
@@ -75,7 +95,7 @@ pub fn load_workspace_payload() -> Result<Option<String>, String> {
         }
         let source = fs::read_to_string(path).map_err(|error| error.to_string())?;
         let mut outline = parse_outline(&source).map_err(|error| error.to_string())?;
-        let sidecar = extras_path(Path::new(path));
+        let sidecar = resolve_extras_path(Path::new(path));
         if sidecar.is_file() {
             if let Ok(extra_text) = fs::read_to_string(&sidecar) {
                 if let Ok(extras) = parse_extras(&extra_text) {
@@ -707,8 +727,9 @@ mod tests {
     fn with_workspace<T>(dir: &std::path::Path, body: impl FnOnce() -> T) -> T {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _guard = LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
-        std::env::set_var("BPP_WORKSPACE", dir);
+        std::env::set_var("PROJENTIC_WORKSPACE", dir);
         let result = body();
+        std::env::remove_var("PROJENTIC_WORKSPACE");
         std::env::remove_var("BPP_WORKSPACE");
         result
     }
@@ -716,7 +737,7 @@ mod tests {
     #[test]
     fn workspace_round_trip_rebuilds_outline_from_markdown_and_sidecar() {
         let dir = std::env::temp_dir().join(format!(
-            "bpp-ws-{}-{}",
+            "projentic-ws-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -788,7 +809,7 @@ mod tests {
         // The sidecar lists rows in store order and a reload puts them in md
         // order; compare it by id. The md itself must match byte for byte.
         for (file, text) in out.iter_mut() {
-            if file.ends_with(".bpp.json") {
+            if file.ends_with(".projentic.json") || file.ends_with(".bpp.json") {
                 let mut value: Value = serde_json::from_str(text).unwrap();
                 if let Some(object) = value.as_object_mut() {
                     for rows in object.values_mut().filter_map(Value::as_array_mut) {
@@ -802,11 +823,11 @@ mod tests {
     }
 
     /// Workspace payloads the UI undo test dumps after undo/redo (npm test with
-    /// BPP_UNDO_FIXTURE_DIR). Saving them through the real Rust path, loading,
+    /// PROJENTIC_UNDO_FIXTURE_DIR). Saving them through the real Rust path, loading,
     /// and saving again must keep every id and every byte of md + sidecar.
     #[test]
     fn undo_states_survive_save_and_reload_byte_stable() {
-        let fixtures = std::env::var("BPP_UNDO_FIXTURE_DIR")
+        let fixtures = env_or_legacy("PROJENTIC_UNDO_FIXTURE_DIR", "BPP_UNDO_FIXTURE_DIR")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|_| {
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/undo")
@@ -831,7 +852,7 @@ mod tests {
             }
             let input = payload["state"].clone();
             let dir = std::env::temp_dir().join(format!(
-                "bpp-undo-{}-{}",
+                "projentic-undo-{}-{}",
                 std::process::id(),
                 path.file_stem().unwrap().to_string_lossy()
             ));
@@ -893,7 +914,7 @@ mod tests {
     #[test]
     fn workspace_loads_legacy_pomodoro_fields() {
         let dir = std::env::temp_dir().join(format!(
-            "bpp-ws-pomo-{}-{}",
+            "projentic-ws-pomo-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1001,7 +1022,7 @@ mod tests {
             }
         });
         let dir = std::env::temp_dir().join(format!(
-            "bpp-tri-{}-{}",
+            "projentic-tri-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1053,7 +1074,7 @@ mod tests {
     #[test]
     fn unchanged_workspace_files_are_not_rewritten() {
         let dir = std::env::temp_dir().join(format!(
-            "bpp-skip-{}-{}",
+            "projentic-skip-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

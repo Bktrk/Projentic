@@ -1,6 +1,6 @@
 # Agent guide: Projentic outlines
 
-Each project is one `bpmanager-outline v2` markdown file. The app reloads only after a finished, parseable write. Real files are in `examples/`. The parser and writer are `crates/bpp-markdown/src/parse.rs` and `serialize.rs`.
+Each project is one `bpmanager-outline v2` markdown file. The app reloads only after a finished, parseable write. Real files are in `examples/`. The parser and writer are `crates/projentic-markdown/src/parse.rs` and `serialize.rs`.
 
 ## Header
 
@@ -65,7 +65,7 @@ Ids use `(g_|t_|tag_|n_)[a-z0-9]+`, are unique in the file, and must stay stable
 
 ## Sidecar and writes
 
-The app owns `name.md.bpp.json` (due dates, graph pins, colors, checklists, settings). Do not write it, except you may set `tags[].name` for a tag that never appears as a heading name (for example a tag only linked from a note).
+The app owns `name.md.projentic.json` (due dates, graph pins, colors, checklists, settings). Do not write it, except you may set `tags[].name` for a tag that never appears as a heading name (for example a tag only linked from a note).
 
 Write the markdown atomically: write a temp file in the same directory, then rename it over the target, so the watcher refreshes once on the finished file.
 

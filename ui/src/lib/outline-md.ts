@@ -1,5 +1,5 @@
 /**
- * KNOWLEDGEMD outline dialect (bpp-desktop-conversion Markdown walk).
+ * KNOWLEDGEMD outline dialect (projentic-desktop-conversion Markdown walk).
  * Notes stay in markdown-io.ts — this module is outlines only.
  *
  * Write:

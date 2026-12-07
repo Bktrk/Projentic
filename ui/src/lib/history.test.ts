@@ -90,7 +90,9 @@ function check<T>(
 }
 
 // Optional: dump workspace payloads for the Rust save round-trip test (cargo test).
-const fixtureDir: string | undefined = (globalThis as any).process?.env?.BPP_UNDO_FIXTURE_DIR;
+const fixtureDir: string | undefined =
+  (globalThis as any).process?.env?.PROJENTIC_UNDO_FIXTURE_DIR ??
+  (globalThis as any).process?.env?.BPP_UNDO_FIXTURE_DIR;
 const nodeFs = "node:fs";
 const fs: any = fixtureDir ? await import(nodeFs) : null;
 function writeFixture(name: string) {

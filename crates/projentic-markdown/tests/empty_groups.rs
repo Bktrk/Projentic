@@ -1,4 +1,4 @@
-use bpp_markdown::{parse_outline, serialize_outline};
+use projentic_markdown::{parse_outline, serialize_outline};
 
 const SOURCE: &str = "# Groups
 

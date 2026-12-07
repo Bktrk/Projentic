@@ -1,9 +1,9 @@
-# BPP desktop
+# Projentic desktop
 
 _Exported: 2026-08-30T00:58:33.000Z_
 _Format: bpmanager-outline v2_
 
-Live app is BPP\\rust_tao. Ignore webapp_version. Ignore rbpp. This replaces bpp-desktop-conversion.md.
+Live app is Projentic. Ignore webapp_version. This replaces projentic-desktop-conversion.md.
 
 ## Keep `g_bpkeep`
 

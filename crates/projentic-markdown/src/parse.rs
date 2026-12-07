@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-use bpp_model::{
+use projentic_model::{
     color_at, Group, KanbanColumn, Note, Outline, ProjectMode, Tag, Task, TaskStatus,
 };
 
@@ -344,7 +344,7 @@ pub fn parse_outline(text: &str) -> Result<Outline, OutlineParseError> {
         notes: builder.notes,
         flow: None,
         checklists: Vec::new(),
-        graph: bpp_model::GraphPreferences::default(),
+        graph: projentic_model::GraphPreferences::default(),
     })
 }
 

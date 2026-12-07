@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/bpp-model",
-    "crates/bpp-markdown",
-    "crates/bpp-store",
+    "crates/projentic-model",
+    "crates/projentic-markdown",
+    "crates/projentic-store",
     "src-tauri",
 ]
 

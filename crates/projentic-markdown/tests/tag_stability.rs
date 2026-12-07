@@ -1,5 +1,5 @@
-use bpp_markdown::{parse_outline, serialize_outline};
-use bpp_model::{
+use projentic_markdown::{parse_outline, serialize_outline};
+use projentic_model::{
     apply_extras, color_at, extract_extras, parse_extras, serialize_extras, Outline, Tag,
 };
 
