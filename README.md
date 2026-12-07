@@ -82,6 +82,8 @@ The app opens the sample projects in `examples/`.
 
 Due dates, graph pins, force settings, custom checklists and colors are stored next to the markdown file in `name.md.bpp.json`. Settings, the project list and stories live in `bpp-workspace.json` in the workspace directory.
 
+Agents writing these files should follow [AGENTS.md](AGENTS.md).
+
 ## Dev: FPS overlay
 
 While the app is running, another terminal can show or hide a tiny graph FPS readout. Each command writes `~/.config/projentic/fps` and exits immediately:
