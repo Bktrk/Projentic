@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, useEffect, useCallback, useLayoutEffect, useId, type ReactNode } from "react";
 import { useStore } from "@/lib/store";
 import { untracked } from "@/lib/history";
+import { registerDropResolver } from "@/lib/bot-drag-store";
 import { useLayerTasks, useLayerGroups, useOnLayerProjects } from "@/lib/selectors";
 import type { Task, TaskGroup } from "@/lib/types";
 import { groupColor, projectColor } from "@/lib/types";
@@ -2899,6 +2900,33 @@ export function GraphView({ active = true }: { active?: boolean }) {
       y: (clientY - rect.top - panRef.current.y) / s,
     };
   };
+
+  /** Bot-card drops: the task node under the pointer, from the same hit index the clicks use. */
+  useEffect(() => {
+    if (!active) return;
+    return registerDropResolver((clientX, clientY) => {
+      const el = containerRef.current;
+      if (!el || useSvgRenderer) return null;
+      const box = el.getBoundingClientRect();
+      if (clientX < box.left || clientX > box.right || clientY < box.top || clientY > box.bottom) return null;
+      refreshContainerRect();
+      const world = clientToWorld(clientX, clientY);
+      const hit = rendererRef.current?.hitTest(world.x, world.y) ?? null;
+      const n = hit?.kind === "node" ? nodeByIdRef.current.get(hit.id) : null;
+      if (!n?.task) return null;
+      const p = bodiesRef.current.get(n.id) ?? n;
+      const s = scaleRef.current || 1;
+      return {
+        taskId: n.task.id,
+        rect: {
+          x: box.left + panRef.current.x + (p.x - NODE_W / 2) * s,
+          y: box.top + panRef.current.y + (p.y - NODE_H / 2) * s,
+          w: NODE_W * s,
+          h: NODE_H * s,
+        },
+      };
+    });
+  }, [active, useSvgRenderer]);
 
   const applyMarqueeHits = () => {
     const m = marqueeRef.current;

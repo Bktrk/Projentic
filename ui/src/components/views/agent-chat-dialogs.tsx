@@ -11,11 +11,17 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { composerKeyAction, relativeTime, shouldStickToBottom } from "@/lib/agent-chat";
 import {
+  agentSendJob,
   errorText,
   useAgentConnection,
   type AgentConnectionInfo,
   type ChatEntry,
 } from "@/lib/agent-connection";
+import { SESSION_START, dropToJob } from "@/lib/agent-job";
+import { effectiveMode } from "@/lib/agent-mode";
+import { useSendAs } from "@/lib/agent-send-mode";
+import { useBotDrag } from "@/lib/bot-drag-store";
+import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 const NO_ENTRIES: ChatEntry[] = [];
@@ -226,6 +232,82 @@ export function ChatDialog({
         onOpenAutoFocus={(e) => e.preventDefault()}
       >
         {bot ? <ChatBody bot={bot} /> : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Opens when a bot card is dropped on a task: send that task as a job, or prepare it first. */
+export function BotDropDialog() {
+  const drop = useBotDrag((s) => s.drop);
+  const clear = useBotDrag((s) => s.clearDrop);
+  const bot = useAgentConnection((s) => (s.connections ?? []).find((c) => c.id === drop?.botId)) ?? null;
+  const task = useStore((s) => s.tasks.find((t) => t.id === drop?.taskId)) ?? null;
+  const select = useAgentConnection((s) => s.select);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const close = () => {
+    clear();
+    setError(null);
+  };
+  const send = async () => {
+    if (!bot || !task || busy) return;
+    const s = useStore.getState();
+    const project = s.projects.find((p) => p.id === task.projectId);
+    const job = dropToJob({
+      task,
+      tasks: s.tasks,
+      project,
+      mode: effectiveMode(project?.markdownMode, useSendAs.getState().sendAs),
+      checklists: s.customChecklists ?? [],
+      sinceISO: SESSION_START,
+    });
+    if (!job.ok) return setError(job.error);
+    setBusy(true);
+    try {
+      await agentSendJob({ id: bot.id, ...job.payload });
+      close();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const prepare = () => {
+    if (!bot || !task) return;
+    select(bot.id);
+    useStore.getState().selectTasks([task.id]);
+    close();
+  };
+
+  return (
+    <Dialog open={!!bot && !!task} onOpenChange={(o) => (o ? undefined : close())}>
+      <DialogContent>
+        {bot && task ? (
+          <>
+            <DialogHeader>
+              <DialogTitle className="break-words">
+                {bot.name} → {task.name}
+              </DialogTitle>
+              <DialogDescription>Send this task as a job, or prepare it further first.</DialogDescription>
+            </DialogHeader>
+            {error ? (
+              <p role="alert" className="text-xs text-destructive">
+                {error}
+              </p>
+            ) : null}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={prepare} disabled={busy}>
+                Prepare further
+              </Button>
+              <Button type="button" onClick={() => void send()} disabled={busy}>
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <SendHorizontal className="h-4 w-4" />}
+                Send
+              </Button>
+            </div>
+          </>
+        ) : null}
       </DialogContent>
     </Dialog>
   );

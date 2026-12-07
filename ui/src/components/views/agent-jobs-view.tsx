@@ -5,6 +5,8 @@ import { isTypingTarget, shouldOpenSendOnTab } from "@/lib/agent-chat";
 import { startAgentLiveUpdates, useAgentConnection, useSelectedBot } from "@/lib/agent-connection";
 import { graphEaseDt, graphEaseK } from "@/lib/graph-ease";
 import { AgentBotsPanel } from "./agent-bots-panel";
+import { BotDropDialog } from "./agent-chat-dialogs";
+import { BotDragLayer } from "./bot-drag-layer";
 import { GraphView } from "./graph-view";
 import { KanbanView } from "./kanban-view";
 import { ConnectAgentPanel } from "./connect-bot-form";
@@ -190,6 +192,8 @@ export function AgentJobsView() {
       <DetailPanel>
         <AgentBotsPanel sendOpen={sendOpen} setSendOpen={setSendOpen} />
       </DetailPanel>
+      <BotDragLayer />
+      <BotDropDialog />
     </div>
   );
 }

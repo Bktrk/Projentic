@@ -1,7 +1,7 @@
 /**
  * Agent job text + checklist pick tests. Run with `npm test` from ui/.
  */
-import { buildJobInstruction, newJobId, pickSessionChecklist } from "./agent-job";
+import { buildJobInstruction, dropToJob, newJobId, pickSessionChecklist } from "./agent-job";
 
 function eq<T>(a: T, b: T, msg: string) {
   if (a !== b) throw new Error(`${msg}: ${String(a)} vs ${String(b)}`);
@@ -56,5 +56,47 @@ eq(pickSessionChecklist(lists, "p", [], since)?.id, "new", "latest when nothing 
 eq(pickSessionChecklist(lists, "p", ["t_a"], since)?.id, "mid", "latest touching selection");
 eq(pickSessionChecklist(lists, "p", ["t_q"], since), null, "none touching selection");
 eq(pickSessionChecklist(lists, "q", [], "2027-01-01T00:00:00Z"), null, "nothing since start");
+
+// drop -> job: same text Send job builds with only that task selected
+const all = [t("t_a", "Alpha"), t("t_b", "Beta"), t("t_z", "Zed")];
+const proj = { id: "p", sourcePath: "/p/project.md" };
+const dropTask = { id: "t_b", name: "Beta", projectId: "p" };
+const plain = dropToJob({ task: dropTask, tasks: all, project: proj, mode: "build", checklists: lists, sinceISO: since, jobId: "j_1" });
+eq(plain.ok, true, "drop ok");
+if (plain.ok) {
+  eq(plain.payload.jobId, "j_1", "drop job id");
+  eq(plain.payload.project, "/p/project.md", "drop project path");
+  eq(plain.payload.mode, "build", "drop passes the mode through");
+  eq(
+    plain.payload.instruction,
+    buildJobInstruction({ mdPath: "/p/project.md", tasks: [dropTask] }),
+    "drop instruction equals Send job with that one task",
+  );
+}
+const withList = dropToJob({
+  task: { id: "t_a", name: "Alpha", projectId: "p" },
+  tasks: all,
+  project: proj,
+  mode: "review",
+  checklists: lists,
+  sinceISO: since,
+});
+if (!withList.ok) throw new Error("drop with checklist failed");
+eq(
+  withList.payload.instruction,
+  buildJobInstruction({
+    mdPath: "/p/project.md",
+    tasks: [t("t_a", "Alpha")],
+    checklist: { id: "mid", name: "mid", items: [t("t_a", "Alpha")] },
+  }),
+  "drop picks the session checklist touching the task, like Send job",
+);
+eq(withList.payload.mode, "review", "drop review mode");
+eq(/^j_[0-9a-f]{8}$/.test(withList.payload.jobId), true, "drop mints a job id");
+const noFile = dropToJob({ task: dropTask, tasks: all, project: { id: "p", sourcePath: null }, mode: "review", checklists: [], sinceISO: since });
+eq(noFile.ok, false, "no md file is refused");
+const wrongProject = dropToJob({ task: { ...dropTask, projectId: "q" }, tasks: all, project: proj, mode: "review", checklists: [], sinceISO: since });
+eq(wrongProject.ok, false, "task from another project is refused");
+eq(dropToJob({ task: dropTask, tasks: all, project: undefined, mode: "review", checklists: [], sinceISO: since }).ok, false, "no project is refused");
 
 console.log("agent-job tests passed");

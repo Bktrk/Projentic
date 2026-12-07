@@ -13,8 +13,9 @@ import {
   type AgentConnectionInfo,
   type ChatEntry,
 } from "@/lib/agent-connection";
-import { buildJobInstruction, newJobId, pickSessionChecklist } from "@/lib/agent-job";
-import { sendAsLine, type SendAs } from "@/lib/agent-mode";
+import { SESSION_START, buildJobInstruction, newJobId, pickSessionChecklist } from "@/lib/agent-job";
+import { useBotDrag } from "@/lib/bot-drag-store";
+import type { SendAs } from "@/lib/agent-mode";
 import { currentSendContext, useSendAs } from "@/lib/agent-send-mode";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -23,8 +24,6 @@ import { ChatDialog, SendMessageDialog } from "./agent-chat-dialogs";
 import { ConnectBotForm } from "./connect-bot-form";
 
 const NO_ENTRIES: ChatEntry[] = [];
-/** Checklists created after the page loaded count as "this session". */
-const SESSION_START = new Date(performance.timeOrigin).toISOString();
 
 const STATUS_STYLE: Record<BotStatus, { dot: string; text: string }> = {
   idle: { dot: "bg-muted-foreground/50", text: "text-muted-foreground" },
@@ -96,6 +95,7 @@ function BotRow({
         <button
           type="button"
           onClick={onPick}
+          onPointerDown={(e) => dragBot(e, bot.id)}
           className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
         >
           <span className="flex w-4 shrink-0 justify-center">
@@ -136,6 +136,7 @@ function BotPicker({ bots, selected, onConnect }: { bots: AgentConnectionInfo[];
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
+        onPointerDown={(e) => dragBot(e, selected.id)}
         className="flex w-full items-start gap-2 rounded-xl px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
       >
         <span className="min-w-0 flex-1">
@@ -249,16 +250,16 @@ const SEND_AS = [{ value: "project", label: "Project" }, ...PROJECT_MODE_OPTIONS
 
 /** Per-send override (not saved). Project mode is set at create time and in Settings. */
 function ModeControls() {
-  const projectMode = useStore((s) => s.projects.find((p) => p.id === s.activeProjectId)?.markdownMode) ?? "review";
   const sendAs = useSendAs((s) => s.sendAs);
   const setSendAs = useSendAs((s) => s.setSendAs);
-  return (
-    <div className="space-y-1.5">
-      <Segmented<SendAs> label="Send as" value={sendAs} options={SEND_AS} onChange={setSendAs} />
-      <p className="text-[10px] text-muted-foreground">{sendAsLine(projectMode, sendAs)}</p>
-    </div>
-  );
+  return <Segmented<SendAs> label="Send as" layout="stacked" value={sendAs} options={SEND_AS} onChange={setSendAs} />;
 }
+
+/** Start dragging a bot card; a press that never moves stays a normal click. */
+const dragBot = (e: React.PointerEvent<HTMLElement>, botId: string) => {
+  if (e.button !== 0) return;
+  useBotDrag.getState().begin(botId, { x: e.clientX, y: e.clientY }, e.currentTarget.getBoundingClientRect());
+};
 
 export type BotsPanelDialogs = {
   sendOpen: boolean;

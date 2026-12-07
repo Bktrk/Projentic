@@ -447,6 +447,7 @@ export function KanbanView({ search = "" }: { search?: string }) {
                         return (
                           <div
                             key={task.id}
+                            data-task-id={task.id}
                             onPointerDown={(e) => {
                               if (locked || e.button !== 0) return;
                               const rect = (

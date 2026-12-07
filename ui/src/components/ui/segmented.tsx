@@ -2,11 +2,13 @@ import { Button } from "@/components/ui/button";
 
 export function Segmented<T extends string>({
   label,
+  layout = "row",
   value,
   options,
   onChange,
 }: {
   label?: string;
+  layout?: "row" | "stacked";
   value: T;
   options: readonly { value: T; label: string }[];
   onChange: (v: T) => void;
@@ -34,7 +36,9 @@ export function Segmented<T extends string>({
   );
   if (!label) return group;
   return (
-    <div className="flex items-center justify-between gap-2">
+    <div
+      className={layout === "stacked" ? "flex flex-col items-start gap-1" : "flex items-center justify-between gap-2"}
+    >
       <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
         {label}
       </span>
