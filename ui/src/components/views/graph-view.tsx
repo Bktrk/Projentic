@@ -55,6 +55,7 @@ import {
 import { GraphFpsOverlay, noteGraphSimTick } from "@/components/views/graph-fps-overlay";
 import { groupChildren, groupPath } from "@/lib/group-tree";
 import { wheelHeldAfter, wheelMode } from "@/lib/graph-wheel";
+import { pointerStartsMarquee } from "@/lib/graph-pointer";
 import {
   easeToward,
   graphEaseDt,
@@ -1135,9 +1136,11 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const [layoutTick, setLayoutTick] = useState(0);
   const [altHeld, setAltHeld] = useState(false);
   const [ctrlHeld, setCtrlHeld] = useState(false);
+  const [shiftHeld, setShiftHeld] = useState(false);
   // Sync refs for wheel routing — e.altKey can stick on Windows after Alt+scroll.
   const altHeldRef = useRef(false);
   const ctrlHeldRef = useRef(false);
+  const shiftHeldRef = useRef(false);
   const [allNodesPos, setAllNodesPos] = useState<
     Map<string, { x: number; y: number }>
   >(() => new Map());
@@ -1236,12 +1239,16 @@ export function GraphView({ active = true }: { active?: boolean }) {
       e.code === "ControlRight" ||
       e.code === "MetaLeft" ||
       e.code === "MetaRight";
+    const isShift = (e: KeyboardEvent) =>
+      e.key === "Shift" || e.code === "ShiftLeft" || e.code === "ShiftRight";
 
     const clearMods = () => {
       altHeldRef.current = false;
       ctrlHeldRef.current = false;
+      shiftHeldRef.current = false;
       setAltHeld(false);
       setCtrlHeld(false);
+      setShiftHeld(false);
     };
 
     const down = (e: KeyboardEvent) => {
@@ -1258,6 +1265,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
         ctrlHeldRef.current = true;
         setCtrlHeld(true);
       }
+      if (isShift(e)) {
+        shiftHeldRef.current = true;
+        setShiftHeld(true);
+      }
     };
     const up = (e: KeyboardEvent) => {
       if (isAlt(e)) {
@@ -1267,6 +1278,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
       if (isCtrl(e)) {
         ctrlHeldRef.current = false;
         setCtrlHeld(false);
+      }
+      if (isShift(e)) {
+        shiftHeldRef.current = false;
+        setShiftHeld(false);
       }
     };
     // Capture so we still see keyup if focus flickers; blur/visibility clear both.
@@ -2960,7 +2975,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
   };
 
   const onBgPointerDown = (e: React.PointerEvent) => {
-    // Always drop wheel-routing held refs on click (unstick). Marquee uses e.ctrlKey.
+    // Always drop wheel-routing held refs on click (unstick). Marquee uses Shift.
     altHeldRef.current = false;
     ctrlHeldRef.current = false;
     if (altHeld) setAltHeld(false);
@@ -2997,7 +3012,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
       beginCameraGesture();
       return;
     }
-    if (e.ctrlKey || e.metaKey || ctrlHeld) {
+    if (pointerStartsMarquee(e, shiftHeld)) {
       beginMarquee(e, null);
       return;
     }
@@ -3226,7 +3241,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
 
   const onNodePointerDown = (e: React.PointerEvent, n: DrawNode) => {
     e.stopPropagation();
-    if ((e.ctrlKey || e.metaKey || ctrlHeld) && !e.altKey && !altHeld) {
+    if (pointerStartsMarquee(e, shiftHeld) && !e.altKey && !altHeld) {
       beginMarquee(e, n.task ? n.id : null);
       return;
     }
@@ -3263,7 +3278,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (useSvgRenderer) return;
     const el = containerRef.current;
     if (!el) return;
-    if (ctrlHeldRef.current || marqueeRef.current) {
+    if (shiftHeldRef.current || marqueeRef.current) {
       el.style.cursor = "crosshair";
       el.removeAttribute("title");
       return;
@@ -3329,7 +3344,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (marqueeRef.current || dragNode.current) return;
     const el = containerRef.current;
     if (!el) return;
-    if (!ctrlHeldRef.current) el.style.cursor = "";
+    if (!shiftHeldRef.current) el.style.cursor = "";
     el.removeAttribute("title");
   };
 
@@ -3908,7 +3923,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
         style={{
           userSelect: "none",
           WebkitUserSelect: "none",
-          cursor: ctrlHeld || (useSvgRenderer && marqueeBox) ? "crosshair" : undefined,
+          cursor: shiftHeld || (useSvgRenderer && marqueeBox) ? "crosshair" : undefined,
         }}
         onPointerDown={onGraphPointerDown}
         onPointerMove={onBgPointerMove}
