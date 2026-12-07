@@ -43,6 +43,7 @@ import { GroupsEditor } from "@/components/groups/groups-editor";
 import { TagsEditor } from "@/components/tags/tags-editor";
 import { AppearanceSettings } from "@/components/settings/appearance-settings";
 import type { ProjectMode } from "@/lib/agent-mode";
+import { BOTS_PLACEMENT_OPTIONS, useBotsDock, type BotsPlacement } from "@/lib/bots-dock";
 
 export function SettingsView() {
   const settings = useStore((s) => s.settings);
@@ -52,6 +53,8 @@ export function SettingsView() {
     useStore((s) => s.projects.find((p) => p.id === s.activeProjectId)?.markdownMode) ??
     "review";
   const updateProject = useStore((s) => s.updateProject);
+  const botsPlacement = useBotsDock((s) => s.placement);
+  const setBotsPlacement = useBotsDock((s) => s.setPlacement);
   const importSave = useStore((s) => s.importSave);
   const setStoriesView = useStore((s) => s.setStoriesView);
   const permanentlyDeleteTask = useStore((s) => s.permanentlyDeleteTask);
@@ -122,6 +125,26 @@ export function SettingsView() {
             </div>
           </section>
         ) : null}
+
+        <section className="space-y-3">
+          <h2 className="text-sm font-semibold tracking-tight">Bots</h2>
+          <div className="space-y-4 rounded-xl border border-border bg-card p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <Label className="text-sm text-foreground">Bots panel opens as</Label>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Tab and the top-bar bot button open and close it this way.
+                </p>
+              </div>
+              <Segmented<BotsPlacement>
+                ariaLabel="Bots panel opens as"
+                value={botsPlacement}
+                options={BOTS_PLACEMENT_OPTIONS}
+                onChange={setBotsPlacement}
+              />
+            </div>
+          </div>
+        </section>
 
         <section className="space-y-3">
           <h2 className="text-sm font-semibold tracking-tight">Apps</h2>

@@ -2,12 +2,15 @@ import { Button } from "@/components/ui/button";
 
 export function Segmented<T extends string>({
   label,
+  ariaLabel,
   layout = "row",
   value,
   options,
   onChange,
 }: {
   label?: string;
+  /** Group name for screen readers when there is no visible label. */
+  ariaLabel?: string;
   layout?: "row" | "stacked";
   value: T;
   options: readonly { value: T; label: string }[];
@@ -16,7 +19,7 @@ export function Segmented<T extends string>({
   const group = (
     <div
       role="radiogroup"
-      aria-label={label ?? "Project mode"}
+      aria-label={label ?? ariaLabel ?? "Project mode"}
       className="inline-flex shrink-0 gap-0.5 rounded-md border border-border p-0.5"
     >
       {options.map((o) => (

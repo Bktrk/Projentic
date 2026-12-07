@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronDown, Loader2, Plus, X } from "lucide-react";
+import { Markdown } from "@/components/markdown";
 import { Button, IconButton } from "@/components/ui/button";
 import { PROJECT_MODE_OPTIONS, Segmented } from "@/components/ui/segmented";
 import { DetailPanelBody, DetailPanelHeader } from "@/components/ui/detail-panel";
@@ -244,7 +245,10 @@ function LatestMessage({ bot, onOpen }: { bot: AgentConnectionInfo; onOpen: () =
         ) : null}
       </span>
       {latest ? (
-        <span className="mt-1 line-clamp-4 block whitespace-pre-wrap break-words text-sm">{latest.text}</span>
+        <Markdown
+          content={latest.text}
+          className="mt-1 line-clamp-4 break-words text-inherit [&>:last-child]:mb-0"
+        />
       ) : (
         <span className="mt-1 block text-sm text-muted-foreground">No replies yet.</span>
       )}

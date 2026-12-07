@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Loader2, SendHorizontal } from "lucide-react";
+import { Markdown } from "@/components/markdown";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -95,17 +96,25 @@ function Composer({
   );
 }
 
-function Bubble({ entry, now }: { entry: ChatEntry; now: number }) {
+/** One chat message. Both sides render as markdown (lists, bold, code, links). */
+export function Bubble({ entry, now }: { entry: ChatEntry; now: number }) {
   const mine = entry.role === "user";
   return (
     <div className={cn("flex flex-col gap-1", mine ? "items-end" : "items-start")}>
       <div
         className={cn(
-          "max-w-[85%] whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-sm",
+          "max-w-[85%] break-words rounded-xl px-3 py-2",
           mine ? "bg-primary text-primary-foreground" : "border border-border bg-secondary text-secondary-foreground",
         )}
       >
-        {entry.text}
+        <Markdown
+          content={entry.text}
+          className={cn(
+            "text-inherit [&>:last-child]:mb-0",
+            mine && "[&_.md-link]:text-inherit [&_.md-code]:text-foreground [&_.md-pre]:text-foreground",
+            !mine && "[&_.md-code]:bg-background/60 [&_.md-pre]:bg-background/60",
+          )}
+        />
       </div>
       <span className="px-1 text-[10px] text-muted-foreground">{relativeTime(entry.at, now)}</span>
     </div>

@@ -4,7 +4,7 @@ import { useActiveProject, useProjectGroups } from "@/lib/selectors";
 import { Button } from "@/components/ui/button";
 import { AppTopbar } from "@/components/layout/app-topbar";
 import { AgentConnectionLabel } from "@/components/layout/agent-connection-label";
-import { useBotsDock } from "@/lib/bots-dock";
+import { isBotsOpen, useBotsDock } from "@/lib/bots-dock";
 import type { ViewType } from "@/lib/types";
 
 const TITLES: Record<ViewType, string> = {
@@ -28,8 +28,9 @@ export function Topbar() {
   const createNote = useStore((s) => s.createNote);
   const requestGroupNudge = useStore((s) => s.requestGroupNudge);
   const groups = useProjectGroups(projectId);
-  const botsOpen = useBotsDock((s) => s.open);
+  const botsOpen = useBotsDock(isBotsOpen);
   const toggleBots = useBotsDock((s) => s.toggle);
+  const botsPopup = useBotsDock((s) => s.placement === "popup");
 
   return (
     <AppTopbar title={TITLES[view] ?? "Outline"} contextName={project?.name}>
@@ -38,7 +39,7 @@ export function Topbar() {
         <Button
           variant={botsOpen ? "secondary" : "ghost"}
           size="icon-sm"
-          className="hidden md:inline-flex"
+          className={botsPopup ? undefined : "hidden md:inline-flex"}
           onClick={toggleBots}
           aria-pressed={botsOpen}
           aria-label="Bots panel"
