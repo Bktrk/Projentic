@@ -1,6 +1,7 @@
 //! Thin Tauri shell. File IO, parsing, and the watcher live in the workspace
 //! crates. The webview only renders and sends edits back.
 
+mod agent_chat;
 mod agent_connection;
 mod fps;
 mod workspace;
@@ -435,6 +436,7 @@ pub fn run() {
                     .unwrap_or_else(|poison| poison.into_inner());
                 session.directory_watch = Some(watch);
             }
+            agent_chat::start_watch(app.handle());
             fps::start_watch(app.handle());
             Ok(())
         })
@@ -451,9 +453,11 @@ pub fn run() {
             read_text_path,
             write_text_file,
             fps_overlay_enabled,
-            agent_connection::agent_connection_status,
+            agent_connection::agent_connections_list,
             agent_connection::agent_connect,
             agent_connection::agent_disconnect,
+            agent_connection::agent_chat_read,
+            agent_connection::agent_send_message,
             agent_connection::agent_send_job
         ])
         .run(tauri::generate_context!())
