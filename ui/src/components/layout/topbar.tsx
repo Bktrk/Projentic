@@ -4,6 +4,7 @@ import { useStore } from "@/lib/store";
 import { useActiveProject, useProjectGroups } from "@/lib/selectors";
 import { Button } from "@/components/ui/button";
 import { AppTopbar } from "@/components/layout/app-topbar";
+import { ReportButton } from "@/components/report-dialog";
 import { AgentConnectionLabel } from "@/components/layout/agent-connection-label";
 import { isBotsOpen, useBotsDock } from "@/lib/bots-dock";
 import { topbarActionsOffsetPx } from "@/lib/topbar-offset";
@@ -47,6 +48,7 @@ export function Topbar({ railOpen = false }: { railOpen?: boolean }) {
   return (
     <AppTopbar overlay title={project?.name} actionsOffsetPx={actionsOffsetPx}>
       <AgentConnectionLabel />
+      <ReportButton />
       {view !== "agent-jobs" && (
         <Button
           variant={botsOpen ? "secondary" : "ghost"}

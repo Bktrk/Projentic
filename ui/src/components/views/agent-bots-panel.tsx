@@ -19,6 +19,8 @@ import { useBotDrag } from "@/lib/bot-drag-store";
 import type { SendAs } from "@/lib/agent-mode";
 import { currentSendContext, useSendAs } from "@/lib/agent-send-mode";
 import { useBotsDock } from "@/lib/bots-dock";
+import { buildProcessRequestsInstruction, openReports } from "@/lib/reports";
+import { reportsMarkSent, reportsRead, useOpenReportCount, useReports } from "@/lib/reports-store";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { AgentChecklistCreator } from "./agent-checklist-creator";
@@ -317,6 +319,7 @@ export function JobControls({ bot }: { bot: AgentConnectionInfo }) {
     SESSION_START,
   );
   const canSend = selectedTaskIds.length > 0 || !!checklist;
+  const openCount = useOpenReportCount();
 
   const sendJob = async () => {
     if (sending) return;
@@ -352,6 +355,41 @@ export function JobControls({ bot }: { bot: AgentConnectionInfo }) {
     }
   };
 
+  /** Sends the open reports to the bot, then marks exactly those `sent`. Nothing is sent when none are open. */
+  const processRequests = async () => {
+    if (sending) return;
+    const note = (ok: boolean, text: string) => setJobNote({ botId: bot.id, ok, text });
+    const { projects } = useStore.getState();
+    const project = projects.find((p) => p.id === activeProjectId);
+    if (!project?.sourcePath) return note(false, "This project has no md file yet, so there are no reports to process.");
+    setSending(true);
+    try {
+      const view = await reportsRead(project.sourcePath);
+      const open = openReports(view.reports);
+      if (open.length === 0) return note(true, "No open requests to process.");
+      await agentSendJob({
+        id: bot.id,
+        jobId: newJobId(),
+        project: project.sourcePath,
+        mode: currentSendContext().mode,
+        instruction: buildProcessRequestsInstruction({
+          mdPath: project.sourcePath,
+          reportsPath: view.path,
+          projectName: project.name,
+          reports: open,
+        }),
+      });
+      await reportsMarkSent(project.sourcePath, open.map((r) => r.id)).catch(() => undefined);
+      void useReports.getState().refresh();
+      note(true, `${open.length} ${open.length === 1 ? "request" : "requests"} sent to ${bot.name}.`);
+      useBotsDock.getState().closePopup();
+    } catch (e) {
+      note(false, errorText(e));
+    } finally {
+      setSending(false);
+    }
+  };
+
   return (
     <>
       <ModeControls />
@@ -365,6 +403,15 @@ export function JobControls({ bot }: { bot: AgentConnectionInfo }) {
         >
           {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
           Send job
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          className="flex-1"
+          disabled={sending}
+          onClick={() => void processRequests()}
+        >
+          Process requests{openCount > 0 ? ` (${openCount})` : ""}
         </Button>
       </div>
       {jobNote && jobNote.botId === bot.id ? (
