@@ -2,21 +2,32 @@
 //! The workspace file holds settings, stories, and project bindings. Outline
 //! text is read back from each project's markdown file.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
-use bpp_markdown::{parse_outline, serialize_outline};
-use bpp_model::{
-    apply_extras, extract_extras, extras_path, parse_extras, serialize_extras, Checklist,
-    ColorOffset, Group, GraphPreferences, KanbanColumn, Note, Outline, Tag, Task, TaskStatus,
+use projentic_markdown::{parse_outline, serialize_outline};
+use projentic_model::{
+    apply_extras, extract_extras, extras_path, parse_extras, resolve_extras_path, serialize_extras,
+    Checklist, ColorOffset, GraphPreferences, Group, KanbanColumn, Note, Outline, ProjectMode, Tag,
+    Task, TaskStatus,
 };
-use bpp_store::write_atomically;
+use projentic_store::write_atomically;
 use serde_json::{json, Map, Value};
 
 use crate::examples_directory;
 
+/// Prefer the new name, then the old `BPP_*` name, so existing shells keep working.
+pub(crate) fn env_or_legacy(new: &str, legacy: &str) -> Result<String, std::env::VarError> {
+    std::env::var(new).or_else(|_| std::env::var(legacy))
+}
+
+pub const WORKSPACE_FILE_NAME: &str = "projentic-workspace.json";
+pub const LEGACY_WORKSPACE_FILE_NAME: &str = "bpp-workspace.json";
+
 pub fn workspace_directory() -> PathBuf {
-    if let Ok(value) = std::env::var("BPP_WORKSPACE") {
+    if let Ok(value) = env_or_legacy("PROJENTIC_WORKSPACE", "BPP_WORKSPACE") {
         let path = PathBuf::from(value);
         if path.is_dir() || fs::create_dir_all(&path).is_ok() {
             return path;
@@ -35,7 +46,19 @@ pub fn workspace_directory() -> PathBuf {
 }
 
 fn workspace_file() -> PathBuf {
-    workspace_directory().join("bpp-workspace.json")
+    let dir = workspace_directory();
+    let neu = dir.join(WORKSPACE_FILE_NAME);
+    if neu.is_file() {
+        return neu;
+    }
+    let old = dir.join(LEGACY_WORKSPACE_FILE_NAME);
+    if old.is_file() {
+        if std::fs::copy(&old, &neu).is_ok() && neu.is_file() {
+            return neu;
+        }
+        return old;
+    }
+    neu
 }
 
 pub fn load_workspace_payload() -> Result<Option<String>, String> {
@@ -57,7 +80,11 @@ pub fn load_workspace_payload() -> Result<Option<String>, String> {
     let mut tags = Vec::new();
     let mut checklists = Vec::new();
     for project in &mut projects {
-        let Some(project_id) = project.get("id").and_then(|value| value.as_str()).map(str::to_string) else {
+        let Some(project_id) = project
+            .get("id")
+            .and_then(|value| value.as_str())
+            .map(str::to_string)
+        else {
             continue;
         };
         let Some(path) = project.get("sourcePath").and_then(|value| value.as_str()) else {
@@ -68,7 +95,7 @@ pub fn load_workspace_payload() -> Result<Option<String>, String> {
         }
         let source = fs::read_to_string(path).map_err(|error| error.to_string())?;
         let mut outline = parse_outline(&source).map_err(|error| error.to_string())?;
-        let sidecar = extras_path(Path::new(path));
+        let sidecar = resolve_extras_path(Path::new(path));
         if sidecar.is_file() {
             if let Ok(extra_text) = fs::read_to_string(&sidecar) {
                 if let Ok(extras) = parse_extras(&extra_text) {
@@ -80,7 +107,12 @@ pub fn load_workspace_payload() -> Result<Option<String>, String> {
             if !outline.preamble.trim().is_empty() {
                 object.insert("description".to_string(), json!(outline.preamble));
             }
-            match outline.exported_at.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            match outline
+                .exported_at
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
                 Some(exported) => {
                     object.insert("markdownExportedAt".to_string(), json!(exported));
                 }
@@ -88,7 +120,12 @@ pub fn load_workspace_payload() -> Result<Option<String>, String> {
                     object.remove("markdownExportedAt");
                 }
             }
-            match outline.version_note.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            match outline
+                .version_note
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
                 Some(version) => {
                     object.insert("markdownVersion".to_string(), json!(version));
                 }
@@ -96,8 +133,24 @@ pub fn load_workspace_payload() -> Result<Option<String>, String> {
                     object.remove("markdownVersion");
                 }
             }
+            match outline.mode {
+                Some(mode) => {
+                    object.insert("markdownMode".to_string(), json!(mode.as_str()));
+                }
+                None => {
+                    object.remove("markdownMode");
+                }
+            }
         }
-        push_outline(&project_id, &outline, &mut tasks, &mut groups, &mut notes, &mut tags, &mut checklists);
+        push_outline(
+            &project_id,
+            &outline,
+            &mut tasks,
+            &mut groups,
+            &mut notes,
+            &mut tags,
+            &mut checklists,
+        );
     }
     if let Some(object) = state.as_object_mut() {
         object.insert("projects".to_string(), Value::Array(projects));
@@ -109,7 +162,9 @@ pub fn load_workspace_payload() -> Result<Option<String>, String> {
         object.insert("version".to_string(), json!(16));
     }
     let wrapped = json!({ "state": state, "version": 0 });
-    serde_json::to_string(&wrapped).map(Some).map_err(|error| error.to_string())
+    serde_json::to_string(&wrapped)
+        .map(Some)
+        .map_err(|error| error.to_string())
 }
 
 pub fn save_workspace_payload(
@@ -128,7 +183,11 @@ pub fn save_workspace_payload(
     let mut project_meta = Vec::new();
     for project in projects {
         let mut project = project;
-        let Some(project_id) = project.get("id").and_then(|value| value.as_str()).map(str::to_string) else {
+        let Some(project_id) = project
+            .get("id")
+            .and_then(|value| value.as_str())
+            .map(str::to_string)
+        else {
             continue;
         };
         let path = project_path(&project, &project_id);
@@ -158,11 +217,28 @@ pub fn save_workspace_payload(
     stored.remove("notes");
     stored.remove("tags");
     stored.remove("customChecklists");
-    let text = serde_json::to_string_pretty(&Value::Object(stored)).map_err(|error| error.to_string())?;
+    let text =
+        serde_json::to_string_pretty(&Value::Object(stored)).map_err(|error| error.to_string())?;
     let file = workspace_file();
     write_expected(&file, text.as_bytes(), expect, cancel)?;
     written.push(file);
     Ok(written)
+}
+
+fn last_written() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Vec<u8>>> {
+    static LAST_WRITTEN: OnceLock<Mutex<HashMap<PathBuf, Vec<u8>>>> = OnceLock::new();
+    LAST_WRITTEN
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+}
+
+fn remember_written(path: &Path, bytes: &[u8]) {
+    last_written().insert(path.to_path_buf(), bytes.to_vec());
+}
+
+fn bytes_match_last_write(path: &Path, bytes: &[u8]) -> bool {
+    last_written().get(path).map(Vec::as_slice) == Some(bytes)
 }
 
 fn write_expected(
@@ -171,11 +247,21 @@ fn write_expected(
     expect: &mut dyn FnMut(&[u8]),
     cancel: &mut dyn FnMut(&[u8]),
 ) -> Result<(), String> {
+    if bytes_match_last_write(path, bytes) {
+        return Ok(());
+    }
+    if let Ok(existing) = fs::read(path) {
+        if existing == bytes {
+            remember_written(path, bytes);
+            return Ok(());
+        }
+    }
     expect(bytes);
     if let Err(error) = write_atomically(path, bytes) {
         cancel(bytes);
         return Err(error.to_string());
     }
+    remember_written(path, bytes);
     Ok(())
 }
 
@@ -203,7 +289,10 @@ fn project_path(project: &Value, project_id: &str) -> PathBuf {
             return PathBuf::from(path);
         }
     }
-    let name = project.get("name").and_then(|value| value.as_str()).unwrap_or("project");
+    let name = project
+        .get("name")
+        .and_then(|value| value.as_str())
+        .unwrap_or("project");
     let mut slug = String::new();
     for character in name.chars() {
         if character.is_ascii_alphanumeric() {
@@ -214,7 +303,9 @@ fn project_path(project: &Value, project_id: &str) -> PathBuf {
     }
     let slug = slug.trim_matches('-');
     let slug = if slug.is_empty() { "project" } else { slug };
-    workspace_directory().join("projects").join(format!("{slug}-{project_id}.md"))
+    workspace_directory()
+        .join("projects")
+        .join(format!("{slug}-{project_id}.md"))
 }
 
 fn outline_for_project(state: &Value, project_id: &str, project: &Value) -> Outline {
@@ -227,7 +318,15 @@ fn outline_for_project(state: &Value, project_id: &str, project: &Value) -> Outl
         project_name: name,
         exported_at: nonempty_str(project.get("markdownExportedAt")),
         version_note: nonempty_str(project.get("markdownVersion")),
-        preamble: project.get("description").and_then(|value| value.as_str()).unwrap_or("").to_string(),
+        mode: project
+            .get("markdownMode")
+            .and_then(|value| value.as_str())
+            .and_then(ProjectMode::parse),
+        preamble: project
+            .get("description")
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .to_string(),
         groups: array_of(state, "groups")
             .filter(|value| owned_by(value, project_id))
             .filter_map(group_from_json)
@@ -264,16 +363,25 @@ fn graph_from_settings(state: &Value) -> GraphPreferences {
     if let Some(value) = settings.get("graphGrow").and_then(|item| item.as_str()) {
         graph.grow = value.to_string();
     }
-    if let Some(value) = settings.get("graphLockOnMove").and_then(|item| item.as_bool()) {
+    if let Some(value) = settings
+        .get("graphLockOnMove")
+        .and_then(|item| item.as_bool())
+    {
         graph.lock_on_move = value;
     }
-    if let Some(value) = settings.get("graphEdgeWidth").and_then(|item| item.as_i64()) {
+    if let Some(value) = settings
+        .get("graphEdgeWidth")
+        .and_then(|item| item.as_i64())
+    {
         graph.edge_width = value as i32;
     }
     if let Some(value) = settings.get("graphEdgeFade").and_then(|item| item.as_i64()) {
         graph.edge_fade = value as i32;
     }
-    if let Some(value) = settings.get("graphEdgeGroupColor").and_then(|item| item.as_bool()) {
+    if let Some(value) = settings
+        .get("graphEdgeGroupColor")
+        .and_then(|item| item.as_bool())
+    {
         graph.edge_group_color = value;
     }
     if let Some(forces) = settings.get("graphForces") {
@@ -304,13 +412,22 @@ fn graph_from_settings(state: &Value) -> GraphPreferences {
             graph.jostle_dir = value.to_string();
         }
     }
-    if let Some(value) = settings.get("graphViewLayer").and_then(|item| item.as_i64()) {
+    if let Some(value) = settings
+        .get("graphViewLayer")
+        .and_then(|item| item.as_i64())
+    {
         graph.view_layer = value as i32;
     }
-    if let Some(value) = settings.get("graphDepthReachBack").and_then(|item| item.as_i64()) {
+    if let Some(value) = settings
+        .get("graphDepthReachBack")
+        .and_then(|item| item.as_i64())
+    {
         graph.depth_reach_back = value as i32;
     }
-    if let Some(value) = settings.get("graphDepthReachAhead").and_then(|item| item.as_i64()) {
+    if let Some(value) = settings
+        .get("graphDepthReachAhead")
+        .and_then(|item| item.as_i64())
+    {
         graph.depth_reach_ahead = value as i32;
     }
     graph
@@ -339,12 +456,30 @@ fn owned_by(value: &Value, project_id: &str) -> bool {
 fn group_from_json(value: &Value) -> Option<Group> {
     Some(Group {
         id: value.get("id")?.as_str()?.to_string(),
-        name: value.get("name").and_then(|item| item.as_str()).unwrap_or("Group").to_string(),
-        parent_id: value.get("parentId").and_then(|item| item.as_str()).map(str::to_string),
-        color: value.get("color").and_then(|item| item.as_str()).unwrap_or("#8fa3b8").to_string(),
-        body: value.get("body").and_then(|item| item.as_str()).unwrap_or("").to_string(),
+        name: value
+            .get("name")
+            .and_then(|item| item.as_str())
+            .unwrap_or("Group")
+            .to_string(),
+        parent_id: value
+            .get("parentId")
+            .and_then(|item| item.as_str())
+            .map(str::to_string),
+        color: value
+            .get("color")
+            .and_then(|item| item.as_str())
+            .unwrap_or("#8fa3b8")
+            .to_string(),
+        body: value
+            .get("body")
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+            .to_string(),
         depends_on_ids: string_list(value.get("dependsOnIds")),
-        order: value.get("order").and_then(|item| item.as_u64()).unwrap_or(0) as u32,
+        order: value
+            .get("order")
+            .and_then(|item| item.as_u64())
+            .unwrap_or(0) as u32,
         graph_x: value.get("graphX").and_then(|item| item.as_f64()),
         graph_y: value.get("graphY").and_then(|item| item.as_f64()),
         color_offset: value.get("colorOffset").and_then(color_offset_from_json),
@@ -354,8 +489,16 @@ fn group_from_json(value: &Value) -> Option<Group> {
 fn tag_from_json(value: &Value) -> Option<Tag> {
     Some(Tag {
         id: value.get("id")?.as_str()?.to_string(),
-        name: value.get("name").and_then(|item| item.as_str()).unwrap_or("tag").to_string(),
-        color: value.get("color").and_then(|item| item.as_str()).unwrap_or("#8fa3b8").to_string(),
+        name: value
+            .get("name")
+            .and_then(|item| item.as_str())
+            .unwrap_or("tag")
+            .to_string(),
+        color: value
+            .get("color")
+            .and_then(|item| item.as_str())
+            .unwrap_or("#8fa3b8")
+            .to_string(),
     })
 }
 
@@ -372,25 +515,46 @@ fn task_from_json(value: &Value) -> Option<Task> {
     };
     Some(Task {
         id: value.get("id")?.as_str()?.to_string(),
-        name: value.get("name").and_then(|item| item.as_str()).unwrap_or("Task").to_string(),
-        description: value.get("description").and_then(|item| item.as_str()).unwrap_or("").to_string(),
+        name: value
+            .get("name")
+            .and_then(|item| item.as_str())
+            .unwrap_or("Task")
+            .to_string(),
+        description: value
+            .get("description")
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+            .to_string(),
         status,
         kanban_column,
         tag_ids: string_list(value.get("tagIds")),
-        group_id: value.get("groupId").and_then(|item| item.as_str()).unwrap_or("").to_string(),
+        group_id: value
+            .get("groupId")
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+            .to_string(),
         depends_on_ids: string_list(value.get("dependsOnIds")),
         utilize_ids: string_list(value.get("utilizeIds")),
         may_utilize_ids: string_list(value.get("mayUtilizeIds")),
-        order: value.get("order").and_then(|item| item.as_u64()).unwrap_or(0) as u32,
-        due_date: value.get("dueDate").and_then(|item| item.as_str()).map(str::to_string),
+        order: value
+            .get("order")
+            .and_then(|item| item.as_u64())
+            .unwrap_or(0) as u32,
+        due_date: value
+            .get("dueDate")
+            .and_then(|item| item.as_str())
+            .map(str::to_string),
         graph_x: value.get("graphX").and_then(|item| item.as_f64()),
         graph_y: value.get("graphY").and_then(|item| item.as_f64()),
         completion_image: value
             .get("completionImage")
             .and_then(|item| item.as_str())
             .map(str::to_string),
-        focus_seconds: value.get("focusSeconds").and_then(|item| item.as_u64()).unwrap_or(0),
-        created_at: value.get("createdAt").and_then(|item| item.as_str()).unwrap_or("").to_string(),
+        created_at: value
+            .get("createdAt")
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+            .to_string(),
         completed_at: value
             .get("completedAt")
             .and_then(|item| item.as_str())
@@ -409,23 +573,51 @@ fn color_offset_from_json(value: &Value) -> Option<ColorOffset> {
 fn note_from_json(value: &Value) -> Option<Note> {
     Some(Note {
         id: value.get("id")?.as_str()?.to_string(),
-        title: value.get("title").and_then(|item| item.as_str()).unwrap_or("Note").to_string(),
-        content: value.get("content").and_then(|item| item.as_str()).unwrap_or("").to_string(),
+        title: value
+            .get("title")
+            .and_then(|item| item.as_str())
+            .unwrap_or("Note")
+            .to_string(),
+        content: value
+            .get("content")
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+            .to_string(),
         task_ids: string_list(value.get("taskIds")),
         group_ids: string_list(value.get("groupIds")),
         tag_ids: string_list(value.get("tagIds")),
-        created_at: value.get("createdAt").and_then(|item| item.as_str()).unwrap_or("").to_string(),
-        updated_at: value.get("updatedAt").and_then(|item| item.as_str()).unwrap_or("").to_string(),
+        created_at: value
+            .get("createdAt")
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+            .to_string(),
+        updated_at: value
+            .get("updatedAt")
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+            .to_string(),
     })
 }
 
 fn checklist_from_json(value: &Value) -> Option<Checklist> {
     Some(Checklist {
         id: value.get("id")?.as_str()?.to_string(),
-        name: value.get("name").and_then(|item| item.as_str()).unwrap_or("Checklist").to_string(),
+        name: value
+            .get("name")
+            .and_then(|item| item.as_str())
+            .unwrap_or("Checklist")
+            .to_string(),
         task_ids: string_list(value.get("taskIds")),
-        created_at: value.get("createdAt").and_then(|item| item.as_str()).unwrap_or("").to_string(),
-        updated_at: value.get("updatedAt").and_then(|item| item.as_str()).unwrap_or("").to_string(),
+        created_at: value
+            .get("createdAt")
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+            .to_string(),
+        updated_at: value
+            .get("updatedAt")
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+            .to_string(),
     })
 }
 
@@ -493,7 +685,6 @@ fn push_outline(
             "createdAt": task.created_at,
             "completedAt": task.completed_at,
             "completionImage": task.completion_image,
-            "focusSeconds": task.focus_seconds,
         }));
     }
     for note in &outline.notes {
@@ -536,8 +727,9 @@ mod tests {
     fn with_workspace<T>(dir: &std::path::Path, body: impl FnOnce() -> T) -> T {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _guard = LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
-        std::env::set_var("BPP_WORKSPACE", dir);
+        std::env::set_var("PROJENTIC_WORKSPACE", dir);
         let result = body();
+        std::env::remove_var("PROJENTIC_WORKSPACE");
         std::env::remove_var("BPP_WORKSPACE");
         result
     }
@@ -545,7 +737,7 @@ mod tests {
     #[test]
     fn workspace_round_trip_rebuilds_outline_from_markdown_and_sidecar() {
         let dir = std::env::temp_dir().join(format!(
-            "bpp-ws-{}-{}",
+            "projentic-ws-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -564,8 +756,10 @@ mod tests {
         assert_eq!(state["tasks"][0]["name"], "Paint");
         assert_eq!(state["tasks"][0]["dueDate"], "2026-12-01");
         assert_eq!(state["tasks"][0]["graphX"], 12.5);
-        assert_eq!(state["tasks"][0]["completionImage"], "data:image/png;base64,qq");
-        assert_eq!(state["tasks"][0]["focusSeconds"], 90);
+        assert_eq!(
+            state["tasks"][0]["completionImage"],
+            "data:image/png;base64,qq"
+        );
         assert_eq!(state["tasks"][0]["kanbanColumn"], "in_progress");
         assert_eq!(state["tasks"][0]["createdAt"], "2026-01-01T00:00:00Z");
         assert_eq!(state["groups"][0]["color"], "#112233");
@@ -583,6 +777,162 @@ mod tests {
         assert!(!markdown.contains("2026-12-01"));
         assert!(!markdown.contains("base64"));
         assert!(!markdown.contains("#112233"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn ids(state: &Value, key: &str) -> Vec<String> {
+        let mut out: Vec<String> = state[key]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item["id"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.sort();
+        out
+    }
+
+    fn project_files(dir: &std::path::Path) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = fs::read_dir(dir.join("projects"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .map(|path| {
+                (
+                    path.file_name().unwrap().to_string_lossy().to_string(),
+                    fs::read_to_string(&path).unwrap(),
+                )
+            })
+            .collect();
+        out.sort();
+        // The sidecar lists rows in store order and a reload puts them in md
+        // order; compare it by id. The md itself must match byte for byte.
+        for (file, text) in out.iter_mut() {
+            if file.ends_with(".projentic.json") || file.ends_with(".bpp.json") {
+                let mut value: Value = serde_json::from_str(text).unwrap();
+                if let Some(object) = value.as_object_mut() {
+                    for rows in object.values_mut().filter_map(Value::as_array_mut) {
+                        rows.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+                    }
+                }
+                *text = serde_json::to_string_pretty(&value).unwrap();
+            }
+        }
+        out
+    }
+
+    /// Workspace payloads the UI undo test dumps after undo/redo (npm test with
+    /// PROJENTIC_UNDO_FIXTURE_DIR). Saving them through the real Rust path, loading,
+    /// and saving again must keep every id and every byte of md + sidecar.
+    #[test]
+    fn undo_states_survive_save_and_reload_byte_stable() {
+        let fixtures = env_or_legacy("PROJENTIC_UNDO_FIXTURE_DIR", "BPP_UNDO_FIXTURE_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/undo")
+            });
+        let mut paths: Vec<_> = fs::read_dir(&fixtures)
+            .expect("undo fixtures")
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .collect();
+        paths.sort();
+        assert!(
+            paths.len() >= 4,
+            "expected undo fixtures in {}",
+            fixtures.display()
+        );
+        for path in paths {
+            let mut payload: Value =
+                serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            // Keep writes inside the temp workspace.
+            for project in payload["state"]["projects"].as_array_mut().unwrap() {
+                project["sourcePath"] = json!("");
+            }
+            let input = payload["state"].clone();
+            let dir = std::env::temp_dir().join(format!(
+                "projentic-undo-{}-{}",
+                std::process::id(),
+                path.file_stem().unwrap().to_string_lossy()
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let (first, second, loaded) = with_workspace(&dir, || {
+                save_workspace_payload(&payload.to_string(), &mut |_| {}, &mut |_| {}).unwrap();
+                let first = project_files(&dir);
+                let loaded = load_workspace_payload().unwrap().unwrap();
+                save_workspace_payload(&loaded, &mut |_| {}, &mut |_| {}).unwrap();
+                (first, project_files(&dir), loaded)
+            });
+            let name = path.display();
+            assert!(!first.is_empty(), "{name}: wrote project files");
+            assert_eq!(
+                first, second,
+                "{name}: md + sidecar changed on reload and resave"
+            );
+            let state = serde_json::from_str::<Value>(&loaded).unwrap()["state"].clone();
+            for key in ["tasks", "groups", "tags", "notes", "customChecklists"] {
+                assert_eq!(ids(&state, key), ids(&input, key), "{name}: {key} ids");
+            }
+            for task in input["tasks"].as_array().unwrap() {
+                let back = state["tasks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|t| t["id"] == task["id"])
+                    .unwrap();
+                for field in [
+                    "name",
+                    "groupId",
+                    "tagIds",
+                    "dependsOnIds",
+                    "utilizeIds",
+                    "mayUtilizeIds",
+                    "status",
+                ] {
+                    assert_eq!(
+                        back[field], task[field],
+                        "{name}: task {} {field}",
+                        task["id"]
+                    );
+                }
+            }
+            for tag in input["tags"].as_array().unwrap() {
+                let back = state["tags"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|t| t["id"] == tag["id"])
+                    .unwrap();
+                assert_eq!(back["name"], tag["name"], "{name}: tag name");
+            }
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn workspace_loads_legacy_pomodoro_fields() {
+        let dir = std::env::temp_dir().join(format!(
+            "projentic-ws-pomo-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let payload = r##"{"state":{"version":16,"projects":[{"id":"p1","name":"Demo","description":"intro","sourcePath":""}],"tasks":[{"id":"t_paint","projectId":"p1","name":"Paint","description":"body","status":"active","kanbanColumn":"todo","tagIds":[],"groupId":"g_art","dependsOnIds":[],"utilizeIds":[],"mayUtilizeIds":[],"order":0,"focusSeconds":90,"createdAt":"2026-01-01T00:00:00Z"}],"groups":[{"id":"g_art","projectId":"p1","name":"Art","parentId":null,"color":"#112233","body":"","dependsOnIds":[],"order":0}],"notes":[],"tags":[],"customChecklists":[],"settings":{"theme":"light","pomodoro":{"workMinutes":25,"shortBreakMinutes":5,"longBreakMinutes":15,"sessionsUntilLongBreak":4}},"pomodoro":{"phase":"work","remainingSec":1500,"running":false,"endsAt":null,"workSessionsCompleted":0,"linkedChecklistId":null},"activeProjectId":"p1"},"version":0}"##;
+        let loaded = with_workspace(&dir, || {
+            save_workspace_payload(payload, &mut |_| {}, &mut |_| {}).unwrap();
+            load_workspace_payload().unwrap().unwrap()
+        });
+        let value: Value = serde_json::from_str(&loaded).unwrap();
+        let state = &value["state"];
+        assert_eq!(state["tasks"][0]["name"], "Paint");
+        assert_eq!(state["settings"]["theme"], "light");
+        assert_eq!(state["activeProjectId"], "p1");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -672,7 +1022,7 @@ mod tests {
             }
         });
         let dir = std::env::temp_dir().join(format!(
-            "bpp-tri-{}-{}",
+            "projentic-tri-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -693,7 +1043,11 @@ mod tests {
                     let entry = entry.unwrap();
                     let name = entry.file_name();
                     let name = name.to_string_lossy();
-                    if name.ends_with(".md") { Some(fs::read_to_string(entry.path()).unwrap()) } else { None }
+                    if name.ends_with(".md") {
+                        Some(fs::read_to_string(entry.path()).unwrap())
+                    } else {
+                        None
+                    }
                 })
                 .unwrap();
             (written, load_workspace_payload().unwrap().unwrap())
@@ -705,12 +1059,48 @@ mod tests {
         assert!(markdown.contains("Read top to bottom."));
         let value: Value = serde_json::from_str(&loaded).unwrap();
         let groups = value["state"]["groups"].as_array().unwrap();
-        let open = groups.iter().find(|group| group["id"] == "g_bpeopen").unwrap();
+        let open = groups
+            .iter()
+            .find(|group| group["id"] == "g_bpeopen")
+            .unwrap();
         assert_eq!(open["body"], "Start with what you have.");
         assert_eq!(
             value["state"]["projects"][0]["markdownVersion"],
             "0.6 · testable paint loop (Ruks order)"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unchanged_workspace_files_are_not_rewritten() {
+        let dir = std::env::temp_dir().join(format!(
+            "projentic-skip-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let payload = r##"{"state":{"version":16,"projects":[{"id":"p1","name":"Demo","description":"intro","sourcePath":""}],"tasks":[{"id":"t_paint","projectId":"p1","name":"Paint","description":"body","status":"active","kanbanColumn":"todo","tagIds":[],"groupId":"g_art","dependsOnIds":[],"utilizeIds":[],"mayUtilizeIds":[],"order":0,"createdAt":"2026-01-01T00:00:00Z"}],"groups":[{"id":"g_art","projectId":"p1","name":"Art","parentId":null,"color":"#112233","body":"","dependsOnIds":[],"order":0}],"notes":[],"tags":[],"customChecklists":[],"settings":{"theme":"light"},"activeProjectId":"p1"},"version":0}"##;
+        with_workspace(&dir, || {
+            let mut expects = 0usize;
+            save_workspace_payload(payload, &mut |_| expects += 1, &mut |_| {}).unwrap();
+            assert!(
+                expects >= 3,
+                "first save writes markdown, sidecar, and workspace json, got {expects}"
+            );
+
+            expects = 0;
+            save_workspace_payload(payload, &mut |_| expects += 1, &mut |_| {}).unwrap();
+            assert_eq!(expects, 0, "last-written bytes should skip a second save");
+
+            last_written().clear();
+            expects = 0;
+            save_workspace_payload(payload, &mut |_| expects += 1, &mut |_| {}).unwrap();
+            assert_eq!(expects, 0, "bytes already on disk should skip the write");
+        });
         let _ = fs::remove_dir_all(&dir);
     }
 }

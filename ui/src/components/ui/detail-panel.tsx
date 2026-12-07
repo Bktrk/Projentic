@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 /** Inspector rail (task details, index entry). Same chrome everywhere. */
 export function DetailPanel({
@@ -35,8 +36,12 @@ export function DetailPanelHeader({
 }) {
   return (
     <div className="flex items-center gap-2 border-b border-border px-3 py-[var(--header-pad-y)]">
-      <h2 className="min-w-0 flex-1 truncate text-[length:var(--text-panel)] font-semibold tracking-tight">
-        {title}
+      <h2 className="min-w-0 flex-1 text-[length:var(--text-panel)] font-semibold tracking-tight">
+        {typeof title === "string" ? (
+          <MiddleTruncate>{title}</MiddleTruncate>
+        ) : (
+          title
+        )}
       </h2>
       {children}
       {onClose ? (

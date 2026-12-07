@@ -17,6 +17,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { markdownSnippet } from "@/lib/markdown-snippet";
 import { cn } from "@/lib/utils";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 type Hit =
   | { kind: "task"; id: string; title: string; hint?: string; projectId: string }
@@ -305,9 +306,9 @@ function ResultSection({
               )}
               onClick={() => onPick(h)}
             >
-              <span className="truncate text-xs font-medium text-foreground">
+              <MiddleTruncate className="text-xs font-medium text-foreground">
                 {h.title}
-              </span>
+              </MiddleTruncate>
               {h.hint && (
                 <span className="truncate text-[10px] text-muted-foreground">
                   {h.hint}

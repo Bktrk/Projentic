@@ -1,20 +1,29 @@
 import {
+  Bot,
   Download,
+  FolderKanban,
   Link2,
   CalendarDays,
   CheckSquare,
   GitBranch,
   ImageIcon,
+  Layers,
   LayoutGrid,
   ListChecks,
   NotebookPen,
   Settings,
-  Timer,
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ProjectSwitcher } from "./project-switcher";
 import { GlobalSearch } from "./global-search";
 import { AppSidebar } from "./app-sidebar";
+import { SidebarTree, useStoredExpanded, type SidebarTreeItem } from "./sidebar-tree";
+import {
+  GRAPH_TREE_STORAGE_KEY,
+  buildGraphSidebarTree,
+  sidebarTreeActiveId,
+  type SidebarTreeNode,
+} from "@/lib/sidebar-tree";
 import { ExportProjectDialog } from "@/components/export-project-dialog";
 import { useStore } from "@/lib/store";
 import { useLayerTasks } from "@/lib/selectors";
@@ -33,13 +42,91 @@ const NAV: { id: ViewType; label: string; icon: React.ElementType }[] = [
   { id: "calendar", label: "Calendar", icon: CalendarDays },
   { id: "notes", label: "Notes", icon: NotebookPen },
   { id: "gallery", label: "Gallery", icon: ImageIcon },
-  { id: "pomodoro", label: "Pomodoro", icon: Timer },
+  { id: "agent-jobs", label: "Agent jobs", icon: Bot },
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
+function mapGraphTreeItems(nodes: SidebarTreeNode[]): SidebarTreeItem[] {
+  return nodes.map((n) => ({
+    id: n.id,
+    label: n.label,
+    icon: n.kind === "project" ? FolderKanban : Layers,
+    color: n.color,
+    children: mapGraphTreeItems(n.children),
+  }));
+}
+
+function GraphNavTree({ onNavigate }: { onNavigate: () => void }) {
+  const view = useStore((s) => s.activeView);
+  const projectId = useStore((s) => s.activeProjectId);
+  const groupId = useStore((s) => s.graphScopeGroupId);
+  const projects = useStore((s) => s.projects);
+  const groups = useStore((s) => s.groups);
+  const folders = useStore((s) => s.layerFolders ?? []);
+  const setView = useStore((s) => s.setView);
+  const setActiveProject = useStore((s) => s.setActiveProject);
+  const openGroupGraph = useStore((s) => s.openGroupGraph);
+  const setGraphScopeGroupId = useStore((s) => s.setGraphScopeGroupId);
+  const setGraphEgoTaskId = useStore((s) => s.setGraphEgoTaskId);
+  const setSidebarOpen = useStore((s) => s.setSidebarOpen);
+  const { expanded, toggle } = useStoredExpanded(GRAPH_TREE_STORAGE_KEY);
+
+  const nodes = useMemo(
+    () => buildGraphSidebarTree(projects, groups, folders),
+    [projects, groups, folders],
+  );
+  const byId = useMemo(() => {
+    const map = new Map<string, SidebarTreeNode>();
+    const walk = (n: SidebarTreeNode) => {
+      map.set(n.id, n);
+      for (const c of n.children) walk(c);
+    };
+    for (const n of nodes) walk(n);
+    return map;
+  }, [nodes]);
+
+  const closeMobile = () => {
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      setSidebarOpen(false);
+    }
+  };
+
+  return (
+    <SidebarTree
+      root={{ id: "graph", label: "Graph", icon: GitBranch }}
+      items={mapGraphTreeItems(nodes)}
+      expanded={expanded}
+      onToggle={toggle}
+      activeId={sidebarTreeActiveId({
+        viewIsGraph: view === "graph",
+        projectId,
+        groupId,
+      })}
+      rootActive={view === "graph"}
+      onSelectRoot={onNavigate}
+      onSelect={(id) => {
+        const node = byId.get(id);
+        if (!node) return;
+        if (node.kind === "project") {
+          if (projectId !== node.id) setActiveProject(node.id);
+          else {
+            setGraphScopeGroupId(null);
+            setGraphEgoTaskId(null);
+          }
+          setView("graph");
+        } else {
+          if (projectId !== node.projectId) setActiveProject(node.projectId);
+          openGroupGraph(node.id);
+        }
+        closeMobile();
+      }}
+    />
+  );
+}
+
 function footerBtnClass(active: boolean) {
   return cn(
-    "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors",
+    "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm",
     active
       ? "bg-secondary font-medium text-foreground"
       : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
@@ -75,6 +162,9 @@ export function Sidebar() {
       items={navItems}
       activeId={view}
       onNavigate={setView}
+      renderItem={(item, ctx) =>
+        item.id === "graph" ? <GraphNavTree onNavigate={ctx.onNavigate} /> : undefined
+      }
       extras={
         <>
           <div className="px-3 pb-3">

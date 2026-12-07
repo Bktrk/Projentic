@@ -13,9 +13,12 @@ import {
 import { useStore } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PROJECT_MODE_OPTIONS, Segmented } from "@/components/ui/segmented";
+import type { ProjectMode } from "@/lib/agent-mode";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Switch } from "@/components/ui/switch";
 import { ColorDot } from "@/components/ui/color-dot";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { HslColorControl } from "@/components/ui/hsl-color-control";
 import {
   Dialog,
@@ -108,12 +111,16 @@ export function CreateProjectDialog({
 }) {
   const createProject = useStore((s) => s.createProject);
   const [name, setName] = useState("");
+  const [mode, setMode] = useState<ProjectMode>("review");
 
   return (
     <Dialog
       open={open}
       onOpenChange={(o) => {
-        if (!o) setName("");
+        if (!o) {
+          setName("");
+          setMode("review");
+        }
         onOpenChange(o);
       }}
     >
@@ -129,9 +136,10 @@ export function CreateProjectDialog({
           onSubmit={(e) => {
             e.preventDefault();
             if (!name.trim()) return;
-            createProject(name.trim());
+            createProject(name.trim(), "", { mode });
             onOpenChange(false);
             setName("");
+            setMode("review");
           }}
         >
           <Input
@@ -139,6 +147,12 @@ export function CreateProjectDialog({
             placeholder="Project name"
             value={name}
             onChange={(e) => setName(e.target.value)}
+          />
+          <Segmented
+            label="Project mode"
+            value={mode}
+            options={PROJECT_MODE_OPTIONS}
+            onChange={setMode}
           />
           <div className="flex justify-end gap-2">
             <Button
@@ -482,7 +496,7 @@ export function ProjectSwitcher() {
               )
             )}
           </span>
-          <span className="truncate">{p.name}</span>
+          <MiddleTruncate className="min-w-0 flex-1">{p.name}</MiddleTruncate>
         </button>
         <div className={cn("flex shrink-0 items-center gap-0.5", altHeld && "pointer-events-none")}>
           <Switch
@@ -630,7 +644,7 @@ export function ProjectSwitcher() {
             }}
             title="Double-click to rename · right-click to select for merge"
           >
-            <span className="truncate">{folder.name}</span>
+            <MiddleTruncate className="min-w-0 flex-1">{folder.name}</MiddleTruncate>
             <span className="shrink-0 text-[10px] font-normal opacity-70">
               {members.length}
             </span>
@@ -754,9 +768,9 @@ export function ProjectSwitcher() {
           )}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium leading-tight">
+          <MiddleTruncate className="text-sm font-medium leading-tight">
             {active?.name ?? "No project"}
-          </span>
+          </MiddleTruncate>
           <span className="block truncate text-[11px] text-muted-foreground">
             {projects.length} project{projects.length === 1 ? "" : "s"}
             {onLayerCount > 1 ? ` · ${onLayerCount} on` : ""}

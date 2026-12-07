@@ -17,6 +17,11 @@ import {
   normalizeForceParams,
   type ForceParams,
 } from "@/lib/graph-forces";
+import {
+  DEFAULT_GROUP_PHYSICS,
+  DEFAULT_GROUP_PULL,
+  normalizeGroupPull,
+} from "@/lib/graph-group-physics";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { GraphFloatingPanel } from "@/components/views/graph-floating-panel";
@@ -56,23 +61,35 @@ const GROW: {
 
 type Props = {
   paramsRef: { current: ForceParams };
+  groupPhysicsRef: { current: boolean };
+  groupPullRef: { current: number };
   onWake: () => void;
 };
 
 /** Isolated from the graph render loop so slider drags keep pointer capture. */
 export const GraphForcePanel = memo(function GraphForcePanel({
   paramsRef,
+  groupPhysicsRef,
+  groupPullRef,
   onWake,
 }: Props) {
   const stored = useStore((s) => s.settings.graphForces);
   const grow = useStore((s) => s.settings.graphGrow ?? "right");
   const lockOnMove = useStore((s) => s.settings.graphLockOnMove ?? false);
+  const groupPhysics = useStore(
+    (s) => s.settings.graphGroupPhysics ?? DEFAULT_GROUP_PHYSICS,
+  );
+  const storedPull = useStore((s) => s.settings.graphGroupPull);
   const updateSettings = useStore((s) => s.updateSettings);
   const [params, setParams] = useState<ForceParams>(() =>
     normalizeForceParams(stored ?? paramsRef.current),
   );
+  const [groupPull, setGroupPull] = useState(() =>
+    normalizeGroupPull(storedPull ?? groupPullRef.current ?? DEFAULT_GROUP_PULL),
+  );
 
   const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pullTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const next = normalizeForceParams(stored);
@@ -81,8 +98,19 @@ export const GraphForcePanel = memo(function GraphForcePanel({
   }, [stored, paramsRef]);
 
   useEffect(() => {
+    const next = normalizeGroupPull(storedPull ?? DEFAULT_GROUP_PULL);
+    groupPullRef.current = next;
+    setGroupPull(next);
+  }, [storedPull, groupPullRef]);
+
+  useEffect(() => {
+    groupPhysicsRef.current = groupPhysics;
+  }, [groupPhysics, groupPhysicsRef]);
+
+  useEffect(() => {
     return () => {
       if (persistTimer.current) clearTimeout(persistTimer.current);
+      if (pullTimer.current) clearTimeout(pullTimer.current);
     };
   }, []);
 
@@ -100,7 +128,7 @@ export const GraphForcePanel = memo(function GraphForcePanel({
   return (
     <GraphFloatingPanel
       title="Forces"
-      initialPos={{ left: 12, top: 12 }}
+      initialPos={{ left: 12, top: 56 }}
       headerRight={
         <Button
           size="sm"
@@ -146,6 +174,51 @@ export const GraphForcePanel = memo(function GraphForcePanel({
           aria-label="Lock position on move"
         />
       </label>
+      <label className="mb-2 flex cursor-pointer items-center justify-between gap-2">
+        <span className="text-[10px] text-muted-foreground">Group physics</span>
+        <Switch
+          checked={groupPhysics}
+          onCheckedChange={(v) => {
+            groupPhysicsRef.current = v;
+            updateSettings({ graphGroupPhysics: v });
+            onWake();
+          }}
+          aria-label="Group physics"
+        />
+      </label>
+      {groupPhysics && (
+        <label
+          className="mb-2 flex flex-col gap-0.5"
+          title="Pull nodes toward their family center"
+        >
+          <span className="flex items-center justify-between text-[10px]">
+            <span className="text-muted-foreground">Group pull</span>
+            <span className="tabular-nums text-muted-foreground">{groupPull}</span>
+          </span>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={groupPull}
+            aria-label="Group pull"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+            }}
+            onChange={(e) => {
+              const value = Number(e.target.value);
+              groupPullRef.current = value;
+              setGroupPull(value);
+              onWake();
+              if (pullTimer.current) clearTimeout(pullTimer.current);
+              pullTimer.current = setTimeout(() => {
+                updateSettings({ graphGroupPull: value });
+              }, 160);
+            }}
+            className="tint-slider h-6 w-full cursor-pointer touch-auto"
+          />
+        </label>
+      )}
       <div className="flex flex-col gap-1.5">
         {SLIDERS.map((s) => (
           <label key={s.key} className="flex flex-col gap-0.5" title={s.hint}>

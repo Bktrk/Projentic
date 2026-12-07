@@ -6,6 +6,7 @@ import { EmptyProjectsState } from "@/components/layout/project-switcher";
 import { TaskList } from "@/components/tasks/task-list";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { BottomSheet } from "@/components/ui/sheet";
+import { BotsDock } from "@/components/views/agent-bots-dock";
 import { ResizableRails } from "@/components/ui/resizable-rails";
 import { applyThemeColors, isThemeStreaming } from "@/lib/color";
 import { registerLocalServiceWorker, readTextFile } from "@/lib/local-files";
@@ -14,6 +15,8 @@ import { OutsideChangeDialog } from "@/components/outside-change-dialog";
 import { SharedEditOutlineDialog, useEditOutlineHotkey } from "@/components/edit-panels-dialog";
 import { useStoreHydration } from "@/lib/use-store-hydration";
 import { useSaveHotkey } from "@/lib/use-save-hotkey";
+import { useUndoHotkey } from "@/lib/use-undo-hotkey";
+import { beginExternalEdit, endExternalEdit } from "@/lib/history";
 import { isOutlineJsonPath, parseSaveText } from "@/lib/save-io";
 import {
   beginApplyingFromDisk,
@@ -46,11 +49,11 @@ const NotesView = lazy(() =>
 const GalleryView = lazy(() =>
   import("@/components/views/gallery-view").then((m) => ({ default: m.GalleryView })),
 );
+const AgentJobsView = lazy(() =>
+  import("@/components/views/agent-jobs-view").then((m) => ({ default: m.AgentJobsView })),
+);
 const SettingsView = lazy(() =>
   import("@/components/views/settings-view").then((m) => ({ default: m.SettingsView })),
-);
-const PomodoroView = lazy(() =>
-  import("@/components/views/pomodoro-view").then((m) => ({ default: m.PomodoroView })),
 );
 const ChecklistsView = lazy(() =>
   import("@/components/views/checklists-view").then((m) => ({ default: m.ChecklistsView })),
@@ -84,8 +87,10 @@ function useWorkspaceRefresh(ready: boolean) {
         const decision = considerSettledPath(path);
         if (decision !== "reload") return;
         beginApplyingFromDisk();
+        beginExternalEdit(path);
         allowAppDataWrites(false);
         void useStore.persist.rehydrate()?.finally(() => {
+          endExternalEdit(path);
           endApplyingFromDisk();
           if (!closed) allowAppDataWrites(true);
         });
@@ -133,6 +138,7 @@ export function App() {
   );
   useEditOutlineHotkey();
   useSaveHotkey();
+  useUndoHotkey();
   useWorkspaceRefresh(hydrated);
 
   useEffect(() => {
@@ -264,12 +270,12 @@ export function App() {
       setStoriesOpen(false);
     };
     const onPop = () => setStoriesOpen(window.location.pathname.startsWith("/stories"));
-    window.addEventListener("bpp-open-stories", open);
-    window.addEventListener("bpp-close-stories", close);
+    window.addEventListener("projentic-open-stories", open);
+    window.addEventListener("projentic-close-stories", close);
     window.addEventListener("popstate", onPop);
     return () => {
-      window.removeEventListener("bpp-open-stories", open);
-      window.removeEventListener("bpp-close-stories", close);
+      window.removeEventListener("projentic-open-stories", open);
+      window.removeEventListener("projentic-close-stories", close);
       window.removeEventListener("popstate", onPop);
     };
   }, []);
@@ -296,7 +302,12 @@ export function App() {
 
   const pane = (id: ViewType, node: ReactNode) =>
     id === view || seen.has(id) ? (
-      <div className={cn("min-h-0 min-w-0 flex-1 flex-col overflow-hidden", view === id ? "flex" : "hidden")}>
+      <div
+        className={cn(
+          "min-h-0 min-w-0 flex-1 flex-col overflow-hidden pt-[var(--top-overlay-h)]",
+          view === id ? "flex" : "hidden",
+        )}
+      >
         {node}
       </div>
     ) : null;
@@ -307,7 +318,7 @@ export function App() {
     view !== "notes" &&
     view !== "settings" &&
     view !== "gallery" &&
-    view !== "pomodoro" &&
+    view !== "agent-jobs" &&
     view !== "checklists" &&
     ((view !== "calendar" && view !== "deps") || calendarDetailOpen);
 
@@ -326,13 +337,15 @@ export function App() {
               onWidthRem: (rem) => updateSettings({ sidebarWidth: rem }),
               children: <Sidebar />,
             }}
+            overlay={<Topbar railOpen={showDetail} />}
             main={
               <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-                <Topbar />
                 <div className="flex min-h-0 flex-1 overflow-hidden">
                   <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
                     {noProjects && view !== "settings" ? (
-                      <EmptyProjectsState />
+                      <div className="flex min-h-0 flex-1 flex-col overflow-hidden pt-[var(--top-overlay-h)]">
+                        <EmptyProjectsState />
+                      </div>
                     ) : (
                       <>
                         {pane("list", <TaskList />)}
@@ -350,11 +363,12 @@ export function App() {
                         {pane("calendar", <LazyPane><CalendarView /></LazyPane>)}
                         {pane("notes", <LazyPane><NotesView /></LazyPane>)}
                         {pane("gallery", <LazyPane><GalleryView /></LazyPane>)}
-                        {pane("pomodoro", <LazyPane><PomodoroView /></LazyPane>)}
+                        {pane("agent-jobs", <LazyPane><AgentJobsView /></LazyPane>)}
                         {pane("settings", <LazyPane><SettingsView /></LazyPane>)}
                       </>
                     )}
                   </main>
+                  <BotsDock />
                   {showDetail && (
                     <BottomSheet
                       className="z-[70]"

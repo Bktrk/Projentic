@@ -2,6 +2,7 @@ import { ImageIcon } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { useLayerTasks } from "@/lib/selectors";
 import { formatDate, safeImageSrc } from "@/lib/utils";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 export function GalleryView() {
   const projectId = useStore((s) => s.activeProjectId);
@@ -61,7 +62,7 @@ export function GalleryView() {
               />
             </div>
             <div className="p-3">
-              <p className="truncate text-sm font-medium">{t.name}</p>
+              <MiddleTruncate className="text-sm font-medium">{t.name}</MiddleTruncate>
               <p className="text-[11px] text-muted-foreground">
                 Completed {formatDate(t.completedAt)}
               </p>

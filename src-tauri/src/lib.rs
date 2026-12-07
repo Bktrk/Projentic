@@ -1,6 +1,10 @@
 //! Thin Tauri shell. File IO, parsing, and the watcher live in the workspace
 //! crates. The webview only renders and sends edits back.
 
+mod agent_chat;
+mod agent_connection;
+mod fps;
+mod reports;
 mod workspace;
 
 use std::fs;
@@ -10,11 +14,12 @@ use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use bpp_markdown::{parse_outline, serialize_outline};
-use bpp_model::{
-    apply_extras, extract_extras, extras_path, parse_extras, serialize_extras, Outline,
+use projentic_markdown::{parse_outline, serialize_outline};
+use projentic_model::{
+    apply_extras, extract_extras, extras_path, parse_extras, resolve_extras_path, serialize_extras,
+    Outline,
 };
-use bpp_store::{
+use projentic_store::{
     write_atomically, DirectoryWatch, OutlineWatch, SettledExtras, SettledOutline, WatchConfig,
 };
 use serde::Serialize;
@@ -52,7 +57,7 @@ impl AppState {
     fn install_watch(&self, app: &AppHandle, path: &str) -> Result<(), String> {
         let (watch, receiver) = OutlineWatch::start(PathBuf::from(path), WatchConfig::default())
             .map_err(|error| error.to_string())?;
-        let extras_file = extras_path(Path::new(path));
+        let extras_file = resolve_extras_path(Path::new(path));
         let (extras_watch, extras_receiver) =
             OutlineWatch::start_extras(&extras_file, WatchConfig::default())
                 .map_err(|error| error.to_string())?;
@@ -123,9 +128,10 @@ fn emit_merged(handle: &AppHandle, path: &str) {
 }
 
 fn read_merged(path: &str) -> Result<Outline, String> {
-    let source = fs::read_to_string(path).map_err(|error| format!("could not read {path}: {error}"))?;
+    let source =
+        fs::read_to_string(path).map_err(|error| format!("could not read {path}: {error}"))?;
     let mut outline = parse_outline(&source).map_err(|error| error.to_string())?;
-    let sidecar = extras_path(Path::new(path));
+    let sidecar = resolve_extras_path(Path::new(path));
     if sidecar.is_file() {
         if let Ok(text) = fs::read_to_string(&sidecar) {
             if let Ok(extras) = parse_extras(&text) {
@@ -228,7 +234,8 @@ fn save_outline(state: State<'_, AppState>, path: String, outline: Outline) -> R
                     .save(&extras_text)
                     .map_err(|error| error.to_string());
             }
-            return write_atomically(&sidecar, extras_text.as_bytes()).map_err(|error| error.to_string());
+            return write_atomically(&sidecar, extras_text.as_bytes())
+                .map_err(|error| error.to_string());
         }
     }
     write_atomically(Path::new(&path), text.as_bytes()).map_err(|error| error.to_string())?;
@@ -236,7 +243,7 @@ fn save_outline(state: State<'_, AppState>, path: String, outline: Outline) -> R
 }
 
 pub(crate) fn examples_directory() -> Option<PathBuf> {
-    if let Ok(from_env) = std::env::var("BPP_EXAMPLES") {
+    if let Ok(from_env) = workspace::env_or_legacy("PROJENTIC_EXAMPLES", "BPP_EXAMPLES") {
         let path = PathBuf::from(from_env);
         if path.is_dir() {
             return Some(path);
@@ -256,7 +263,7 @@ pub(crate) fn examples_directory() -> Option<PathBuf> {
         for _ in 0..8 {
             let candidate = directory.join("examples");
             if candidate.join("engine-direction.md").is_file()
-                || candidate.join("bpproj.md").is_file()
+                || candidate.join("projentic.md").is_file()
             {
                 return Some(candidate);
             }
@@ -273,7 +280,7 @@ fn load_workspace() -> Result<Option<String>, String> {
     workspace::load_workspace_payload()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_workspace(state: State<'_, AppState>, payload: String) -> Result<(), String> {
     let session = state
         .session
@@ -335,13 +342,23 @@ fn paths_from_env(name: &str) -> Option<Vec<String>> {
         .filter(|path| !path.is_empty())
         .map(str::to_string)
         .collect();
-    if paths.is_empty() { None } else { Some(paths) }
+    if paths.is_empty() {
+        None
+    } else {
+        Some(paths)
+    }
 }
 
 #[tauri::command]
 async fn pick_open_files(app: tauri::AppHandle, multiple: bool) -> Result<Vec<String>, String> {
-    if let Some(paths) = paths_from_env("BPP_PICK_OPEN") {
-        return Ok(if multiple { paths } else { paths.into_iter().take(1).collect() });
+    if let Some(paths) =
+        paths_from_env("PROJENTIC_PICK_OPEN").or_else(|| paths_from_env("BPP_PICK_OPEN"))
+    {
+        return Ok(if multiple {
+            paths
+        } else {
+            paths.into_iter().take(1).collect()
+        });
     }
     use tauri_plugin_dialog::DialogExt;
     let (sender, receiver) = std::sync::mpsc::channel();
@@ -366,8 +383,14 @@ async fn pick_open_files(app: tauri::AppHandle, multiple: bool) -> Result<Vec<St
 }
 
 #[tauri::command]
-async fn pick_save_path(app: tauri::AppHandle, suggested_name: String) -> Result<Option<String>, String> {
-    if let Some(path) = paths_from_env("BPP_PICK_SAVE").and_then(|paths| paths.into_iter().next()) {
+async fn pick_save_path(
+    app: tauri::AppHandle,
+    suggested_name: String,
+) -> Result<Option<String>, String> {
+    if let Some(path) = paths_from_env("PROJENTIC_PICK_SAVE")
+        .or_else(|| paths_from_env("BPP_PICK_SAVE"))
+        .and_then(|paths| paths.into_iter().next())
+    {
         return Ok(Some(path));
     }
     use tauri_plugin_dialog::DialogExt;
@@ -386,14 +409,80 @@ async fn pick_save_path(app: tauri::AppHandle, suggested_name: String) -> Result
     picked.map(file_path_string).transpose()
 }
 
+#[tauri::command]
+fn fps_overlay_enabled() -> bool {
+    fps::enabled()
+}
+
+pub fn run_fps_cli(mode: Option<&str>) -> Result<(), String> {
+    fps::run_cli(mode)
+}
+
+/// One-time copy of WebKit/app data so a renamed bundle id does not drop settings.
+fn xdg_home(env: &str, fallback: &[&str]) -> PathBuf {
+    if let Ok(value) = std::env::var(env) {
+        if !value.trim().is_empty() {
+            return PathBuf::from(value);
+        }
+    }
+    let mut path = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()));
+    for part in fallback {
+        path.push(part);
+    }
+    path
+}
+
+fn copy_dir_if_needed(from: &Path, to: &Path) {
+    if to.exists() || !from.is_dir() {
+        return;
+    }
+    let _ = copy_dir_all(from, to);
+}
+
+fn copy_dir_all(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let src = entry.path();
+        let dest = to.join(entry.file_name());
+        if src.is_dir() {
+            copy_dir_all(&src, &dest)?;
+        } else {
+            fs::copy(&src, &dest)?;
+        }
+    }
+    Ok(())
+}
+
+fn migrate_legacy_app_dirs() {
+    let data = xdg_home("XDG_DATA_HOME", &[".local", "share"]);
+    copy_dir_if_needed(
+        &data.join("com.bktrk.bpp"),
+        &data.join("com.bktrk.projentic"),
+    );
+    let config = xdg_home("XDG_CONFIG_HOME", &[".config"]);
+    copy_dir_if_needed(
+        &config.join("com.bktrk.bpp"),
+        &config.join("com.bktrk.projentic"),
+    );
+    let cache = xdg_home("XDG_CACHE_HOME", &[".cache"]);
+    copy_dir_if_needed(
+        &cache.join("com.bktrk.bpp"),
+        &cache.join("com.bktrk.projentic"),
+    );
+}
+
 pub fn run() {
+    migrate_legacy_app_dirs();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        .manage(reports::ReportsWatch::default())
         .setup(|app| {
             let directory = workspace::workspace_directory();
             let _ = fs::create_dir_all(directory.join("projects"));
-            if let Ok((watch, receiver)) = DirectoryWatch::start(&directory, WatchConfig::default()) {
+            if let Ok((watch, receiver)) = DirectoryWatch::start(&directory, WatchConfig::default())
+            {
                 for path in workspace::bound_source_paths() {
                     watch.watch_path(&path);
                 }
@@ -410,6 +499,8 @@ pub fn run() {
                     .unwrap_or_else(|poison| poison.into_inner());
                 session.directory_watch = Some(watch);
             }
+            agent_chat::start_watch(app.handle());
+            fps::start_watch(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -423,8 +514,20 @@ pub fn run() {
             pick_save_path,
             read_text_file,
             read_text_path,
-            write_text_file
+            write_text_file,
+            fps_overlay_enabled,
+            agent_connection::agent_connections_list,
+            agent_connection::agent_connect,
+            agent_connection::agent_disconnect,
+            agent_connection::agent_chat_read,
+            agent_connection::agent_send_message,
+            agent_connection::agent_send_job,
+            agent_connection::agent_compress_chat,
+            reports::reports_read,
+            reports::reports_add,
+            reports::reports_mark_sent,
+            reports::reports_watch
         ])
         .run(tauri::generate_context!())
-        .expect("BPP failed to start");
+        .expect("Projentic failed to start");
 }

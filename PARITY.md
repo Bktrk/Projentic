@@ -1,6 +1,6 @@
 # Parity
 
-Straight conversion of BPP-Old. Each row is one control or route: what it is, where the old app puts it, and the status in this app. `match` means the same control, in the same panel, in the same order, with the same action.
+Straight conversion of the old app. Each row is one control or route: what it is, where the old app puts it, and the status in this app. `match` means the same control, in the same panel, in the same order, with the same action.
 
 The shared view, dialog, row, and panel components are the old source. The shell (`App`) follows the old `AppShell`: search, project switcher, then progress, then the nav, with Settings and Export pinned at the bottom; empty-project state; mobile task sheet; Ctrl/Cmd+S; and the disk-change dialog.
 
@@ -9,7 +9,7 @@ The shared view, dialog, row, and panel components are the old source. The shell
 | Route `/` projects workspace | App entry | match |
 | Route `/stories` timeline workspace | Stories entry, also Settings → BPStories | match |
 | Loading… | Full window until the store hydrates | match |
-| Product title BPProjects | Sidebar, top | match |
+| Product title Projentic | Sidebar, top | match |
 | Open menu | Top bar, left, mobile only | match |
 | Close sidebar | Sidebar header, mobile only | match |
 | Search layers | Sidebar, first block under the title | match |
@@ -23,7 +23,6 @@ The shared view, dialog, row, and panel components are the old source. The shell
 | Nav Calendar | Sidebar nav, 6th | match |
 | Nav Notes | Sidebar nav, 7th | match |
 | Nav Gallery | Sidebar nav, 8th | match |
-| Nav Pomodoro | Sidebar nav, 9th | match |
 | Settings | Sidebar footer, pinned, above Export | match |
 | Export project | Sidebar footer, pinned, last | match |
 | New project | Switcher menu | match |
@@ -80,9 +79,6 @@ The shared view, dialog, row, and panel components are the old source. The shell
 | Summarize / Linked | Notes editor | match |
 | Delete note dialog | Notes | match |
 | Gallery grid or empty state | Gallery main | match |
-| Pomodoro Focus / Short break / Long break | Pomodoro, under the title | match |
-| Start / Pause / Reset / Skip | Pomodoro timer | match |
-| Focus on checklist / Durations | Pomodoro, below the timer | match |
 | Settings Apps → BPStories | Settings, first section | match |
 | Appearance Brightness / Theme / Chrome / Main color / HSL / Glass / Tint | Settings, under Apps | match |
 | Graph layout and grow | Settings, under Appearance | match |
@@ -112,5 +108,5 @@ The shared view, dialog, row, and panel components are the old source. The shell
 | Stories Settings / Export | Stories sidebar, bottom | match |
 | Story switcher New / Import / Rename / Delete | Stories sidebar footer | match |
 | Edit timeline dialog | Stories, Escape on the timeline | match |
-| BPProjects card | Stories settings, returns to `/` | match |
+| Projentic card | Stories settings, returns to `/` | match |
 | No stories / New story / Import save | Stories timeline and index empty states | match |

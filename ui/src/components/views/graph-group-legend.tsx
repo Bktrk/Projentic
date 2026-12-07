@@ -4,6 +4,7 @@ import type { TaskGroup } from "@/lib/types";
 import { groupColor } from "@/lib/types";
 import { groupAncestors, groupChildren } from "@/lib/group-tree";
 import { cn } from "@/lib/utils";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 export type LegendGroupRow = TaskGroup & { depth: number };
 
@@ -127,7 +128,7 @@ export function GraphGroupLegend({
   return (
     <div
       ref={rootRef}
-      className="absolute z-30 flex max-h-[min(50%,20rem)] w-[12.5rem] flex-col overflow-hidden rounded-lg border border-border bg-[color-mix(in_oklab,var(--app-card,#151820)_var(--app-glass,40%),transparent)] text-foreground shadow-lg ring-1 ring-border/60 backdrop-blur-[3px]"
+      className="absolute z-30 flex max-h-[min(50%,20rem)] w-[12.5rem] flex-col overflow-hidden rounded-lg border border-border bg-[color-mix(in_oklab,var(--app-card,#151820)_var(--app-glass,40%),transparent)] text-foreground shadow-lg ring-1 ring-border/60"
       style={{ left: pos.left, bottom: pos.bottom }}
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
@@ -208,9 +209,9 @@ export function GraphGroupLegend({
                       className="h-2.5 w-2.5 shrink-0 rounded-sm border border-border"
                       style={{ background: color }}
                     />
-                    <span className="min-w-0 flex-1 truncate text-foreground/90">
+                    <MiddleTruncate className="min-w-0 flex-1 text-foreground/90">
                       {g.name}
-                    </span>
+                    </MiddleTruncate>
                   </button>
                 );
               })

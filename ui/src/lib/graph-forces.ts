@@ -1,3 +1,16 @@
+import {
+  circleFromMembers,
+  circlesOverlap,
+  DEFAULT_GROUP_PULL,
+  GROUP_BLOB_PAD,
+  normalizeGroupPull,
+  type GroupCircle,
+} from "./graph-group-physics";
+import {
+  applyAllNodeRepulsion,
+  applyFamilyNodeRepulsion,
+} from "./graph-quadtree";
+
 export type ForceEdgeKind = "dep" | "utilize" | "mayUtilize";
 
 export type ForceEdge = {
@@ -98,6 +111,14 @@ const COLLIDE_PUSH = 0.5;
 
 export const FORCE_SLEEP_ENERGY = 0.22;
 export const FORCE_SLEEP_FRAMES = 5;
+/** Sim ticks per frame while a node is pinned by drag. */
+export const FORCE_DRAG_TICKS = 1;
+const REPULSE_CUTOFF_CAP = 1200;
+
+export function repulsionCutoff2(rest: number): number {
+  const cutoff = Math.min(rest * 2.6, REPULSE_CUTOFF_CAP);
+  return cutoff * cutoff;
+}
 
 function lerp(t: number, a: number, b: number) {
   return a + (Math.min(100, Math.max(0, t)) / 100) * (b - a);
@@ -143,6 +164,36 @@ export function restLength(kind: ForceEdgeKind | undefined, base: number): numbe
   return base;
 }
 
+type PadSlice = {
+  key: string;
+  bodies: Map<string, ForceBody>;
+  edges: ForceEdge[];
+  cx: number;
+  cy: number;
+  energy: number;
+  awake: boolean;
+};
+
+type PadCache = {
+  version: number;
+  bodyCount: number;
+  edgeKey: string;
+  regionKeys: string[];
+  projOf: Map<string, string>;
+  bodyRef: Map<string, ForceBody>;
+  slices: PadSlice[];
+};
+
+type FamilyBucket = {
+  key: string;
+  indices: number[];
+  members: { x: number; y: number }[];
+  circle: GroupCircle;
+  /** Frozen gravity well; not the live centroid. */
+  gx: number;
+  gy: number;
+};
+
 /** Reused buffers so each tick does not allocate. */
 export type ForceScratch = {
   list: ForceBody[];
@@ -155,7 +206,27 @@ export type ForceScratch = {
   idKey: string;
   edgeKey: string;
   cap: number;
+  /** Per-project (and leftover) scratch, keyed by pad id. */
+  nested: Map<string, ForceScratch>;
+  padCache: PadCache;
+  families: FamilyBucket[];
+  famKeys: string[];
+  famOf: Int16Array;
+  overlap: boolean[][];
+  familyN: number;
 };
+
+function emptyPadCache(): PadCache {
+  return {
+    version: 0,
+    bodyCount: -1,
+    edgeKey: "\x00",
+    regionKeys: [],
+    projOf: new Map(),
+    bodyRef: new Map(),
+    slices: [],
+  };
+}
 
 export function createForceScratch(): ForceScratch {
   const cap = 32;
@@ -170,7 +241,35 @@ export function createForceScratch(): ForceScratch {
     idKey: "",
     edgeKey: "",
     cap,
+    nested: new Map(),
+    padCache: emptyPadCache(),
+    families: [],
+    famKeys: [],
+    famOf: new Int16Array(16),
+    overlap: [],
+    familyN: -1,
   };
+}
+
+export function padCacheVersion(s: ForceScratch): number {
+  return s.padCache.version;
+}
+
+/** Mark every pad awake so the next tick does not skip them. */
+export function wakeForceScratch(s: ForceScratch): void {
+  for (const sl of s.padCache.slices) {
+    sl.awake = true;
+    sl.energy = Infinity;
+  }
+}
+
+function padScratch(parent: ForceScratch, key: string): ForceScratch {
+  let child = parent.nested.get(key);
+  if (!child) {
+    child = createForceScratch();
+    parent.nested.set(key, child);
+  }
+  return child;
 }
 
 function growScratch(s: ForceScratch, n: number) {
@@ -284,38 +383,20 @@ export function stepForces(
   const degree = s.degree;
   const pin = s.pin;
   const maxDeg = s.maxDeg;
-  const cutoff2 = (rest * 2.6) * (rest * 2.6);
+  const cutoff2 = repulsionCutoff2(rest);
 
-  for (let i = 0; i < n; i++) {
-    const a = list[i];
-    const pi = pin[i];
-    for (let j = i + 1; j < n; j++) {
-      if (pi && pin[j]) continue;
-      const b = list[j];
-      let dx = a.x - b.x;
-      let dy = a.y - b.y;
-      let d2 = dx * dx + dy * dy;
-      if (d2 > cutoff2) continue;
-      if (d2 < MIN_D * MIN_D) {
-        dx = (Math.random() - 0.5) * MIN_D;
-        dy = (Math.random() - 0.5) * MIN_D;
-        d2 = dx * dx + dy * dy;
-      }
-      const d = Math.sqrt(d2);
-      let f = repulse / d2;
-      if (d < collide) f += ((collide - d) / d) * COLLIDE_PUSH;
-      const ux = dx / d;
-      const uy = dy / d;
-      if (!pi) {
-        fx[i] += ux * f;
-        fy[i] += uy * f;
-      }
-      if (!pin[j]) {
-        fx[j] -= ux * f;
-        fy[j] -= uy * f;
-      }
-    }
-  }
+  applyAllNodeRepulsion(
+    list,
+    fx,
+    fy,
+    pin,
+    n,
+    repulse,
+    collide,
+    cutoff2,
+    MIN_D,
+    COLLIDE_PUSH,
+  );
 
   for (const e of edges) {
     const i = index.get(e.from);
@@ -455,10 +536,247 @@ export type ForcePad = {
 };
 
 /**
+ * Center of an axis-aligned bbox over node positions.
+ * Uniform card size means card-AABB and center-AABB share this point.
+ * Empty → fallback (single-project origin).
+ */
+export function bodiesBBoxCenter(
+  bodies: Iterable<{ x: number; y: number }>,
+  fallbackCx: number,
+  fallbackCy: number,
+): { cx: number; cy: number } {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let n = 0;
+  for (const b of bodies) {
+    n += 1;
+    if (b.x < minX) minX = b.x;
+    if (b.x > maxX) maxX = b.x;
+    if (b.y < minY) minY = b.y;
+    if (b.y > maxY) maxY = b.y;
+  }
+  if (!n) return { cx: fallbackCx, cy: fallbackCy };
+  return { cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
+}
+
+function regionKeyList(
+  regions: readonly ForcePad[] | null | undefined,
+): string[] {
+  if (!regions?.length) return [];
+  const keys: string[] = [];
+  for (let i = 0; i < regions.length; i++) keys.push(regions[i].projectId);
+  return keys;
+}
+
+function sameRegionKeys(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function padsNeedRebuild(
+  cache: PadCache,
+  bodies: Map<string, ForceBody>,
+  projectOf: Map<string, string> | null | undefined,
+  edgeKey: string,
+  regionKeys: string[],
+  split: boolean,
+): boolean {
+  if (cache.bodyCount !== bodies.size) return true;
+  if (cache.edgeKey !== edgeKey) return true;
+  if (!sameRegionKeys(cache.regionKeys, regionKeys)) return true;
+  if (!split) {
+    if (cache.slices.length !== 1 || cache.slices[0].bodies !== bodies) return true;
+    for (const [id, b] of bodies) {
+      if (cache.bodyRef.get(id) !== b) return true;
+    }
+    return false;
+  }
+  for (const [id, b] of bodies) {
+    if (cache.bodyRef.get(id) !== b) return true;
+    if ((cache.projOf.get(id) ?? "") !== (projectOf?.get(id) ?? "")) return true;
+  }
+  return false;
+}
+
+/**
+ * Refresh only leftover / unsplit wells to the shared origin.
+ * Project-pad cx/cy stay frozen from rebuild (that pad's body bbox) so
+ * gravity does not chase a live AABB — including a shared global one.
+ */
+function updatePadCenters(
+  cache: PadCache,
+  regions: readonly ForcePad[] | null | undefined,
+  fallbackCx: number,
+  fallbackCy: number,
+) {
+  if (!regions?.length) {
+    for (let i = 0; i < cache.slices.length; i++) {
+      cache.slices[i].cx = fallbackCx;
+      cache.slices[i].cy = fallbackCy;
+    }
+    return;
+  }
+  for (let i = 0; i < cache.slices.length; i++) {
+    const sl = cache.slices[i];
+    if (sl.key === "" || sl.key === "leftover") {
+      sl.cx = fallbackCx;
+      sl.cy = fallbackCy;
+    }
+  }
+}
+
+function rebuildPadCache(
+  cache: PadCache,
+  bodies: Map<string, ForceBody>,
+  edges: ForceEdge[],
+  regions: readonly ForcePad[] | null | undefined,
+  projectOf: Map<string, string> | null | undefined,
+  fallbackCx: number,
+  fallbackCy: number,
+  edgeKey: string,
+  regionKeys: string[],
+  split: boolean,
+) {
+  cache.version += 1;
+  cache.bodyCount = bodies.size;
+  cache.edgeKey = edgeKey;
+  cache.regionKeys = regionKeys;
+  cache.projOf.clear();
+  cache.bodyRef.clear();
+  for (const [id, b] of bodies) {
+    cache.bodyRef.set(id, b);
+    cache.projOf.set(id, projectOf?.get(id) ?? "");
+  }
+
+  if (!split) {
+    cache.slices = [
+      {
+        key: "",
+        bodies,
+        edges,
+        cx: fallbackCx,
+        cy: fallbackCy,
+        energy: Infinity,
+        awake: true,
+      },
+    ];
+    return;
+  }
+
+  const regionIds = new Set<string>();
+  for (let i = 0; i < regions!.length; i++) regionIds.add(regions![i].projectId);
+
+  const buckets = new Map<string, Map<string, ForceBody>>();
+  const leftover = new Map<string, ForceBody>();
+  for (const [id, b] of bodies) {
+    const pid = cache.projOf.get(id) ?? "";
+    if (pid && regionIds.has(pid)) {
+      let m = buckets.get(pid);
+      if (!m) {
+        m = new Map();
+        buckets.set(pid, m);
+      }
+      m.set(id, b);
+    } else {
+      leftover.set(id, b);
+    }
+  }
+
+  const edgeBuckets = new Map<string, ForceEdge[]>();
+  const leftoverEdges: ForceEdge[] = [];
+  for (const e of edges) {
+    const pf = cache.projOf.get(e.from) ?? "";
+    const pt = cache.projOf.get(e.to) ?? "";
+    if (pf && pf === pt) {
+      const bucket = buckets.get(pf);
+      if (bucket?.has(e.from) && bucket.has(e.to)) {
+        let list = edgeBuckets.get(pf);
+        if (!list) {
+          list = [];
+          edgeBuckets.set(pf, list);
+        }
+        list.push(e);
+        continue;
+      }
+    }
+    if (leftover.has(e.from) && leftover.has(e.to)) leftoverEdges.push(e);
+  }
+
+  const slices: PadSlice[] = [];
+  for (let i = 0; i < regions!.length; i++) {
+    const r = regions![i];
+    const subset = buckets.get(r.projectId);
+    if (!subset?.size) continue;
+    const mid = bodiesBBoxCenter(subset.values(), fallbackCx, fallbackCy);
+    slices.push({
+      key: r.projectId,
+      bodies: subset,
+      edges: edgeBuckets.get(r.projectId) ?? [],
+      cx: mid.cx,
+      cy: mid.cy,
+      energy: Infinity,
+      awake: true,
+    });
+  }
+  if (leftover.size) {
+    slices.push({
+      key: "leftover",
+      bodies: leftover,
+      edges: leftoverEdges,
+      cx: fallbackCx,
+      cy: fallbackCy,
+      energy: Infinity,
+      awake: true,
+    });
+  }
+  cache.slices = slices;
+}
+
+function syncPadCache(
+  s: ForceScratch,
+  bodies: Map<string, ForceBody>,
+  edges: ForceEdge[],
+  regions: readonly ForcePad[] | null | undefined,
+  projectOf: Map<string, string> | null | undefined,
+  fallbackCx: number,
+  fallbackCy: number,
+  edgeKey: string,
+): PadCache {
+  const split = !!(regions?.length && projectOf);
+  const regionKeys = regionKeyList(regions);
+  const cache = s.padCache;
+  if (padsNeedRebuild(cache, bodies, projectOf, edgeKey, regionKeys, split)) {
+    rebuildPadCache(
+      cache,
+      bodies,
+      edges,
+      regions,
+      projectOf,
+      fallbackCx,
+      fallbackCy,
+      edgeKey,
+      regionKeys,
+      split,
+    );
+  } else {
+    updatePadCenters(cache, regions, fallbackCx, fallbackCy);
+  }
+  return cache;
+}
+
+/**
  * Walk each project pad as its own soup (own bodies, own edges, gravity at
- * the pad midpoint). Pads with no nodes are skipped. Bodies whose project is
- * missing from `regions` run as one leftover soup at (fallbackCx, fallbackCy).
- * Empty `regions` → one visit of the whole map (ego / single-layer graph).
+ * that pad's frozen body-bbox center). Pads with no nodes are skipped. Bodies
+ * whose project is missing from `regions` run as one leftover soup at
+ * (fallbackCx, fallbackCy). Empty `regions` → one visit of the whole map
+ * (ego / single-layer graph) at the fallback origin.
+ * Body/edge maps are cached on `scratch` and rebuilt only when membership
+ * or edges change (one partition pass over the bodies, not one per region).
+ * Gravity wells are captured at that rebuild so they do not drift with the
+ * bodies they pull, and they ignore a shared/global region AABB.
  */
 export function eachForcePad(
   bodies: Map<string, ForceBody>,
@@ -474,47 +792,419 @@ export function eachForcePad(
     cy: number,
     padKey: string,
   ) => void,
+  scratch?: ForceScratch | null,
+  edgeKey = "",
 ): void {
-  if (!regions?.length || !projectOf) {
-    visit(bodies, edges, fallbackCx, fallbackCy, "");
-    return;
+  const s = scratch ?? createForceScratch();
+  const cache = syncPadCache(
+    s,
+    bodies,
+    edges,
+    regions,
+    projectOf,
+    fallbackCx,
+    fallbackCy,
+    edgeKey,
+  );
+  for (let i = 0; i < cache.slices.length; i++) {
+    const sl = cache.slices[i];
+    visit(sl.bodies, sl.edges, sl.cx, sl.cy, sl.key);
   }
-  const assigned = new Set<string>();
-  for (const r of regions) {
-    const subset = new Map<string, ForceBody>();
-    for (const [id, b] of bodies) {
-      if (projectOf.get(id) === r.projectId) {
-        subset.set(id, b);
-        assigned.add(id);
-      }
-    }
-    if (!subset.size) continue;
-    const padEdges: ForceEdge[] = [];
-    for (const e of edges) {
-      if (subset.has(e.from) && subset.has(e.to)) padEdges.push(e);
-    }
-    visit(
-      subset,
-      padEdges,
-      (r.minX + r.maxX) / 2,
-      (r.minY + r.maxY) / 2,
-      r.projectId,
-    );
-  }
-  if (assigned.size >= bodies.size) return;
-  const leftover = new Map<string, ForceBody>();
-  for (const [id, b] of bodies) {
-    if (!assigned.has(id)) leftover.set(id, b);
-  }
-  const padEdges: ForceEdge[] = [];
-  for (const e of edges) {
-    if (leftover.has(e.from) && leftover.has(e.to)) padEdges.push(e);
-  }
-  visit(leftover, padEdges, fallbackCx, fallbackCy, "leftover");
 }
 
-function padEdgeKey(edgeKey: string, padKey: string) {
-  return padKey ? `${edgeKey}#${padKey}` : edgeKey;
+const CIRCLE_PUSH = 0.018;
+const FAMILY_PULL_MAX = 0.038;
+
+function familyPullK(pull: number, mult: number) {
+  return (normalizeGroupPull(pull) / 100) * FAMILY_PULL_MAX * Math.max(1, mult);
+}
+
+function familiesChanged(
+  s: ForceScratch,
+  list: ForceBody[],
+  projectOf: Map<string, string> | null | undefined,
+): boolean {
+  if (s.familyN !== list.length) return true;
+  for (let i = 0; i < list.length; i++) {
+    if ((s.famKeys[i] ?? "") !== (projectOf?.get(list[i].id) ?? "")) return true;
+  }
+  return false;
+}
+
+function rebuildFamilies(
+  s: ForceScratch,
+  list: ForceBody[],
+  projectOf: Map<string, string> | null | undefined,
+  pad: number,
+) {
+  const n = list.length;
+  s.familyN = n;
+  s.famKeys.length = n;
+  const buckets = new Map<string, FamilyBucket>();
+  for (let i = 0; i < n; i++) {
+    const b = list[i];
+    const key = projectOf?.get(b.id) ?? "";
+    s.famKeys[i] = key;
+    let fam = buckets.get(key);
+    if (!fam) {
+      fam = {
+        key,
+        indices: [],
+        members: [],
+        circle: { x: 0, y: 0, r: pad },
+        gx: 0,
+        gy: 0,
+      };
+      buckets.set(key, fam);
+    }
+    fam.indices.push(i);
+    fam.members.push(b);
+  }
+  s.families.length = 0;
+  for (const fam of buckets.values()) {
+    const mid = bodiesBBoxCenter(fam.members, 0, 0);
+    fam.gx = mid.cx;
+    fam.gy = mid.cy;
+    s.families.push(fam);
+  }
+  if (s.famOf.length < n) {
+    let cap = s.famOf.length || 16;
+    while (cap < n) cap *= 2;
+    s.famOf = new Int16Array(cap);
+  }
+  s.famOf.fill(-1, 0, n);
+  for (let f = 0; f < s.families.length; f++) {
+    const idxs = s.families[f].indices;
+    for (let k = 0; k < idxs.length; k++) s.famOf[idxs[k]] = f;
+  }
+  const fc = s.families.length;
+  if (s.overlap.length !== fc) {
+    const overlap: boolean[][] = new Array(fc);
+    for (let i = 0; i < fc; i++) overlap[i] = new Array(fc).fill(false);
+    s.overlap = overlap;
+  }
+}
+
+function syncFamilies(
+  s: ForceScratch,
+  list: ForceBody[],
+  projectOf: Map<string, string> | null | undefined,
+  hw: number,
+  hh: number,
+  pad: number,
+): FamilyBucket[] {
+  if (familiesChanged(s, list, projectOf)) {
+    rebuildFamilies(s, list, projectOf, pad);
+  }
+  const families = s.families;
+  for (let i = 0; i < families.length; i++) {
+    const fam = families[i];
+    circleFromMembers(fam.members, hw, hh, pad, fam.circle);
+  }
+  const overlap = s.overlap;
+  for (let a = 0; a < families.length; a++) {
+    overlap[a][a] = true;
+    for (let b = a + 1; b < families.length; b++) {
+      const hit = circlesOverlap(families[a].circle, families[b].circle);
+      overlap[a][b] = hit;
+      overlap[b][a] = hit;
+    }
+  }
+  return families;
+}
+
+function familyGravityWell(
+  fam: FamilyBucket | undefined,
+  slices: PadSlice[],
+  fallbackCx: number,
+  fallbackCy: number,
+): { gx: number; gy: number } {
+  if (!fam) return { gx: fallbackCx, gy: fallbackCy };
+  const key = fam.key;
+  if (key) {
+    for (let i = 0; i < slices.length; i++) {
+      if (slices[i].key === key) {
+        return { gx: slices[i].cx, gy: slices[i].cy };
+      }
+    }
+  }
+  return { gx: fam.gx, gy: fam.gy };
+}
+
+/**
+ * All-nodes group physics: intra-family soup as usual, cross-family repulsion
+ * only when live family circles overlap, plus a soft circle push and a light
+ * pull toward each family's frozen body-bbox center (not the live centroid,
+ * which exerts no net hold and lets families slide onto one shared point).
+ * No pad clamp — caller must skip that.
+ */
+export function stepGroupPhysics(
+  bodies: Map<string, ForceBody>,
+  edges: ForceEdge[],
+  pinned: Set<string>,
+  cx: number,
+  cy: number,
+  params: ForceParams = DEFAULT_FORCE_PARAMS,
+  grow: ForceGrowDir = "right",
+  scratch?: ForceScratch | null,
+  edgeKey = "",
+  projectOf?: Map<string, string> | null,
+  groupPull = DEFAULT_GROUP_PULL,
+  hw = 76,
+  hh = 24,
+  pad = GROUP_BLOB_PAD,
+  regions?: readonly ForcePad[] | null,
+): number {
+  const { repulse, link, rest, collide, gravity, bias } = resolveForceParams(params);
+  const s = scratch ?? createForceScratch();
+  if (regions?.length && projectOf) {
+    syncPadCache(s, bodies, edges, regions, projectOf, cx, cy, edgeKey);
+  }
+  syncScratch(s, bodies, edges, pinned, edgeKey);
+  const list = s.list;
+  const n = list.length;
+  if (n === 0) return 0;
+
+  const families = syncFamilies(s, list, projectOf, hw, hh, pad);
+  const famOf = s.famOf;
+  const overlap = s.overlap;
+  const padSlices = s.padCache.slices;
+
+  const pullK = familyPullK(groupPull, params.mult);
+  const fx = s.fx;
+  const fy = s.fy;
+  const index = s.index;
+  const degree = s.degree;
+  const pin = s.pin;
+  const maxDeg = s.maxDeg;
+  const cutoff2 = repulsionCutoff2(rest);
+
+  if (n === 1) {
+    const b = list[0];
+    if (!pin[0]) {
+      const fam = families[famOf[0]];
+      const well = familyGravityWell(fam, padSlices, cx, cy);
+      const gx = well.gx;
+      const gy = well.gy;
+      b.vx += (gx - b.x) * (gravity + pullK);
+      b.vy += (gy - b.y) * (gravity + pullK);
+      b.vx *= DAMP;
+      b.vy *= DAMP;
+      b.x += b.vx;
+      b.y += b.vy;
+    } else {
+      b.vx = 0;
+      b.vy = 0;
+    }
+    return Math.hypot(b.vx, b.vy);
+  }
+
+  applyFamilyNodeRepulsion(
+    list,
+    fx,
+    fy,
+    pin,
+    families,
+    overlap,
+    repulse,
+    collide,
+    cutoff2,
+    MIN_D,
+    COLLIDE_PUSH,
+  );
+
+  for (let a = 0; a < families.length; a++) {
+    for (let b = a + 1; b < families.length; b++) {
+      if (!overlap[a][b]) continue;
+      const ca = families[a].circle;
+      const cb = families[b].circle;
+      let dx = ca.x - cb.x;
+      let dy = ca.y - cb.y;
+      let d = Math.hypot(dx, dy);
+      if (d < MIN_D) {
+        dx = MIN_D;
+        dy = 0;
+        d = MIN_D;
+      }
+      const gap = ca.r + cb.r - d;
+      if (gap <= 0) continue;
+      const f = gap * CIRCLE_PUSH;
+      const ux = dx / d;
+      const uy = dy / d;
+      const ia = families[a].indices;
+      const ib = families[b].indices;
+      for (let k = 0; k < ia.length; k++) {
+        const i = ia[k];
+        if (pin[i]) continue;
+        fx[i] += ux * f;
+        fy[i] += uy * f;
+      }
+      for (let k = 0; k < ib.length; k++) {
+        const j = ib[k];
+        if (pin[j]) continue;
+        fx[j] -= ux * f;
+        fy[j] -= uy * f;
+      }
+    }
+  }
+
+  for (const e of edges) {
+    const i = index.get(e.from);
+    const j = index.get(e.to);
+    if (i == null || j == null || i === j) continue;
+    if (pin[i] && pin[j]) continue;
+    const a = list[i];
+    const b = list[j];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const d = Math.max(Math.hypot(dx, dy), MIN_D);
+    const hi = Math.max(degree[i], degree[j]) / maxDeg;
+    const edgeRest = restLength(e.kind, rest) * (1 + 0.3 * hi);
+    const pull = ((d - edgeRest) * link) / d;
+    const spring = Math.max(-4, Math.min(4, pull));
+    if (!pin[i]) {
+      fx[i] += dx * spring;
+      fy[i] += dy * spring;
+    }
+    if (!pin[j]) {
+      fx[j] -= dx * spring;
+      fy[j] -= dy * spring;
+    }
+    if (e.kind !== "mayUtilize" && grow !== "free" && bias > 0) {
+      const span = edgeRest * 0.85;
+      const cap = 2.8;
+      const apply = (axis: "x" | "y", target: number) => {
+        const want = Math.max(-cap, Math.min(cap, (target - b[axis]) * bias));
+        if (axis === "x") {
+          if (!pin[j]) fx[j] += want;
+          if (!pin[i]) fx[i] -= want;
+        } else {
+          if (!pin[j]) fy[j] += want;
+          if (!pin[i]) fy[i] -= want;
+        }
+      };
+      if (grow === "right") apply("x", a.x + span);
+      else if (grow === "left") apply("x", a.x - span);
+      else if (grow === "down") apply("y", a.y + span);
+      else if (grow === "up") apply("y", a.y - span);
+    }
+  }
+
+  let maxV = 0;
+  for (let i = 0; i < n; i++) {
+    const b = list[i];
+    if (pin[i]) {
+      b.vx = 0;
+      b.vy = 0;
+      continue;
+    }
+    const fam = families[famOf[i]];
+    const well = familyGravityWell(fam, padSlices, cx, cy);
+    const gx = well.gx;
+    const gy = well.gy;
+    const hub = Math.pow(degree[i] / maxDeg, 1.2);
+    fx[i] += (gx - b.x) * (gravity * (1 - 0.9 * hub) + pullK);
+    fy[i] += (gy - b.y) * (gravity * (1 - 0.9 * hub) + pullK);
+    if (hub > 0.22) {
+      let rdx = b.x - gx;
+      let rdy = b.y - gy;
+      let r = Math.hypot(rdx, rdy);
+      if (r < 10) {
+        if (grow === "left") {
+          rdx = 1;
+          rdy = 0;
+        } else if (grow === "down") {
+          rdx = 0;
+          rdy = -1;
+        } else if (grow === "up") {
+          rdx = 0;
+          rdy = 1;
+        } else {
+          rdx = -1;
+          rdy = 0;
+        }
+        r = 1;
+      }
+      const targetR = rest * (1.05 + 1.7 * hub);
+      if (r < targetR) {
+        const out = ((targetR - r) / targetR) * (1.4 + 3.4 * hub);
+        fx[i] += (rdx / r) * out;
+        fy[i] += (rdy / r) * out;
+      }
+    }
+    b.vx = (b.vx + fx[i]) * (DAMP - 0.06 * hub);
+    b.vy = (b.vy + fy[i]) * (DAMP - 0.06 * hub);
+    const sp = Math.hypot(b.vx, b.vy);
+    if (sp > MAX_STEP) {
+      b.vx = (b.vx / sp) * MAX_STEP;
+      b.vy = (b.vy / sp) * MAX_STEP;
+    }
+    b.x += b.vx;
+    b.y += b.vy;
+    if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) {
+      b.x = gx;
+      b.y = gy;
+      b.vx = 0;
+      b.vy = 0;
+    }
+    maxV = Math.max(maxV, Math.hypot(b.vx, b.vy) || 0);
+  }
+  return maxV;
+}
+
+export function runQuietTicksGrouped(
+  bodies: Map<string, ForceBody>,
+  edges: ForceEdge[],
+  pinned: Set<string>,
+  cx: number,
+  cy: number,
+  ticks: number,
+  params: ForceParams = DEFAULT_FORCE_PARAMS,
+  grow: ForceGrowDir = "right",
+  scratch?: ForceScratch | null,
+  edgeKey = "",
+  projectOf?: Map<string, string> | null,
+  groupPull = DEFAULT_GROUP_PULL,
+  hw = 76,
+  hh = 24,
+  pad = GROUP_BLOB_PAD,
+  regions?: readonly ForcePad[] | null,
+): number {
+  let energy = 0;
+  for (let i = 0; i < ticks; i++) {
+    energy = stepGroupPhysics(
+      bodies,
+      edges,
+      pinned,
+      cx,
+      cy,
+      params,
+      grow,
+      scratch,
+      edgeKey,
+      projectOf,
+      groupPull,
+      hw,
+      hh,
+      pad,
+      regions,
+    );
+    if (energy < FORCE_SLEEP_ENERGY) break;
+  }
+  return energy;
+}
+
+function padContainsPinned(
+  bodies: Map<string, ForceBody>,
+  pinned: Set<string>,
+): boolean {
+  if (!pinned.size) return false;
+  if (pinned.size <= bodies.size) {
+    for (const id of pinned) if (bodies.has(id)) return true;
+  } else {
+    for (const id of bodies.keys()) if (pinned.has(id)) return true;
+  }
+  return false;
 }
 
 /** Same `stepForces`, once per pad when boxes exist. */
@@ -531,31 +1221,37 @@ export function stepForcesByPads(
   regions?: readonly ForcePad[] | null,
   projectOf?: Map<string, string> | null,
 ): number {
-  let energy = 0;
-  eachForcePad(
+  const s = scratch ?? createForceScratch();
+  const cache = syncPadCache(
+    s,
     bodies,
     edges,
     regions,
     projectOf,
     cx,
     cy,
-    (padBodies, padEdges, pcx, pcy, padKey) => {
-      energy = Math.max(
-        energy,
-        stepForces(
-          padBodies,
-          padEdges,
-          pinned,
-          pcx,
-          pcy,
-          params,
-          grow,
-          scratch,
-          padEdgeKey(edgeKey, padKey),
-        ),
-      );
-    },
+    edgeKey,
   );
+  let energy = 0;
+  for (let i = 0; i < cache.slices.length; i++) {
+    const sl = cache.slices[i];
+    const held = padContainsPinned(sl.bodies, pinned);
+    if (!sl.awake && !held) continue;
+    const e = stepForces(
+      sl.bodies,
+      sl.edges,
+      pinned,
+      sl.cx,
+      sl.cy,
+      params,
+      grow,
+      padScratch(s, sl.key),
+      edgeKey,
+    );
+    sl.energy = e;
+    sl.awake = e >= FORCE_SLEEP_ENERGY || held;
+    energy = Math.max(energy, e);
+  }
   return energy;
 }
 
@@ -573,32 +1269,36 @@ export function runQuietTicksByPads(
   regions?: readonly ForcePad[] | null,
   projectOf?: Map<string, string> | null,
 ): number {
-  let energy = 0;
-  eachForcePad(
+  const s = scratch ?? createForceScratch();
+  const cache = syncPadCache(
+    s,
     bodies,
     edges,
     regions,
     projectOf,
     cx,
     cy,
-    (padBodies, padEdges, pcx, pcy, padKey) => {
-      energy = Math.max(
-        energy,
-        runQuietTicks(
-          padBodies,
-          padEdges,
-          pinned,
-          pcx,
-          pcy,
-          ticks,
-          params,
-          grow,
-          scratch,
-          padEdgeKey(edgeKey, padKey),
-        ),
-      );
-    },
+    edgeKey,
   );
+  let energy = 0;
+  for (let i = 0; i < cache.slices.length; i++) {
+    const sl = cache.slices[i];
+    const e = runQuietTicks(
+      sl.bodies,
+      sl.edges,
+      pinned,
+      sl.cx,
+      sl.cy,
+      ticks,
+      params,
+      grow,
+      padScratch(s, sl.key),
+      edgeKey,
+    );
+    sl.energy = e;
+    sl.awake = e >= FORCE_SLEEP_ENERGY;
+    energy = Math.max(energy, e);
+  }
   return energy;
 }
 

@@ -24,6 +24,8 @@ type ResizableRailsProps = {
     desktopOnly?: boolean;
   };
   main: React.ReactNode;
+  /** Floats over main + the right rail (e.g. the app topbar). */
+  overlay?: React.ReactNode;
   right?: {
     spec: RailSpec;
     widthRem: number;
@@ -52,6 +54,7 @@ export function ResizableRails({
   className,
   left,
   main,
+  overlay,
   right,
 }: ResizableRailsProps) {
   const leftSave = useRef(0);
@@ -170,7 +173,9 @@ export function ResizableRails({
           Always keep `main` under the same Panel so toggling the details rail
           never remounts Calendar (which wiped the day-window openDay state).
         */}
-        <Group orientation="horizontal" className="flex h-full min-h-0 min-w-0">
+        <div className="relative isolate flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+          {overlay}
+          <Group orientation="horizontal" className="relative z-0 flex h-full min-h-0 min-w-0">
           <Panel
             id="main-content"
             className="min-h-0 min-w-0"
@@ -202,7 +207,8 @@ export function ResizableRails({
               </Panel>
             </>
           ) : null}
-        </Group>
+          </Group>
+        </div>
       </Panel>
     </Group>
   );

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "BPP",
+  "productName": "Projentic",
   "version": "0.1.0",
-  "identifier": "com.bktrk.bpp",
+  "identifier": "com.bktrk.projentic",
   "build": {
     "beforeDevCommand": "npm --prefix ui run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "BPP",
+        "title": "Projentic",
         "width": 1280,
         "height": 800,
         "minWidth": 960,

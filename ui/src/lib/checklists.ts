@@ -289,10 +289,6 @@ export function nextUncheckedStep(c: TaskChecklist): Task | null {
   return checklistSteps(c).find((t) => t.status !== "completed") ?? null;
 }
 
-export function checklistTotalFocusSeconds(c: TaskChecklist): number {
-  return checklistSteps(c).reduce((n, t) => n + (t.focusSeconds ?? 0), 0);
-}
-
 export function goalAsTaskChecklist(g: GoalChecklist): TaskChecklist {
   const items = g.steps.filter((t) => t.id !== g.goal.id);
   const completed = items.filter((t) => t.status === "completed").length;

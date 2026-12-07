@@ -146,13 +146,13 @@ function StoriesSettings() {
             onClick={(e) => {
               e.preventDefault();
               setView("settings");
-              const close = new CustomEvent("bpp-close-stories", { cancelable: true });
+              const close = new CustomEvent("projentic-close-stories", { cancelable: true });
               if (!window.dispatchEvent(close)) return;
               window.location.assign("/");
             }}
           >
             <div className="min-w-0">
-              <p className="text-sm font-semibold tracking-tight">BPProjects</p>
+              <p className="text-sm font-semibold tracking-tight">Projentic</p>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 Open the projects workspace
               </p>

@@ -9,6 +9,7 @@ import { useOverflows } from "@/lib/use-overflows";
 import { Button, IconButton } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ColorDot } from "@/components/ui/color-dot";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import {
   Popover,
   PopoverContent,
@@ -637,11 +638,13 @@ function DropPocket({
                   className="mt-1.5"
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold">{top.name}</p>
-                  <p className="truncate text-[11px] text-muted-foreground">
-                    {groupById.get(top.groupId)?.name ?? "Task group"}
+                  <MiddleTruncate className="text-sm font-semibold">{top.name}</MiddleTruncate>
+                  <p className="flex min-w-0 items-baseline text-[11px] text-muted-foreground">
+                    <MiddleTruncate className="min-w-0 flex-1">
+                      {groupById.get(top.groupId)?.name ?? "Task group"}
+                    </MiddleTruncate>
                     {tasks.length > 1 && (
-                      <span className="tabular"> · {tasks.length} linked</span>
+                      <span className="shrink-0 tabular"> · {tasks.length} linked</span>
                     )}
                   </p>
                 </div>
@@ -672,15 +675,15 @@ function DropPocket({
                   className="flex items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-secondary/70"
                 >
                   <ColorDot color={groupColor(t.groupId, groups)} />
-                  <span
+                  <MiddleTruncate
                     className={cn(
-                      "min-w-0 flex-1 truncate text-xs",
+                      "min-w-0 flex-1 text-xs",
                       t.status === "completed" &&
                         "line-through text-muted-foreground",
                     )}
                   >
                     {t.name}
-                  </span>
+                  </MiddleTruncate>
                   <IconButton
                     size="icon-xs"
                     aria-label={`Unlink ${t.name}`}
@@ -730,11 +733,13 @@ function FocusStack({
               className="mt-1.5"
             />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold">{top.name}</p>
-              <p className="truncate text-[11px] text-muted-foreground">
-                {groupById.get(top.groupId)?.name ?? "Task group"}
+              <MiddleTruncate className="text-sm font-semibold">{top.name}</MiddleTruncate>
+              <p className="flex min-w-0 items-baseline text-[11px] text-muted-foreground">
+                <MiddleTruncate className="min-w-0 flex-1">
+                  {groupById.get(top.groupId)?.name ?? "Task group"}
+                </MiddleTruncate>
                 {tasks.length > 1 && (
-                  <span className="tabular"> · {tasks.length} focused</span>
+                  <span className="shrink-0 tabular"> · {tasks.length} focused</span>
                 )}
               </p>
             </div>
@@ -765,7 +770,7 @@ function FocusStack({
               className="flex items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-secondary/70"
             >
               <ColorDot color={groupColor(t.groupId, groups)} />
-              <span className="min-w-0 flex-1 truncate text-xs">{t.name}</span>
+              <MiddleTruncate className="min-w-0 flex-1 text-xs">{t.name}</MiddleTruncate>
               <IconButton
                 size="icon-xs"
                 aria-label={`Remove ${t.name} from focus`}
@@ -810,7 +815,7 @@ function TaskStack({
         >
           <span className="flex items-center gap-1.5">
             <ColorDot color={groupColor(top.groupId, groups)} />
-            <span className="max-w-[10rem] truncate text-xs">{top.name}</span>
+            <MiddleTruncate className="max-w-[10rem] text-xs">{top.name}</MiddleTruncate>
             {tasks.length > 1 && (
               <span className="tabular text-[10px] text-muted-foreground">
                 +{tasks.length - 1}
@@ -846,14 +851,14 @@ function TaskStack({
               className="flex items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-secondary/70"
             >
               <ColorDot color={groupColor(t.groupId, groups)} />
-              <span
+              <MiddleTruncate
                 className={cn(
-                  "min-w-0 flex-1 truncate text-xs",
+                  "min-w-0 flex-1 text-xs",
                   t.status === "completed" && "line-through text-muted-foreground",
                 )}
               >
                 {t.name}
-              </span>
+              </MiddleTruncate>
               <IconButton
                 size="icon-xs"
                 aria-label={`Unlink ${t.name}`}
@@ -881,14 +886,14 @@ function DepChip({
   return (
     <div className="flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-card px-2 py-1.5 shadow-sm">
       <ColorDot color={groupColor(task.groupId, groups)} />
-      <span
+      <MiddleTruncate
         className={cn(
-          "max-w-[10rem] truncate text-xs",
+          "max-w-[10rem] text-xs",
           task.status === "completed" && "line-through text-muted-foreground",
         )}
       >
         {task.name}
-      </span>
+      </MiddleTruncate>
       <IconButton
         size="icon-xs"
         aria-label={`Unlink ${task.name}`}

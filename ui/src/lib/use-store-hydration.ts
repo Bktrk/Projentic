@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useStore } from "@/lib/store";
 import { isOutlineJsonPath } from "@/lib/save-io";
 import { restoreWatchedPaths } from "@/lib/watched-file";
+import { setHistoryEnabled } from "@/lib/history";
 
 /**
  * Gate UI on zustand rehydrate only — never on file-watch setup.
@@ -21,6 +22,8 @@ export function useStoreHydration() {
       // Paint immediately — do not await watches.
       // Writes stay off until the shell has seeded or confirmed a saved workspace.
       setHydrated(true);
+      // Undo history starts after the saved workspace is in, never at load.
+      setHistoryEnabled(true);
 
       const state = useStore.getState();
       // Restore watches for every bound outline MD (not only active).

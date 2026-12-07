@@ -1,6 +1,6 @@
 ---
-name: BPP
-spec: The old BPP app is the design spec. No visual changes unless Berk asks.
+name: Projentic
+spec: The old app is the design spec. No visual changes unless Berk asks.
 sources:
   - src/styles/theme.css
   - src/styles/tokens.css
@@ -172,15 +172,15 @@ zIndex:
   toast: 60
 ---
 
-# BPP style
+# Projentic style
 
-The old BPP app is the design spec. No visual changes unless Berk asks.
+The old app is the design spec. No visual changes unless Berk asks.
 
-Every token below is copied from that app. Paths are the old tree (`BPP-Old/src/...`). The rewrite uses the same files.
+Every token below is copied from that app. Paths below are from the old app tree (`src/...`). The rewrite uses the same files.
 
 ## Overview
 
-BPP is a dark, quiet desktop shell. The default appearance, from `src/lib/types.ts` `DEFAULT_SETTINGS`, is theme `dark`, accent `slate`, chrome `sheet`, tint strength `28`, brightness `50`, glass opacity `40`.
+Projentic is a dark, quiet desktop shell. The default appearance, from `src/lib/types.ts` `DEFAULT_SETTINGS`, is theme `dark`, accent `slate`, chrome `sheet`, tint strength `28`, brightness `50`, glass opacity `40`.
 
 Color lives on `--app-*` in `src/styles/theme.css`. `src/styles/tokens.css` maps those onto Tailwind v4 `@theme` names (`--color-background`, `--color-primary`, and the rest) and sets type, radius, shadow, and z-index. `src/styles.css` imports Tailwind, `tw-animate-css`, then `tokens.css`, `theme.css`, `base.css`, `skins.css`, and `codemirror-markdown.css`.
 

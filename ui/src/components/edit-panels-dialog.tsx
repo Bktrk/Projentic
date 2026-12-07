@@ -23,6 +23,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { flattenGroupTree } from "@/lib/group-tree";
 import {
   useProjectGroups,
@@ -168,7 +169,7 @@ function ProjectPickRail({
                     : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
                 )}
               >
-                <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                <MiddleTruncate className="min-w-0 flex-1">{p.name}</MiddleTruncate>
                 {selected && (
                   <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
                 )}
@@ -418,6 +419,7 @@ export function EditPanelsDialog({
 /** Escape toggles Edit outline on every tab except Checklists (that tab opens Create checklist). */
 export function useEditOutlineHotkey() {
   const projectId = useStore((s) => s.activeProjectId);
+  const hasProjects = useStore((s) => s.projects.length > 0);
   const view = useStore((s) => s.activeView);
   const open = useStore((s) => s.editOutlineOpen);
   const openEdit = useStore((s) => s.openEditOutline);
@@ -426,11 +428,19 @@ export function useEditOutlineHotkey() {
   openRef.current = open;
   const viewRef = useRef(view);
   viewRef.current = view;
+  // activeProjectId can still be null after projects have loaded (layer-on
+  // only, or a workspace that saved a null focus). Use a ref so the capture
+  // listener always sees the current "can open" flag.
+  const canOpenRef = useRef(false);
+  canOpenRef.current = Boolean(projectId) || hasProjects;
   const blockUntilKeyup = useRef(false);
 
   useEffect(() => {
+    const isEscape = (e: KeyboardEvent) =>
+      e.key === "Escape" || e.code === "Escape";
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (!isEscape(e)) return;
 
       if (blockUntilKeyup.current) {
         e.preventDefault();
@@ -447,7 +457,7 @@ export function useEditOutlineHotkey() {
       }
 
       // Checklists owns Esc → Create checklist
-      if (!projectId || viewRef.current === "checklists") return;
+      if (!canOpenRef.current || viewRef.current === "checklists") return;
 
       const t = e.target as HTMLElement | null;
       if (
@@ -462,11 +472,12 @@ export function useEditOutlineHotkey() {
 
       e.preventDefault();
       e.stopPropagation();
+      blockUntilKeyup.current = true;
       openEdit();
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === "Escape") blockUntilKeyup.current = false;
+      if (isEscape(e)) blockUntilKeyup.current = false;
     };
 
     window.addEventListener("keydown", onKeyDown, true);
@@ -475,7 +486,7 @@ export function useEditOutlineHotkey() {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp, true);
     };
-  }, [projectId, openEdit, closeEdit]);
+  }, [openEdit, closeEdit]);
 }
 
 /** One dialog for Outline, Calendar, Graph, etc. */
@@ -490,14 +501,20 @@ export function SharedEditOutlineDialog() {
 
   useEffect(() => {
     if (!open) return;
-    if (activeProjectId) setEditProjectId(activeProjectId);
-  }, [open, activeProjectId]);
+    const next =
+      (activeProjectId && projects.some((p) => p.id === activeProjectId)
+        ? activeProjectId
+        : null) ??
+      projects[0]?.id ??
+      null;
+    if (next) setEditProjectId(next);
+  }, [open, activeProjectId, projects]);
 
   useEffect(() => {
-    if (!editProjectId) return;
-    if (!projects.some((p) => p.id === editProjectId)) {
-      setEditProjectId(activeProjectId ?? projects[0]?.id ?? null);
-    }
+    const valid =
+      editProjectId != null && projects.some((p) => p.id === editProjectId);
+    if (valid) return;
+    setEditProjectId(activeProjectId ?? projects[0]?.id ?? null);
   }, [projects, editProjectId, activeProjectId]);
 
   if (!editProjectId) return null;

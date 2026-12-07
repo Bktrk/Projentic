@@ -10,7 +10,7 @@ import {
 } from "@/lib/story-data";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { EditableName } from "@/components/ui/editable-name";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Select,
@@ -61,7 +61,8 @@ export function IndexDetail({
   return (
     <div className="space-y-4">
       <Field label="Name">
-        <Input
+        <EditableName
+          key={entry.id}
           value={entry.name}
           onChange={(e) => updateIndexEntry(entry.id, { name: e.target.value })}
         />

@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/popover";
 import { GroupsEditorDialog } from "@/components/edit-panels-dialog";
 import { ColorDot } from "@/components/ui/color-dot";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 interface GroupSelectProps {
   projectId: string;
@@ -61,9 +62,9 @@ export function GroupSelect({
               {current && (
                 <ColorDot color={groupColor(current.id, groups)} />
               )}
-              <span className="truncate">
+              <MiddleTruncate className="min-w-0 flex-1">
                 {current?.name ?? "Select task group"}
-              </span>
+              </MiddleTruncate>
             </span>
             <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
           </button>
@@ -94,7 +95,7 @@ export function GroupSelect({
                       style={{ paddingLeft: 8 + g.depth * 12 }}
                     >
                       <ColorDot color={groupColor(g.id, groups)} />
-                      <span className="min-w-0 flex-1 truncate">{g.name}</span>
+                      <MiddleTruncate className="min-w-0 flex-1">{g.name}</MiddleTruncate>
                       {selected && (
                         <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
                       )}

@@ -2,7 +2,7 @@ import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
-const inputVariants = cva(
+export const inputVariants = cva(
   "flex w-full min-w-0 rounded-md border border-border bg-card px-3 text-sm text-foreground shadow-none transition-[border-color,background-color] placeholder:text-muted-foreground focus-visible:border-primary focus-visible:outline-none focus-visible:ring-0 disabled:cursor-not-allowed disabled:opacity-50",
   {
     variants: {

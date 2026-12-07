@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState, useEffect, useCallback, useLayoutEffect, useId, type ReactNode } from "react";
 import { useStore } from "@/lib/store";
+import { untracked } from "@/lib/history";
+import { registerDropResolver } from "@/lib/bot-drag-store";
 import { useLayerTasks, useLayerGroups, useOnLayerProjects } from "@/lib/selectors";
 import type { Task, TaskGroup } from "@/lib/types";
 import { groupColor, projectColor } from "@/lib/types";
@@ -17,6 +19,7 @@ import { layoutAllNodes, layoutAllNodesByProject, type ProjectRegion } from "@/l
 import {
   DEFAULT_FORCE_PARAMS,
   DEFAULT_JOSTLE_PARAMS,
+  FORCE_DRAG_TICKS,
   FORCE_SLEEP_ENERGY,
   FORCE_SLEEP_FRAMES,
   createForceScratch,
@@ -24,15 +27,25 @@ import {
   normalizeJostleParams,
   reorientLayout,
   runQuietTicksByPads,
+  runQuietTicksGrouped,
   snapshotBodies,
   stepForcesByPads,
+  stepGroupPhysics,
   jostleBodiesByPads,
+  wakeForceScratch,
   type ForceBody,
   type ForceEdge,
   type ForceGrowDir,
   type ForceParams,
   type JostleParams,
 } from "@/lib/graph-forces";
+import {
+  blobFromMembers,
+  DEFAULT_GROUP_PHYSICS,
+  DEFAULT_GROUP_PULL,
+  GROUP_BLOB_PAD,
+  normalizeGroupPull,
+} from "@/lib/graph-group-physics";
 import { GraphForcePanel } from "@/components/views/graph-force-panel";
 import { GraphJostlePanel } from "@/components/views/graph-jostle-panel";
 import { GraphEdgePanel } from "@/components/views/graph-edge-panel";
@@ -40,7 +53,55 @@ import {
   GraphGroupLegend,
   buildLegendRows,
 } from "@/components/views/graph-group-legend";
+import { GraphFpsOverlay, noteGraphSimTick } from "@/components/views/graph-fps-overlay";
 import { groupChildren, groupPath } from "@/lib/group-tree";
+import { wheelHeldAfter, wheelMode } from "@/lib/graph-wheel";
+import { pointerStartsMarquee } from "@/lib/graph-pointer";
+import {
+  easeToward,
+  graphEaseDt,
+  panZoomAboutPoint,
+} from "@/lib/graph-ease";
+import {
+  createSeparationScratch,
+  easeFrame,
+  seedDriftByProject,
+  separateProjects,
+  syncBodies,
+  updateFrameTargets,
+  type EasedFrame,
+} from "@/lib/graph-frames";
+import {
+  NODE_H,
+  NODE_W,
+  depthTransform,
+  depthVisualRect,
+  rectEdge,
+  rectsOverlap,
+  screenNodeRect,
+} from "@/lib/graph-render/graph-geometry";
+import {
+  createCanvasRenderer,
+  type CanvasGraphRenderer,
+} from "@/lib/graph-render/canvas-renderer";
+import { LABEL_MAX_WIDTH } from "@/lib/graph-render/draw-nodes";
+import { measureWithFont, middleEllipsis } from "@/lib/middle-ellipsis";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import {
+  clearColorCache,
+  resolveColor,
+  resolveTheme,
+} from "@/lib/graph-render/colors";
+import type {
+  GraphScene,
+  SceneEdge,
+  SceneNode,
+  SceneRegion,
+} from "@/lib/graph-render/types";
+import {
+  outsideLinkCounts,
+  sceneEdgeVisible,
+} from "@/lib/graph-render/scene-links";
 import { cn } from "@/lib/utils";
 import {
   ArrowLeft,
@@ -69,12 +130,28 @@ import {
 } from "@/components/ui/select";
 import { ListTodo } from "lucide-react";
 
-const NODE_W = 152;
-const NODE_H = 48;
 const CX = 400;
 const CY = 300;
 const SCALE_MIN = 0.25;
 const SCALE_MAX = 2.4;
+/** Skip a node DOM write when position moved by this many px or less. */
+const PAINT_POS_EPS = 0.01;
+/** Keep the camera-moving flag this long after wheel / slider / pan / pinch ends. */
+const CAMERA_MOVE_TAIL_MS = 150;
+/** Swap to plain edges (and skip sim ticks) during camera moves only above this. */
+const CAMERA_PLAIN_EDGES_MIN = 300;
+/** Wheel zoom: scale *= exp(-normalizedDeltaPx * k). ~10% per 100px mouse notch. */
+const ZOOM_WHEEL_K = 0.001;
+/** Lerp toward the wheel zoom target each camera rAF frame. */
+const ZOOM_EASE = 0.32;
+
+/** Convert wheel delta to pixels (deltaMode 0=px, 1=lines, 2=pages). */
+function wheelDeltaPx(e: { deltaX: number; deltaY: number; deltaMode: number }): number {
+  const raw = e.deltaY !== 0 ? e.deltaY : e.deltaX;
+  if (e.deltaMode === 1) return raw * 16;
+  if (e.deltaMode === 2) return raw * 800;
+  return raw;
+}
 
 function killSelection() {
   const sel = window.getSelection?.();
@@ -112,58 +189,20 @@ function dedupe(nodes: DrawNode[]): DrawNode[] {
   return out;
 }
 
-function rectEdge(
-  from: { x: number; y: number },
-  to: { x: number; y: number },
-  hw: number,
-  hh: number,
-  pad = 2,
-): { x: number; y: number } {
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  if (dx === 0 && dy === 0) return { x: to.x, y: to.y };
-  const ax = Math.abs(dx) || 1e-6;
-  const ay = Math.abs(dy) || 1e-6;
-  const t = Math.min((hw + pad) / ax, (hh + pad) / ay);
-  return { x: to.x - dx * t, y: to.y - dy * t };
-}
-
-/** Visual AABB after `translate(x-hw,y-hh+ty) scale(sc)` from the top-left. */
-function depthVisualRect(
-  x: number,
-  y: number,
-  depth?: { scale: number; ty: number } | null,
-): { cx: number; cy: number; hw: number; hh: number } {
-  const ty = depth?.ty ?? 0;
-  const sc = depth?.scale ?? 1;
-  const hw = (NODE_W / 2) * sc;
-  const hh = (NODE_H / 2) * sc;
-  return {
-    cx: x - NODE_W / 2 + hw,
-    cy: y - NODE_H / 2 + ty + hh,
-    hw,
-    hh,
-  };
-}
-
-function rectsOverlap(
-  ax: number,
-  ay: number,
-  aw: number,
-  ah: number,
-  bx: number,
-  by: number,
-  bw: number,
-  bh: number,
-) {
-  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
-}
-
 /** Snap force / pin coords to ints (settle collapse). */
 function snapInt(n: number) {
   return Math.round(n);
 }
 
+
+type PaintNode = {
+  el: SVGGElement;
+  id: string;
+  lastX: number;
+  lastY: number;
+  lastTy: number;
+  lastSc: number;
+};
 
 type PaintEdge = {
   line: SVGLineElement;
@@ -172,20 +211,38 @@ type PaintEdge = {
   to: string;
 };
 
+type PaintRegion = {
+  projectId: string;
+  /** Blob `<path>` (group physics) or wrap `<rect>`. */
+  frame: SVGPathElement | SVGRectElement;
+  dot: SVGCircleElement | null;
+  label: SVGTextElement | null;
+};
+
 type PaintCache = {
   svg: SVGSVGElement | null;
-  nodes: { el: SVGGElement; id: string }[];
+  nodes: PaintNode[];
   edges: PaintEdge[];
+  regions: PaintRegion[];
 };
 
 function rebuildPaintCache(svg: SVGSVGElement | null): PaintCache {
-  const cache: PaintCache = { svg, nodes: [], edges: [] };
+  const cache: PaintCache = { svg, nodes: [], edges: [], regions: [] };
   if (!svg) return cache;
   const nodeGs = svg.querySelectorAll<SVGGElement>("g[data-nid]");
   for (let i = 0; i < nodeGs.length; i++) {
     const el = nodeGs[i];
     const id = el.dataset.nid;
-    if (id) cache.nodes.push({ el, id });
+    if (id) {
+      cache.nodes.push({
+        el,
+        id,
+        lastX: NaN,
+        lastY: NaN,
+        lastTy: NaN,
+        lastSc: NaN,
+      });
+    }
   }
   const lines = svg.querySelectorAll<SVGLineElement>("line[data-from]");
   for (let i = 0; i < lines.length; i++) {
@@ -199,6 +256,21 @@ function rebuildPaintCache(svg: SVGSVGElement | null): PaintCache {
       : null;
     cache.edges.push({ line, grad, from, to });
   }
+  const frames = svg.querySelectorAll<SVGPathElement | SVGRectElement>(
+    "[data-region-frame]",
+  );
+  for (let i = 0; i < frames.length; i++) {
+    const frame = frames[i];
+    const projectId = frame.dataset.regionFrame;
+    if (!projectId) continue;
+    const g = frame.parentElement;
+    cache.regions.push({
+      projectId,
+      frame,
+      dot: g?.querySelector<SVGCircleElement>("[data-region-dot]") ?? null,
+      label: g?.querySelector<SVGTextElement>("[data-region-label]") ?? null,
+    });
+  }
   return cache;
 }
 
@@ -206,7 +278,15 @@ function paintForceSvg(
   cache: PaintCache,
   bodies: Map<string, ForceBody>,
   depthOf?: (id: string) => { scale: number; ty: number },
-) {
+  blobs?: {
+    projectOf: Map<string, string>;
+    hw: number;
+    hh: number;
+    pad: number;
+  } | null,
+  rects?: SvgRectFrames | null,
+): boolean {
+  const moved = new Set<string>();
   const nodes = cache.nodes;
   for (let i = 0; i < nodes.length; i++) {
     const item = nodes[i];
@@ -215,6 +295,19 @@ function paintForceSvg(
     const depth = depthOf?.(item.id);
     const ty = depth?.ty ?? 0;
     const sc = depth?.scale ?? 1;
+    if (
+      Math.abs(item.lastX - b.x) <= PAINT_POS_EPS &&
+      Math.abs(item.lastY - b.y) <= PAINT_POS_EPS &&
+      item.lastTy === ty &&
+      item.lastSc === sc
+    ) {
+      continue;
+    }
+    moved.add(item.id);
+    item.lastX = b.x;
+    item.lastY = b.y;
+    item.lastTy = ty;
+    item.lastSc = sc;
     if (sc !== 1) {
       item.el.setAttribute(
         "transform",
@@ -230,6 +323,7 @@ function paintForceSvg(
   const edges = cache.edges;
   for (let i = 0; i < edges.length; i++) {
     const item = edges[i];
+    if (!moved.has(item.from) && !moved.has(item.to)) continue;
     const a = bodies.get(item.from);
     const b = bodies.get(item.to);
     if (!a || !b) continue;
@@ -256,6 +350,106 @@ function paintForceSvg(
       item.grad.setAttribute("y1", String(start.y));
       item.grad.setAttribute("x2", String(end.x));
       item.grad.setAttribute("y2", String(end.y));
+    }
+  }
+  const framesMoving = rects ? paintSvgRectFrames(cache, bodies, rects) : false;
+  if (!blobs || !cache.regions.length || moved.size === 0) return framesMoving;
+  const byProject = new Map<string, { x: number; y: number }[]>();
+  for (const b of bodies.values()) {
+    const pid = blobs.projectOf.get(b.id);
+    if (!pid) continue;
+    let pts = byProject.get(pid);
+    if (!pts) {
+      pts = [];
+      byProject.set(pid, pts);
+    }
+    pts.push(b);
+  }
+  for (let i = 0; i < cache.regions.length; i++) {
+    const r = cache.regions[i];
+    const members = byProject.get(r.projectId);
+    if (!members?.length) {
+      r.frame.setAttribute("d", "");
+      continue;
+    }
+    const blob = blobFromMembers(members, blobs.hw, blobs.hh, blobs.pad);
+    if (!blob) {
+      r.frame.setAttribute("d", "");
+      continue;
+    }
+    r.frame.setAttribute("d", blob.d);
+    if (r.dot) {
+      r.dot.setAttribute("cx", String(blob.minX + 14));
+      r.dot.setAttribute("cy", String(blob.minY + 16));
+    }
+    if (r.label) {
+      r.label.setAttribute("x", String(blob.minX + 24));
+      r.label.setAttribute("y", String(blob.minY + 20));
+    }
+  }
+  return framesMoving;
+}
+
+/** Eased wrap frames for the SVG fallback (mirrors the canvas renderer). */
+type SvgRectFrames = {
+  projectOf: Map<string, string>;
+  frames: Map<string, EasedFrame>;
+  seen: Set<string>;
+  /** rAF/perf time of the last paint that was still easing; 0 when idle. */
+  last: number;
+  now: number;
+};
+
+/** Ease each `<rect>` frame toward its members' wrap. True while any still moves. */
+function paintSvgRectFrames(
+  cache: PaintCache,
+  bodies: Map<string, ForceBody>,
+  st: SvgRectFrames,
+): boolean {
+  if (!cache.regions.length) return false;
+  updateFrameTargets(bodies, st.projectOf, NODE_W / 2, NODE_H / 2, st.frames, st.seen);
+  const dt = graphEaseDt(st.now, st.last);
+  let moving = false;
+  for (let i = 0; i < cache.regions.length; i++) {
+    const r = cache.regions[i];
+    if (r.frame.tagName.toLowerCase() !== "rect") continue;
+    const f = st.frames.get(r.projectId);
+    if (!f) continue;
+    if (!easeFrame(f, dt)) moving = true;
+    const c = f.cur;
+    r.frame.setAttribute("x", String(c.minX));
+    r.frame.setAttribute("y", String(c.minY));
+    r.frame.setAttribute("width", String(c.maxX - c.minX));
+    r.frame.setAttribute("height", String(c.maxY - c.minY));
+    if (r.dot) {
+      r.dot.setAttribute("cx", String(c.minX + 14));
+      r.dot.setAttribute("cy", String(c.minY + 16));
+    }
+    if (r.label) {
+      r.label.setAttribute("x", String(c.minX + 24));
+      r.label.setAttribute("y", String(c.minY + 20));
+    }
+  }
+  st.last = moving ? st.now : 0;
+  return moving;
+}
+
+/** Swap edge stroke/markers without remounting (React remounts lag on wheel notches). */
+function setPaintEdgesPlain(cache: PaintCache, plain: boolean) {
+  const edges = cache.edges;
+  for (let i = 0; i < edges.length; i++) {
+    const line = edges[i].line;
+    if (plain) {
+      line.setAttribute(
+        "stroke",
+        line.dataset.plainStroke || "var(--app-accent)",
+      );
+      line.removeAttribute("marker-end");
+    } else {
+      const stroke = line.dataset.fullStroke;
+      const marker = line.dataset.fullMarker;
+      if (stroke) line.setAttribute("stroke", stroke);
+      if (marker) line.setAttribute("marker-end", marker);
     }
   }
 }
@@ -347,30 +541,287 @@ function computeRegionsFromPositions(
   return regions;
 }
 
-function clampBodyToRegion(
-  body: ForceBody,
-  projectId: string | undefined,
-  regions: ProjectRegion[],
-) {
-  if (!projectId) return;
-  const region = regions.find((r) => r.projectId === projectId);
-  if (!region) return;
-  const hw = NODE_W / 2;
-  const hh = NODE_H / 2;
-  body.x = Math.max(region.minX + hw, Math.min(region.maxX - hw, body.x));
-  body.y = Math.max(region.minY + hh, Math.min(region.maxY - hh, body.y));
+function maxBodySpeed(bodies: Map<string, ForceBody>): number {
+  let maxV = 0;
+  for (const b of bodies.values()) {
+    const sp = Math.hypot(b.vx, b.vy);
+    if (sp > maxV) maxV = sp;
+  }
+  return maxV;
 }
 
-function clampAllBodies(
-  bodies: Map<string, ForceBody>,
-  taskProjectMap: Map<string, string>,
-  regions: ProjectRegion[],
-) {
-  if (!regions.length) return;
-  for (const [id, body] of bodies) {
-    if (id.startsWith("g:")) continue;
-    clampBodyToRegion(body, taskProjectMap.get(id), regions);
+const RENDERER_STORAGE_KEY = "projentic.renderer";
+const PIN_UNLOCK_TITLE = "Unlock — let forces move this node";
+const GLASS_CARD_FILL =
+  "color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent)";
+
+function readUseSvgRenderer(): boolean {
+  if (typeof localStorage === "undefined") return false;
+  try {
+    return localStorage.getItem(RENDERER_STORAGE_KEY) === "svg";
+  } catch {
+    return false;
   }
+}
+
+function fitGraphLabel(label: string, weight: number, fontFamily: string): string {
+  return middleEllipsis(
+    label,
+    LABEL_MAX_WIDTH,
+    measureWithFont(`${weight} 12px ${fontFamily}`),
+  );
+}
+
+type SceneBuildInput = {
+  visibleNodes: DrawNode[];
+  /** Same-project plus cross-project, already group-visibility filtered. */
+  allVisibleEdges: Edge[];
+  nodeById: Map<string, DrawNode>;
+  fadedIds: Set<string>;
+  selectedSet: Set<string>;
+  hasSel: boolean;
+  findId: string | null;
+  depthActive: boolean;
+  depthOpacityOf: (task: Task | null | undefined) => number;
+  cardLayers: Map<string, number>;
+  graphViewLayer: number;
+  edgeStyle: { width: number; fade: number; groupColor: boolean };
+  layeredAllMode: boolean;
+  groupPhysics: boolean;
+  projectRegions: ProjectRegion[];
+  layerProjects: { id: string; name: string }[];
+  tintByProjectId: Map<string, string>;
+  taskProjectMap: Map<string, string>;
+};
+
+function buildCanvasScene(input: SceneBuildInput): GraphScene {
+  const outside =
+    input.layeredAllMode
+      ? outsideLinkCounts(input.allVisibleEdges, input.taskProjectMap)
+      : null;
+  const nodes: SceneNode[] = [];
+  for (const n of input.visibleNodes) {
+    const isCenter = n.kind === "center";
+    const isSub = n.kind === "subgroup";
+    const depthOp = input.depthOpacityOf(n.task);
+    const cardLayer =
+      input.depthActive && n.task
+        ? (input.cardLayers.get(n.task.id) ?? 0)
+        : 0;
+    const depth = input.depthActive
+      ? depthTransform(cardLayer)
+      : { scale: 1, ty: 0 };
+    const faded = !!(n.task && input.fadedIds.has(n.task.id));
+    const done = n.task?.status === "completed";
+    const nodeSel = !!(n.task && input.selectedSet.has(n.task.id));
+    const onFocusFloor =
+      input.depthActive && !!n.task && cardLayer === input.graphViewLayer;
+    const nodeOpacity = onFocusFloor
+      ? 1
+      : Math.min(faded ? 0.72 : 1, depthOp);
+    const fillCss = faded
+      ? n.projectTint
+        ? `color-mix(in oklab, ${n.projectTint} 12%, ${GLASS_CARD_FILL})`
+        : GLASS_CARD_FILL
+      : n.projectTint
+        ? `color-mix(in oklab, ${n.projectTint} 22%, ${GLASS_CARD_FILL})`
+        : GLASS_CARD_FILL;
+    const strokeCss =
+      nodeSel || input.findId === n.id
+        ? "var(--app-accent)"
+        : onFocusFloor
+          ? "color-mix(in oklab, var(--app-accent) 40%, var(--app-border, #2a2e38))"
+          : isSub
+            ? (n.badgeColor ?? "var(--app-accent)")
+            : isCenter
+              ? "color-mix(in oklab, var(--app-accent) 55%, transparent)"
+              : "var(--app-border, #2a2e38)";
+    const strokeWidth =
+      nodeSel || input.findId === n.id
+        ? 1.8
+        : isCenter || isSub
+          ? 1.8
+          : onFocusFloor
+            ? 1.4
+            : 1.25;
+    const labelCss = faded
+      ? "color-mix(in oklab, var(--app-fg, #e8eaed) 52%, transparent)"
+      : done
+        ? "color-mix(in oklab, var(--app-fg, #e8eaed) 28%, transparent)"
+        : "var(--app-fg, #e8eaed)";
+    nodes.push({
+      id: n.id,
+      kind: n.kind,
+      label: n.label,
+      badgeColor: n.badgeColor,
+      projectTint: n.projectTint,
+      pinned: n.pinned,
+      done,
+      faded,
+      selected: nodeSel,
+      found: input.findId === n.id,
+      layer: cardLayer,
+      depthOp,
+      depthScale: depth.scale,
+      depthTy: depth.ty,
+      clickable: !input.depthActive || depthOp >= 0.15,
+      fill: resolveColor(fillCss),
+      strokeColor: resolveColor(strokeCss),
+      strokeWidth,
+      rectOpacity: nodeOpacity,
+      badgeFill: n.badgeColor ?? "#6b7280",
+      labelFill: resolveColor(labelCss),
+      labelSize: 12,
+      labelWeight: isSub ? 600 : 500,
+      labelStrike: done,
+      pinFill: resolveColor("var(--app-accent)"),
+      pinHitFill: resolveColor(
+        "color-mix(in oklab, var(--app-card, #151820) 1%, transparent)",
+      ),
+      outsideLinks: outside?.get(n.id) ?? 0,
+    });
+  }
+
+  const edges: SceneEdge[] = [];
+  for (const e of input.allVisibleEdges) {
+    if (
+      !sceneEdgeVisible(
+        e.from,
+        e.to,
+        input.taskProjectMap,
+        input.selectedSet,
+        input.findId,
+        input.layeredAllMode,
+      )
+    ) {
+      continue;
+    }
+    const a = input.nodeById.get(e.from);
+    const b = input.nodeById.get(e.to);
+    if (!a || !b) continue;
+    const depthA = input.depthOpacityOf(a.task);
+    const depthB = input.depthOpacityOf(b.task);
+    if (input.depthActive && (depthA <= 0 || depthB <= 0)) continue;
+    const depthOp = Math.min(depthA, depthB);
+    const edgeFaded =
+      !!(a.task && input.fadedIds.has(a.task.id)) ||
+      !!(b.task && input.fadedIds.has(b.task.id));
+    const leaving = input.hasSel && input.selectedSet.has(e.from);
+    const arriving = input.hasSel && input.selectedSet.has(e.to);
+    const baseColor =
+      input.edgeStyle.groupColor && a.badgeColor
+        ? a.badgeColor
+        : "var(--app-accent)";
+    const outShadeCss = `color-mix(in oklab, ${baseColor} 55%, white)`;
+    const inShadeCss = baseColor;
+    const fadeEnd = Math.max(0, Math.min(100, input.edgeStyle.fade));
+    const baseW = 0.7 + (input.edgeStyle.width / 100) * 3.6;
+    const width =
+      e.kind === "mayUtilize"
+        ? baseW * 0.7
+        : e.kind === "utilize"
+          ? baseW * 0.85
+          : baseW;
+    const otherStrokeCss =
+      "color-mix(in oklab, var(--app-accent) 28%, transparent)";
+    const solidStrokeCss = input.hasSel
+      ? leaving
+        ? outShadeCss
+        : arriving
+          ? inShadeCss
+          : otherStrokeCss
+      : baseColor;
+    const inShade = resolveColor(inShadeCss);
+    const outShade = resolveColor(outShadeCss);
+    const mode = input.hasSel
+      ? leaving
+        ? "leaving"
+        : arriving
+          ? "arriving"
+          : "other"
+      : "plain";
+    const opacity = Math.min(
+      depthOp,
+      edgeFaded
+        ? 0.28
+        : input.hasSel && !leaving && !arriving
+          ? 0.35
+          : e.kind === "mayUtilize"
+            ? 0.7
+            : e.kind === "utilize"
+              ? 0.85
+              : 0.95,
+    );
+    edges.push({
+      from: e.from,
+      to: e.to,
+      kind: e.kind,
+      baseColor: resolveColor(baseColor),
+      inShade,
+      outShade,
+      fadeEnd,
+      width,
+      mode,
+      faded: edgeFaded,
+      depthOp,
+      opacity,
+      dash: e.kind === "mayUtilize" ? [7, 5] : null,
+      arrowFill: resolveColor(
+        input.hasSel ? (leaving ? outShadeCss : inShadeCss) : outShadeCss,
+      ),
+      solidStroke: resolveColor(solidStrokeCss),
+    });
+  }
+
+  const regions: SceneRegion[] = [];
+  if (input.layeredAllMode) {
+    for (const r of input.projectRegions) {
+      const project = input.layerProjects.find((p) => p.id === r.projectId);
+      const tint = input.tintByProjectId.get(r.projectId);
+      const strokeCss = tint ?? "var(--app-border, #2a2e38)";
+      const memberIds: string[] = [];
+      for (const [id, pid] of input.taskProjectMap) {
+        if (pid === r.projectId) memberIds.push(id);
+      }
+      const rec: SceneRegion & { memberIds?: string[] } = {
+        projectId: r.projectId,
+        minX: r.minX,
+        minY: r.minY,
+        maxX: r.maxX,
+        maxY: r.maxY,
+        tint: tint ?? null,
+        name: project?.name ?? "Project",
+        shape: input.groupPhysics ? "blob" : "rect",
+        fill: resolveColor(GLASS_CARD_FILL),
+        stroke: resolveColor(strokeCss),
+        strokeWidth: 1.5,
+        opacity: 0.85,
+        rx: 12,
+        dotFill: resolveColor(tint ?? "var(--app-accent)"),
+        labelFill: resolveColor(
+          "color-mix(in oklab, var(--app-fg, #e8eaed) 72%, transparent)",
+        ),
+        labelSize: 11,
+        labelWeight: 600,
+        memberIds,
+      };
+      regions.push(rec);
+    }
+  }
+
+  return { nodes, edges, regions };
+}
+
+function positionsForPaint(
+  bodies: Map<string, ForceBody>,
+  nodes: DrawNode[],
+): Map<string, ForceBody> {
+  if (bodies.size > 0) return bodies;
+  const m = new Map<string, ForceBody>();
+  for (const n of nodes) {
+    m.set(n.id, { id: n.id, x: n.x, y: n.y, vx: 0, vy: 0 });
+  }
+  return m;
 }
 
 export function GraphView({ active = true }: { active?: boolean }) {
@@ -401,6 +852,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const graphLayout = useStore((s) => s.settings.graphLayout ?? "force");
   const graphGrow = useStore((s) => s.settings.graphGrow ?? "right");
   const lockOnMove = useStore((s) => s.settings.graphLockOnMove ?? false);
+  const groupPhysics = useStore(
+    (s) => s.settings.graphGroupPhysics ?? DEFAULT_GROUP_PHYSICS,
+  );
   const graphViewLayer = useStore((s) => s.settings.graphViewLayer ?? 0);
   const graphDepthReachBack = useStore(
     (s) => s.settings.graphDepthReachBack ?? DEPTH_REACH_BACK,
@@ -416,6 +870,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
   growRef.current = graphGrow;
   const lockOnMoveRef = useRef(lockOnMove);
   lockOnMoveRef.current = lockOnMove;
+  const groupPhysicsRef = useRef(groupPhysics);
+  groupPhysicsRef.current = groupPhysics;
+  const groupPullRef = useRef(
+    normalizeGroupPull(
+      useStore.getState().settings.graphGroupPull ?? DEFAULT_GROUP_PULL,
+    ),
+  );
   const [pinRev, setPinRev] = useState(0);
   const [reachTip, setReachTip] = useState<ReactNode>(null);
   const reachTipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -441,6 +902,12 @@ export function GraphView({ active = true }: { active?: boolean }) {
   };
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const [useSvgRenderer] = useState(readUseSvgRenderer);
+  const graphFontFamily = useSvgRenderer ? resolveTheme().font : "";
+
+  const rendererRef = useRef<CanvasGraphRenderer | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const edgeCountRef = useRef(0);
   const containerRectRef = useRef({ left: 0, top: 0, width: 0, height: 0 });
   const refreshContainerRect = useCallback(() => {
     const el = containerRef.current;
@@ -455,15 +922,25 @@ export function GraphView({ active = true }: { active?: boolean }) {
   }, []);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const panRef = useRef({ x: 0, y: 0 });
+  const panTargetRef = useRef<{ x: number; y: number } | null>(null);
+  const panReleasedRef = useRef(false);
+  const panEaseLastTRef = useRef(0);
+  const panEaseRafRef = useRef(0);
   const scaleRef = useRef(1);
   const cameraGRef = useRef<SVGGElement | null>(null);
   const zoomSliderRef = useRef<HTMLInputElement | null>(null);
   const cameraRafRef = useRef(0);
+  const zoomTargetRef = useRef<number | null>(null);
+  const zoomAnchorRef = useRef<{ x: number; y: number } | null>(null);
   /**
-   * Zoom/pan/pinch active — ref only (no React setState).
-   * Previously setCameraGesturing toggled edge gradient/marker LOD and ran
-   * useLayoutEffect→rebuildPaintCache on every gesture start/end; discrete
-   * wheel notches (>150ms apart) remounted all edges twice per tick → lag.
+   * Shared "camera is moving" flag — ref only (no React setState).
+   * Wheel zoom, zoom slider/buttons, pan, and pinch set it for the gesture
+   * plus CAMERA_MOVE_TAIL_MS after it ends. On graphs with more than
+   * CAMERA_PLAIN_EDGES_MIN edges, the force loop skips tick+paint while it
+   * is set (then resumes from the same bodies) and edges drop to plain
+   * solid strokes (no gradients or arrow markers). Small graphs keep the
+   * sim ticking — the camera is only a <g> transform, so pausing would
+   * freeze then jump after pan/zoom.
    */
   const cameraGesturingRef = useRef(false);
   const gestureEndTimerRef = useRef(0);
@@ -471,49 +948,135 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (cameraGesturingRef.current) return;
     refreshContainerRect();
     cameraGesturingRef.current = true;
-  }, [refreshContainerRect]);
-  const endCameraGestureSoon = useCallback((ms = 150) => {
+    const n = useSvgRenderer
+      ? paintCacheRef.current.edges.length
+      : edgeCountRef.current;
+    if (useSvgRenderer && n > CAMERA_PLAIN_EDGES_MIN) {
+      setPaintEdgesPlain(paintCacheRef.current, true);
+    }
+  }, [refreshContainerRect, useSvgRenderer]);
+  const endCameraGestureSoon = useCallback((ms = CAMERA_MOVE_TAIL_MS) => {
     if (gestureEndTimerRef.current) clearTimeout(gestureEndTimerRef.current);
     gestureEndTimerRef.current = window.setTimeout(() => {
       gestureEndTimerRef.current = 0;
       cameraGesturingRef.current = false;
+      if (useSvgRenderer) setPaintEdgesPlain(paintCacheRef.current, false);
     }, ms);
-  }, []);
-  const endCameraGestureNow = useCallback(() => {
-    if (gestureEndTimerRef.current) {
-      clearTimeout(gestureEndTimerRef.current);
-      gestureEndTimerRef.current = 0;
-    }
-    cameraGesturingRef.current = false;
-  }, []);
+  }, [useSvgRenderer]);
+  /** Discrete zoom (wheel / slider / buttons): hold the flag through the move plus tail. */
+  const markCameraMoving = useCallback(() => {
+    beginCameraGesture();
+    endCameraGestureSoon();
+  }, [beginCameraGesture, endCameraGestureSoon]);
   const writeCameraDom = useCallback(() => {
-    const g = cameraGRef.current;
     const p = panRef.current;
     const sc = scaleRef.current;
-    // Attribute transform stays correct on WebKitGTK; will-change is on the <g>.
-    if (g) g.setAttribute("transform", `translate(${p.x} ${p.y}) scale(${sc})`);
+    if (useSvgRenderer) {
+      const g = cameraGRef.current;
+      // Attribute transform stays correct on WebKitGTK; will-change is on the <g>.
+      if (g) g.setAttribute("transform", `translate(${p.x} ${p.y}) scale(${sc})`);
+    } else {
+      rendererRef.current?.setCamera({ x: p.x, y: p.y, k: sc });
+    }
     const sl = zoomSliderRef.current;
     if (sl) sl.value = String(sc);
-  }, []);
+  }, [useSvgRenderer]);
+  /** Zoom-about-point on the displayed pan and the pan ease target so they do not fight. */
+  const applyZoomAboutToPan = useCallback(
+    (origin: { x: number; y: number }, prev: number, next: number) => {
+      if (Math.abs(next - prev) <= 1e-12) return;
+      panRef.current = panZoomAboutPoint(panRef.current, origin, prev, next);
+      const pt = panTargetRef.current;
+      if (pt) {
+        const n = panZoomAboutPoint(pt, origin, prev, next);
+        pt.x = n.x;
+        pt.y = n.y;
+      }
+    },
+    [],
+  );
+  /** Step displayed scale toward the wheel target, keeping the cursor world-point fixed. */
+  const applyZoomTowardTarget = useCallback((instant: boolean) => {
+    const target = zoomTargetRef.current;
+    if (target == null) return;
+    const prev = scaleRef.current || 1;
+    const eased = instant ? target : prev + (target - prev) * ZOOM_EASE;
+    const arrived = instant || Math.abs(target - eased) < 1e-4;
+    const s = arrived ? target : eased;
+    const origin = zoomAnchorRef.current;
+    if (origin) applyZoomAboutToPan(origin, prev, s);
+    scaleRef.current = s;
+    if (arrived) {
+      zoomTargetRef.current = null;
+      zoomAnchorRef.current = null;
+    }
+  }, [applyZoomAboutToPan]);
   /** Immediate camera write (layout / fit / gesture end). */
   const flushCamera = useCallback(() => {
     if (cameraRafRef.current) {
       cancelAnimationFrame(cameraRafRef.current);
       cameraRafRef.current = 0;
     }
+    applyZoomTowardTarget(true);
     writeCameraDom();
-  }, [writeCameraDom]);
-  /** rAF-coalesced camera write (wheel / pinch / pan storms). */
+  }, [applyZoomTowardTarget, writeCameraDom]);
+  /** rAF-coalesced camera write; keeps easing wheel zoom across a few frames. */
   const applyCamera = useCallback(() => {
     if (cameraRafRef.current) return;
-    cameraRafRef.current = requestAnimationFrame(() => {
-      cameraRafRef.current = 0;
+    const tick = () => {
+      applyZoomTowardTarget(false);
       writeCameraDom();
-    });
-  }, [writeCameraDom]);
+      if (zoomTargetRef.current != null) {
+        cameraRafRef.current = requestAnimationFrame(tick);
+      } else {
+        cameraRafRef.current = 0;
+      }
+    };
+    cameraRafRef.current = requestAnimationFrame(tick);
+  }, [applyZoomTowardTarget, writeCameraDom]);
+  const finishReleasedPanRef = useRef<() => void>(() => {});
+  finishReleasedPanRef.current = () => {
+    panTargetRef.current = null;
+    panReleasedRef.current = false;
+    panEaseLastTRef.current = 0;
+    if (panEaseRafRef.current) {
+      cancelAnimationFrame(panEaseRafRef.current);
+      panEaseRafRef.current = 0;
+    }
+    flushCamera();
+    if (cameraGesturingRef.current) endCameraGestureSoon();
+  };
+  const ensurePanEaseRaf = useCallback(() => {
+    if (panEaseRafRef.current) return;
+    const tick = (now: number) => {
+      const target = panTargetRef.current;
+      if (!target) {
+        panEaseRafRef.current = 0;
+        return;
+      }
+      const dt = graphEaseDt(now, panEaseLastTRef.current);
+      panEaseLastTRef.current = now;
+      const settled = easeToward(panRef.current, target, dt);
+      applyCamera();
+      if (settled) {
+        if (panReleasedRef.current) {
+          finishReleasedPanRef.current();
+          return;
+        }
+        panEaseRafRef.current = 0;
+        panEaseLastTRef.current = 0;
+        return;
+      }
+      panEaseRafRef.current = requestAnimationFrame(tick);
+    };
+    panEaseRafRef.current = requestAnimationFrame(tick);
+  }, [applyCamera]);
   useEffect(
     () => () => {
       if (cameraRafRef.current) cancelAnimationFrame(cameraRafRef.current);
+      if (panEaseRafRef.current) cancelAnimationFrame(panEaseRafRef.current);
+      if (dragEaseRafRef.current) cancelAnimationFrame(dragEaseRafRef.current);
+      if (svgFrameRafRef.current) cancelAnimationFrame(svgFrameRafRef.current);
       if (gestureEndTimerRef.current) clearTimeout(gestureEndTimerRef.current);
     },
     [],
@@ -532,6 +1095,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
     y: number;
     px: number;
     py: number;
+    lastX: number;
+    lastY: number;
   } | null>(null);
   const dragNode = useRef<{
     id: string;
@@ -541,7 +1106,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
     origY: number;
     moved: boolean;
     wasPinned: boolean;
+    targetX: number;
+    targetY: number;
+    released: boolean;
   } | null>(null);
+  const dragEaseLastTRef = useRef(0);
+  const dragEaseRafRef = useRef(0);
+  const simRafRef = useRef(0);
   const marqueeRef = useRef<{
     x0: number;
     y0: number;
@@ -567,9 +1138,11 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const [layoutTick, setLayoutTick] = useState(0);
   const [altHeld, setAltHeld] = useState(false);
   const [ctrlHeld, setCtrlHeld] = useState(false);
+  const [shiftHeld, setShiftHeld] = useState(false);
   // Sync refs for wheel routing — e.altKey can stick on Windows after Alt+scroll.
   const altHeldRef = useRef(false);
   const ctrlHeldRef = useRef(false);
+  const shiftHeldRef = useRef(false);
   const [allNodesPos, setAllNodesPos] = useState<
     Map<string, { x: number; y: number }>
   >(() => new Map());
@@ -578,7 +1151,21 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const pinnedRef = useRef(new Set<string>());
   const scratchRef = useRef(createForceScratch());
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const paintCacheRef = useRef<PaintCache>({ svg: null, nodes: [], edges: [] });
+  const sepScratchRef = useRef(createSeparationScratch());
+  const svgFramesRef = useRef<SvgRectFrames>({
+    projectOf: new Map(),
+    frames: new Map(),
+    seen: new Set(),
+    last: 0,
+    now: 0,
+  });
+  const svgFrameRafRef = useRef(0);
+  const paintCacheRef = useRef<PaintCache>({
+    svg: null,
+    nodes: [],
+    edges: [],
+    regions: [],
+  });
   const edgeSigRef = useRef("");
   const simRunningRef = useRef(false);
   const quietFrames = useRef(0);
@@ -621,6 +1208,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
     return useStore.subscribe((s) => {
       forceParamsRef.current = normalizeForceParams(s.settings.graphForces);
       jostleParamsRef.current = normalizeJostleParams(s.settings.graphJostle);
+      groupPhysicsRef.current = s.settings.graphGroupPhysics ?? DEFAULT_GROUP_PHYSICS;
+      groupPullRef.current = normalizeGroupPull(
+        s.settings.graphGroupPull ?? DEFAULT_GROUP_PULL,
+      );
     });
   }, []);
 
@@ -650,12 +1241,16 @@ export function GraphView({ active = true }: { active?: boolean }) {
       e.code === "ControlRight" ||
       e.code === "MetaLeft" ||
       e.code === "MetaRight";
+    const isShift = (e: KeyboardEvent) =>
+      e.key === "Shift" || e.code === "ShiftLeft" || e.code === "ShiftRight";
 
     const clearMods = () => {
       altHeldRef.current = false;
       ctrlHeldRef.current = false;
+      shiftHeldRef.current = false;
       setAltHeld(false);
       setCtrlHeld(false);
+      setShiftHeld(false);
     };
 
     const down = (e: KeyboardEvent) => {
@@ -672,6 +1267,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
         ctrlHeldRef.current = true;
         setCtrlHeld(true);
       }
+      if (isShift(e)) {
+        shiftHeldRef.current = true;
+        setShiftHeld(true);
+      }
     };
     const up = (e: KeyboardEvent) => {
       if (isAlt(e)) {
@@ -682,8 +1281,15 @@ export function GraphView({ active = true }: { active?: boolean }) {
         ctrlHeldRef.current = false;
         setCtrlHeld(false);
       }
+      if (isShift(e)) {
+        shiftHeldRef.current = false;
+        setShiftHeld(false);
+      }
     };
     // Capture so we still see keyup if focus flickers; blur/visibility clear both.
+    // Shift+wheel cancelling both latches, and unlatching Ctrl when the wheel
+    // reports it up, are wheel signals — applied in onWheel via wheelHeldAfter
+    // only when the latch actually changes (never on a normal zoom tick).
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
     window.addEventListener("blur", clearMods);
@@ -844,7 +1450,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
 
   const nodeIdSig = sceneNodeIds.join(",");
 
-  const forceEdges = useMemo<ForceEdge[]>(() => {
+  const forceEdgesAll = useMemo<ForceEdge[]>(() => {
     if (egoCenter) {
       const es: ForceEdge[] = [];
       const hardFrom = new Set(egoCenter.dependsOnIds ?? []);
@@ -899,27 +1505,40 @@ export function GraphView({ active = true }: { active?: boolean }) {
         if (from) es.push({ from, to, kind: "dep" });
       }
     }
-    if (layeredAllMode) {
-      const pidOf = (id: string) => {
-        if (id.startsWith("g:")) {
-          const g = sceneSubgroups.find((x) => `g:${x.id}` === id);
-          return g?.projectId;
-        }
-        return sceneTasks.find((t) => t.id === id)?.projectId;
-      };
-      return es.filter((e) => {
-        const pf = pidOf(e.from);
-        const pt = pidOf(e.to);
-        return pf && pt && pf === pt;
-      });
-    }
     return es;
-  }, [egoCenter, egoDeps, egoDependents, sceneTasks, sceneSubgroups, layeredAllMode]);
+  }, [egoCenter, egoDeps, egoDependents, sceneTasks, sceneSubgroups]);
 
-  const edgeSig = forceEdges.map((e) => `${e.from}>${e.to}:${e.kind ?? ""}`).join(",");
+  const forceEdges = useMemo<ForceEdge[]>(() => {
+    if (!layeredAllMode) return forceEdgesAll;
+    const pidOf = (id: string) => {
+      if (id.startsWith("g:")) {
+        const g = sceneSubgroups.find((x) => `g:${x.id}` === id);
+        return g?.projectId;
+      }
+      return sceneTasks.find((t) => t.id === id)?.projectId;
+    };
+    return forceEdgesAll.filter((e) => {
+      const pf = pidOf(e.from);
+      const pt = pidOf(e.to);
+      return pf && pt && pf === pt;
+    });
+  }, [forceEdgesAll, layeredAllMode, sceneTasks, sceneSubgroups]);
+
+  const edgeSig = useMemo(
+    () => forceEdges.map((e) => `${e.from}>${e.to}:${e.kind ?? ""}`).join(","),
+    [forceEdges],
+  );
+  const edgeSigAll = useMemo(
+    () => forceEdgesAll.map((e) => `${e.from}>${e.to}:${e.kind ?? ""}`).join(","),
+    [forceEdgesAll],
+  );
   const forceEdgesRef = useRef(forceEdges);
   forceEdgesRef.current = forceEdges;
+  const forceEdgesAllRef = useRef(forceEdgesAll);
+  forceEdgesAllRef.current = forceEdgesAll;
   edgeSigRef.current = edgeSig;
+  const edgeSigAllRef = useRef(edgeSigAll);
+  edgeSigAllRef.current = edgeSigAll;
 
   const selectedTask = useMemo(() => {
     if (selectedTaskIds.length !== 1 || !selectedId) return null;
@@ -1050,7 +1669,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
 
     const bodies = bodiesRef.current;
     const pinned = pinnedRef.current;
-    const idSet = new Set(ids);
 
     if (sceneSpaceRef.current !== sceneSpace) {
       bodies.clear();
@@ -1058,105 +1676,69 @@ export function GraphView({ active = true }: { active?: boolean }) {
       sceneSpaceRef.current = sceneSpace;
     }
 
-    for (const id of [...bodies.keys()]) {
-      if (!idSet.has(id)) bodies.delete(id);
-    }
-
-    for (const id of ids) {
-      if (bodies.has(id)) continue;
-      const p = placedOf(id);
-      let pin = false;
+    const placedPinned = (id: string) => {
       if (id.startsWith("g:")) {
         const g = subs.find((s) => `g:${s.id}` === id);
-        if (g?.graphX != null && g.graphY != null) pin = true;
-      } else if (useTaskPinsRef.current) {
-        const t = tasks.find((task) => task.id === id);
-        if (t?.graphX != null && t.graphY != null) pin = true;
+        return g?.graphX != null && g.graphY != null;
       }
-      bodies.set(id, { id, x: p.x, y: p.y, vx: 0, vy: 0 });
-      if (pin) pinned.add(id);
-    }
+      if (!useTaskPinsRef.current) return false;
+      const t = tasks.find((task) => task.id === id);
+      return t?.graphX != null && t.graphY != null;
+    };
+    // Wrap frames: existing bodies stay exactly where the sim had them, and a
+    // new node seeds beside its project's live spot, not the fresh layout's.
+    const wrapFrames = layeredAllModeRef.current && !groupPhysicsRef.current;
+    const drift =
+      wrapFrames && bodies.size
+        ? seedDriftByProject(bodies, seed, taskProjectMapRef.current)
+        : null;
+    const added = syncBodies(
+      bodies,
+      ids,
+      (id) => {
+        const p = placedOf(id);
+        if (!drift || placedPinned(id)) return p;
+        const d = drift.get(taskProjectMapRef.current.get(id) ?? "");
+        return d ? { x: p.x + d.dx, y: p.y + d.dy } : p;
+      },
+      (id, x, y) => ({ id, x, y, vx: 0, vy: 0 }),
+    );
+    for (const id of added) if (placedPinned(id)) pinned.add(id);
+    const reused = added.length < bodies.size;
 
     const reduce =
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    runQuietTicksByPads(
-      bodies,
-      forceEdgesRef.current,
-      pinned,
-      CX,
-      CY,
-      reduce ? 160 : 70,
-      forceParamsRef.current,
-      growRef.current,
-      scratchRef.current,
-      edgeSigRef.current,
-      projectRegionsRef.current,
-      taskProjectMapRef.current,
-    );
-    clampAllBodies(bodies, taskProjectMapRef.current, projectRegionsRef.current);
-    algoPosRef.current = snapshotBodies(bodies);
-    setAlgoPos(algoPosRef.current);
-    setLivePos(snapshotBodies(bodies));
-    setAllNodesPos(snapshotBodies(bodies));
-    quietFrames.current = 0;
-    simRunningRef.current = true;
-    setSimRunning(true);
-  }, [nodeIdSig, edgeSig, layoutTick, allLayoutGen, egoTaskId, isForce, sceneSpace]);
-
-  useEffect(() => {
-    if (!isForce) return;
-    quietFrames.current = 0;
-    simRunningRef.current = true;
-    setSimRunning(true);
-  }, [graphGrow, isForce, edgeSig]);
-
-  const depthOfForPaint = () =>
-    depthActiveRef.current
-      ? (id: string) => {
-          const task = allTasksRef.current.find((t) => t.id === id);
-          if (!task) return { scale: 1, ty: 0 };
-          const cl = cardLayersRef.current.get(task.id) ?? 0;
-          return { scale: 1 - 0.02 * cl, ty: cl * 2 };
-        }
-      : undefined;
-
-  const paintNow = useCallback(() => {
-    const svg = svgRef.current;
-    if (!svg) return;
-    if (
-      paintCacheRef.current.svg !== svg ||
-      paintCacheRef.current.nodes.length === 0
-    ) {
-      paintCacheRef.current = rebuildPaintCache(svg);
-    }
-    paintForceSvg(paintCacheRef.current, bodiesRef.current, depthOfForPaint());
-  }, []);
-
-  const wakeSim = useCallback(() => {
-    quietFrames.current = 0;
-    if (simRunningRef.current) return;
-    simRunningRef.current = true;
-    setSimRunning(true);
-  }, []);
-
-  useEffect(() => {
-    if (!active || !simRunning || !isForce) return;
-    let raf = 0;
-    const loop = () => {
-      // Skip force work while zoom/pan/pinch so camera rAF isn't competing.
-      if (cameraGesturingRef.current) {
-        raf = requestAnimationFrame(loop);
-        return;
-      }
-      const dragId = dragNode.current?.id;
-      if (dragId) pinnedRef.current.add(dragId);
-      const energy = stepForcesByPads(
-        bodiesRef.current,
-        forceEdgesRef.current,
-        pinnedRef.current,
+    const ticks = reduce ? 160 : 70;
+    if (layeredAllModeRef.current && groupPhysicsRef.current) {
+      runQuietTicksGrouped(
+        bodies,
+        forceEdgesAllRef.current,
+        pinned,
         CX,
         CY,
+        ticks,
+        forceParamsRef.current,
+        growRef.current,
+        scratchRef.current,
+        edgeSigAllRef.current,
+        taskProjectMapRef.current,
+        groupPullRef.current,
+        NODE_W / 2,
+        NODE_H / 2,
+        GROUP_BLOB_PAD,
+        projectRegionsRef.current,
+      );
+    } else if (!(wrapFrames && reused)) {
+      // A reseed over live wrap-frame bodies skips the instant quiet ticks so
+      // nothing jumps; the live sim eases the new node in.
+      runQuietTicksByPads(
+        bodies,
+        forceEdgesRef.current,
+        pinned,
+        CX,
+        CY,
+        ticks,
         forceParamsRef.current,
         growRef.current,
         scratchRef.current,
@@ -1164,57 +1746,335 @@ export function GraphView({ active = true }: { active?: boolean }) {
         projectRegionsRef.current,
         taskProjectMapRef.current,
       );
-      clampAllBodies(
-        bodiesRef.current,
-        taskProjectMapRef.current,
-        projectRegionsRef.current,
+      if (wrapFrames) {
+        for (let i = 0; i < 200; i++) {
+          const shift = separateProjects(
+            bodies,
+            taskProjectMapRef.current,
+            pinned,
+            NODE_W / 2,
+            NODE_H / 2,
+            sepScratchRef.current,
+          );
+          if (shift < 0.05) break;
+        }
+      }
+    }
+    algoPosRef.current = snapshotBodies(bodies);
+    setAlgoPos(algoPosRef.current);
+    setLivePos(snapshotBodies(bodies));
+    setAllNodesPos(snapshotBodies(bodies));
+    quietFrames.current = 0;
+    simRunningRef.current = true;
+    setSimRunning(true);
+  }, [nodeIdSig, edgeSig, layoutTick, allLayoutGen, egoTaskId, isForce, sceneSpace, layeredAllMode]);
+
+  useEffect(() => {
+    if (!isForce) return;
+    quietFrames.current = 0;
+    wakeForceScratch(scratchRef.current);
+    simRunningRef.current = true;
+    setSimRunning(true);
+  }, [graphGrow, isForce, edgeSig, groupPhysics]);
+
+  const depthOfForPaint = () =>
+    depthActiveRef.current
+      ? (id: string) => {
+          const task = allTasksRef.current.find((t) => t.id === id);
+          if (!task) return { scale: 1, ty: 0 };
+          const cl = cardLayersRef.current.get(task.id) ?? 0;
+          return depthTransform(cl);
+        }
+      : undefined;
+
+  const svgRectFrames = (): SvgRectFrames | null => {
+    if (!layeredAllModeRef.current || groupPhysicsRef.current) return null;
+    const st = svgFramesRef.current;
+    st.projectOf = taskProjectMapRef.current;
+    st.now = performance.now();
+    return st;
+  };
+
+  const paintNow = useCallback(() => {
+    if (!useSvgRenderer) {
+      rendererRef.current?.setPositions(
+        positionsForPaint(bodiesRef.current, nodesRef.current),
       );
+      return;
+    }
+    const svg = svgRef.current;
+    if (!svg) return;
+    if (
+      paintCacheRef.current.svg !== svg ||
+      paintCacheRef.current.nodes.length === 0 ||
+      (layeredAllModeRef.current &&
+        paintCacheRef.current.regions.length === 0)
+    ) {
+      paintCacheRef.current = rebuildPaintCache(svg);
+    }
+    const framesMoving = paintForceSvg(
+      paintCacheRef.current,
+      bodiesRef.current,
+      depthOfForPaint(),
+      layeredAllModeRef.current && groupPhysicsRef.current
+        ? {
+            projectOf: taskProjectMapRef.current,
+            hw: NODE_W / 2,
+            hh: NODE_H / 2,
+            pad: GROUP_BLOB_PAD,
+          }
+        : null,
+      svgRectFrames(),
+    );
+    // Keep easing the wrap frames after the sim sleeps, one paint per frame.
+    if (framesMoving && !svgFrameRafRef.current) {
+      svgFrameRafRef.current = requestAnimationFrame(() => {
+        svgFrameRafRef.current = 0;
+        paintNowRef.current();
+      });
+    }
+    if (
+      cameraGesturingRef.current &&
+      paintCacheRef.current.edges.length > CAMERA_PLAIN_EDGES_MIN
+    ) {
+      setPaintEdgesPlain(paintCacheRef.current, true);
+    }
+  }, [useSvgRenderer]);
+  const paintNowRef = useRef(paintNow);
+  paintNowRef.current = paintNow;
+
+  const wakeSim = useCallback(() => {
+    quietFrames.current = 0;
+    wakeForceScratch(scratchRef.current);
+    if (simRunningRef.current) return;
+    simRunningRef.current = true;
+    setSimRunning(true);
+  }, []);
+
+  const applyDragEase = useCallback((now: number): boolean => {
+    const drag = dragNode.current;
+    if (!drag?.moved) return true;
+    const body = bodiesRef.current.get(drag.id);
+    if (!body) return !!drag.released;
+    const last = dragEaseLastTRef.current;
+    const dt = graphEaseDt(now, last);
+    dragEaseLastTRef.current = now;
+    const settled = easeToward(body, { x: drag.targetX, y: drag.targetY }, dt);
+    body.vx = 0;
+    body.vy = 0;
+    return settled;
+  }, []);
+
+  const finishReleasedDragRef = useRef<
+    (drag: NonNullable<(typeof dragNode)["current"]>) => void
+  >(() => {});
+  finishReleasedDragRef.current = (drag) => {
+    if (dragNode.current !== drag) return;
+    if (dragEaseRafRef.current) {
+      cancelAnimationFrame(dragEaseRafRef.current);
+      dragEaseRafRef.current = 0;
+    }
+    dragEaseLastTRef.current = 0;
+    const id = drag.id;
+    const body = bodiesRef.current.get(id);
+    const px = body?.x ?? drag.targetX;
+    const py = body?.y ?? drag.targetY;
+    dragNode.current = null;
+    const persistPin = (x: number, y: number) => {
+      pinnedRef.current.add(id);
+      if (body) {
+        body.x = x;
+        body.y = y;
+      }
+      if (id.startsWith("g:")) setGroupGraphPos(id.slice(2), x, y);
+      else if (useTaskPinsRef.current) setTaskGraphPos(id, x, y);
+    };
+    if (lockOnMoveRef.current && (useTaskPinsRef.current || id.startsWith("g:"))) {
+      persistPin(px, py);
+    } else if (drag.wasPinned) {
+      persistPin(px, py);
+    } else if (id) {
+      pinnedRef.current.delete(id);
+    }
+    if (allMode) {
+      setAllNodesPos((prev) => {
+        const next = new Map(prev);
+        next.set(id, { x: px, y: py });
+        return next;
+      });
+    }
+    setLivePos((prev) => {
+      const next = new Map(prev);
+      next.set(id, { x: px, y: py });
+      return next;
+    });
+    paintNow();
+    setPinRev((n) => n + 1);
+    wakeSim();
+  };
+
+  const ensureDragEaseRaf = useCallback(() => {
+    if (simRafRef.current || dragEaseRafRef.current) return;
+    const tick = (now: number) => {
+      if (simRafRef.current) {
+        dragEaseRafRef.current = 0;
+        return;
+      }
+      const drag = dragNode.current;
+      if (!drag?.moved) {
+        dragEaseRafRef.current = 0;
+        return;
+      }
+      const settled = applyDragEase(now);
       paintNow();
+      if (drag.released && settled) {
+        finishReleasedDragRef.current(drag);
+        dragEaseRafRef.current = 0;
+        return;
+      }
+      dragEaseRafRef.current = requestAnimationFrame(tick);
+    };
+    dragEaseRafRef.current = requestAnimationFrame(tick);
+  }, [applyDragEase, paintNow]);
+
+  useEffect(() => {
+    if (!active || !simRunning || !isForce) return;
+    const loop = (now: number) => {
+      // Skip tick+paint during camera moves only on big graphs. Small graphs
+      // keep ticking: the camera is a <g> transform, so pausing freezes then
+      // jumps after pan/zoom. Canvas still paints via setCamera.
+      const edgeN = useSvgRenderer
+        ? paintCacheRef.current.edges.length
+        : edgeCountRef.current;
+      if (
+        cameraGesturingRef.current &&
+        edgeN > CAMERA_PLAIN_EDGES_MIN
+      ) {
+        simRafRef.current = requestAnimationFrame(loop);
+        return;
+      }
+      const drag = dragNode.current;
+      if (drag?.moved) {
+        const settled = applyDragEase(now);
+        if (drag.released && settled) {
+          finishReleasedDragRef.current(drag);
+        }
+      }
+      const dragId = dragNode.current?.id;
+      if (dragId) pinnedRef.current.add(dragId);
+      const grouped =
+        layeredAllModeRef.current && groupPhysicsRef.current;
+      const ticks = dragId ? FORCE_DRAG_TICKS : 1;
+      let energy = 0;
+      for (let t = 0; t < ticks; t++) {
+        if (grouped) {
+          energy = stepGroupPhysics(
+            bodiesRef.current,
+            forceEdgesAllRef.current,
+            pinnedRef.current,
+            CX,
+            CY,
+            forceParamsRef.current,
+            growRef.current,
+            scratchRef.current,
+            edgeSigAllRef.current,
+            taskProjectMapRef.current,
+            groupPullRef.current,
+            NODE_W / 2,
+            NODE_H / 2,
+            GROUP_BLOB_PAD,
+            projectRegionsRef.current,
+          );
+        } else {
+          energy = stepForcesByPads(
+            bodiesRef.current,
+            forceEdgesRef.current,
+            pinnedRef.current,
+            CX,
+            CY,
+            forceParamsRef.current,
+            growRef.current,
+            scratchRef.current,
+            edgeSigRef.current,
+            projectRegionsRef.current,
+            taskProjectMapRef.current,
+          );
+          // Order: force tick per pad → project separation → (paint) frame ease.
+          const shift = layeredAllModeRef.current
+            ? separateProjects(
+                bodiesRef.current,
+                taskProjectMapRef.current,
+                pinnedRef.current,
+                NODE_W / 2,
+                NODE_H / 2,
+                sepScratchRef.current,
+              )
+            : 0;
+          energy = Math.max(maxBodySpeed(bodiesRef.current), shift);
+        }
+        noteGraphSimTick();
+      }
+      paintNow();
+      // Ease the last bit of motion so the velocity cutoff isn't a hard stop.
+      if (!dragNode.current && energy < FORCE_SLEEP_ENERGY * 2.5) {
+        const t = Math.min(1, energy / (FORCE_SLEEP_ENERGY * 2.5));
+        const damp = 0.58 + 0.42 * t;
+        for (const b of bodiesRef.current.values()) {
+          b.vx *= damp;
+          b.vy *= damp;
+        }
+      }
       const asleep = energy < FORCE_SLEEP_ENERGY && !dragNode.current;
       if (asleep) {
         quietFrames.current += 1;
         if (quietFrames.current >= FORCE_SLEEP_FRAMES) {
           simRunningRef.current = false;
-          // Fixed-point collapse: snap bodies to ints, rewrite existing pins as ints.
           const snap = new Map<string, { x: number; y: number }>();
           for (const b of bodiesRef.current.values()) {
-            b.x = snapInt(b.x);
-            b.y = snapInt(b.y);
             b.vx = 0;
             b.vy = 0;
             snap.set(b.id, { x: b.x, y: b.y });
           }
-          for (const id of pinnedRef.current) {
-            const p = snap.get(id);
-            if (!p) continue;
-            if (id.startsWith("g:")) {
-              setGroupGraphPos(id.slice(2), p.x, p.y);
-            } else if (useTaskPinsRef.current) {
-              setTaskGraphPos(id, p.x, p.y);
+          // Sim settling re-stamps pins; that is not a user step.
+          untracked(() => {
+            for (const id of pinnedRef.current) {
+              const p = snap.get(id);
+              if (!p) continue;
+              if (id.startsWith("g:")) {
+                setGroupGraphPos(id.slice(2), p.x, p.y);
+              } else if (useTaskPinsRef.current) {
+                setTaskGraphPos(id, p.x, p.y);
+              }
             }
-          }
+          });
           algoPosRef.current = snap;
           setLivePos(snap);
           if (allMode) setAllNodesPos(snap);
           paintNow();
           setSimRunning(false);
+          simRafRef.current = 0;
           return;
         }
       } else {
         quietFrames.current = 0;
       }
-      raf = requestAnimationFrame(loop);
+      simRafRef.current = requestAnimationFrame(loop);
     };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    simRafRef.current = requestAnimationFrame(loop);
+    return () => {
+      cancelAnimationFrame(simRafRef.current);
+      simRafRef.current = 0;
+    };
   }, [
     active,
     simRunning,
     isForce,
     allMode,
     paintNow,
+    applyDragEase,
     setTaskGraphPos,
     setGroupGraphPos,
+    useSvgRenderer,
   ]);
 
   const unlockNode = useCallback(
@@ -1292,6 +2152,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     setPinRev((n) => n + 1);
     if (moved && isForce) {
       quietFrames.current = 0;
+      wakeForceScratch(scratchRef.current);
       simRunningRef.current = true;
       setSimRunning(true);
     }
@@ -1338,11 +2199,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
       taskProjectMapRef.current,
     );
     if (n === 0) return;
-    clampAllBodies(
-      bodiesRef.current,
-      taskProjectMapRef.current,
-      projectRegionsRef.current,
-    );
     paintNow();
     wakeSim();
   }, [wakeSim, paintNow]);
@@ -1426,6 +2282,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
         y: size.h / 2 - p.y * s,
       };
       panRef.current = next;
+      if (panTargetRef.current) panTargetRef.current = { x: next.x, y: next.y };
       flushCamera();
     }
     setFindId(id);
@@ -1678,7 +2535,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
           pinned: pinnedRef.current.has(sid),
         });
       }
-      const es: Edge[] = forceEdges.map((e) => ({
+      const drawEdges =
+        layeredAllMode && groupPhysics ? forceEdgesAll : forceEdges;
+      const es: Edge[] = drawEdges.map((e) => ({
         from: e.from,
         to: e.to,
         kind: e.kind,
@@ -1697,6 +2556,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
     groups,
     pinRev,
     forceEdges,
+    forceEdgesAll,
+    layeredAllMode,
+    groupPhysics,
     tintByProjectId,
   ]);
 
@@ -1763,6 +2625,18 @@ export function GraphView({ active = true }: { active?: boolean }) {
     );
   }, [edges, visibleNodeIds, hiddenGroupIds]);
 
+  const allVisibleEdges = useMemo(() => {
+    const src: Edge[] = forceEdgesAll.map((e) => ({
+      from: e.from,
+      to: e.to,
+      kind: e.kind,
+    }));
+    if (hiddenGroupIds.size === 0) return src;
+    return src.filter(
+      (e) => visibleNodeIds.has(e.from) && visibleNodeIds.has(e.to),
+    );
+  }, [forceEdgesAll, visibleNodeIds, hiddenGroupIds]);
+
   const nodeById = useMemo(() => {
     const m = new Map<string, DrawNode>();
     for (const n of visibleNodes) m.set(n.id, n);
@@ -1770,6 +2644,118 @@ export function GraphView({ active = true }: { active?: boolean }) {
   }, [visibleNodes]);
   const nodesRef = useRef(visibleNodes);
   nodesRef.current = visibleNodes;
+  const nodeByIdRef = useRef(nodeById);
+  nodeByIdRef.current = nodeById;
+  edgeCountRef.current = visibleEdges.length;
+
+  const appearanceTheme = useStore((s) => s.settings.theme);
+  const appearanceAccent = useStore((s) => s.settings.accent);
+  const appearanceCustomAccent = useStore((s) => s.settings.customAccent);
+  const appearanceTint = useStore((s) => s.settings.tintStrength ?? 28);
+  const appearanceGlass = useStore((s) => s.settings.glassOpacity ?? 40);
+  const appearanceBright = useStore((s) => s.settings.brightness ?? 50);
+  const [themeEpoch, setThemeEpoch] = useState(0);
+
+  useEffect(() => {
+    if (useSvgRenderer) return;
+    const bump = () => {
+      clearColorCache();
+      setThemeEpoch((n) => n + 1);
+    };
+    const mo = new MutationObserver(bump);
+    mo.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["style", "data-theme", "data-accent", "data-chrome"],
+    });
+    return () => mo.disconnect();
+  }, [useSvgRenderer]);
+
+  const canvasScene = useMemo(() => {
+    if (useSvgRenderer) return null;
+    return buildCanvasScene({
+      visibleNodes,
+      allVisibleEdges,
+      nodeById,
+      fadedIds,
+      selectedSet,
+      hasSel,
+      findId,
+      depthActive,
+      depthOpacityOf,
+      cardLayers,
+      graphViewLayer,
+      edgeStyle,
+      layeredAllMode,
+      groupPhysics,
+      projectRegions,
+      layerProjects,
+      tintByProjectId,
+      taskProjectMap,
+    });
+  }, [
+    useSvgRenderer,
+    visibleNodes,
+    allVisibleEdges,
+    nodeById,
+    fadedIds,
+    selectedSet,
+    hasSel,
+    findId,
+    depthActive,
+    depthOpacityOf,
+    cardLayers,
+    graphViewLayer,
+    edgeStyle,
+    layeredAllMode,
+    groupPhysics,
+    projectRegions,
+    layerProjects,
+    tintByProjectId,
+    taskProjectMap,
+    themeEpoch,
+    appearanceTheme,
+    appearanceAccent,
+    appearanceCustomAccent,
+    appearanceTint,
+    appearanceGlass,
+    appearanceBright,
+  ]);
+
+  const graphReady = !!projectId && groups.length > 0;
+
+  useLayoutEffect(() => {
+    if (useSvgRenderer || !graphReady) return;
+    const el = canvasRef.current;
+    if (!el) return;
+    const r = createCanvasRenderer();
+    rendererRef.current = r;
+    r.mount(el);
+    r.resize(size.w, size.h, window.devicePixelRatio || 1);
+    r.setTheme(resolveTheme());
+    r.setCamera({ x: panRef.current.x, y: panRef.current.y, k: scaleRef.current });
+    return () => {
+      r.dispose();
+      if (rendererRef.current === r) rendererRef.current = null;
+    };
+  }, [useSvgRenderer, graphReady]);
+
+  useLayoutEffect(() => {
+    if (useSvgRenderer) return;
+    rendererRef.current?.resize(
+      size.w,
+      size.h,
+      typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
+    );
+  }, [useSvgRenderer, size.w, size.h]);
+
+  useLayoutEffect(() => {
+    if (useSvgRenderer || !canvasScene) return;
+    const r = rendererRef.current;
+    if (!r) return;
+    r.setTheme(resolveTheme());
+    r.setScene(canvasScene);
+    r.setPositions(positionsForPaint(bodiesRef.current, nodesRef.current));
+  }, [useSvgRenderer, canvasScene]);
 
   // Force paint caches live DOM handles. Hide/unhide remounts SVG nodes, so
   // rebuild whenever the visible set changes (not only full scene nodeIdSig).
@@ -1780,10 +2766,30 @@ export function GraphView({ active = true }: { active?: boolean }) {
   }, [visibleNodes, visibleEdges]);
 
   useLayoutEffect(() => {
-    if (isForce) {
+    if (useSvgRenderer && isForce) {
       paintCacheRef.current = rebuildPaintCache(svgRef.current);
-      paintForceSvg(paintCacheRef.current, bodiesRef.current, depthOfForPaint());
+      paintForceSvg(
+        paintCacheRef.current,
+        bodiesRef.current,
+        depthOfForPaint(),
+        layeredAllModeRef.current && groupPhysicsRef.current
+          ? {
+              projectOf: taskProjectMapRef.current,
+              hw: NODE_W / 2,
+              hh: NODE_H / 2,
+              pad: GROUP_BLOB_PAD,
+            }
+          : null,
+        svgRectFrames(),
+      );
+      if (
+        cameraGesturingRef.current &&
+        paintCacheRef.current.edges.length > CAMERA_PLAIN_EDGES_MIN
+      ) {
+        setPaintEdgesPlain(paintCacheRef.current, true);
+      }
     }
+    if (!useSvgRenderer) paintNow();
     flushCamera();
   }, [
     isForce,
@@ -1797,8 +2803,22 @@ export function GraphView({ active = true }: { active?: boolean }) {
     graphViewLayer,
     reachBack,
     reachAhead,
+    groupPhysics,
     flushCamera,
+    useSvgRenderer,
+    paintNow,
   ]);
+
+  // Re-apply after any React commit that would write gradient/marker attrs back.
+  useLayoutEffect(() => {
+    if (
+      useSvgRenderer &&
+      cameraGesturingRef.current &&
+      paintCacheRef.current.edges.length > CAMERA_PLAIN_EDGES_MIN
+    ) {
+      setPaintEdgesPlain(paintCacheRef.current, true);
+    }
+  });
 
   useEffect(() => {
     dragNode.current = null;
@@ -1823,6 +2843,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
       x: size.w / 2 - midX * fitScale,
       y: size.h / 2 - midY * fitScale,
     };
+    if (panTargetRef.current) {
+      panTargetRef.current = { x: panRef.current.x, y: panRef.current.y };
+    }
     flushCamera();
   }, [size.w, size.h, visibleNodes.length, flushCamera, visibleNodes]);
 
@@ -1842,6 +2865,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
   );
 
   const zoomTo = useCallback((next: number, origin?: { x: number; y: number }) => {
+    zoomTargetRef.current = null;
+    zoomAnchorRef.current = null;
     let cx: number;
     let cy: number;
     if (origin) {
@@ -1855,13 +2880,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const clamped = Math.min(SCALE_MAX, Math.max(SCALE_MIN, next));
     const prev = scaleRef.current || 1;
     if (Math.abs(clamped - prev) < 1e-6) return;
-    const wx = (cx - panRef.current.x) / prev;
-    const wy = (cy - panRef.current.y) / prev;
-    const pan = { x: cx - wx * clamped, y: cy - wy * clamped };
+    applyZoomAboutToPan({ x: cx, y: cy }, prev, clamped);
     scaleRef.current = clamped;
-    panRef.current = pan;
     applyCamera();
-  }, [size.w, size.h, applyCamera]);
+  }, [size.w, size.h, applyCamera, applyZoomAboutToPan]);
 
   const localPoint = (clientX: number, clientY: number) => {
     const rect = containerRectRef.current;
@@ -1880,6 +2902,36 @@ export function GraphView({ active = true }: { active?: boolean }) {
     };
   };
 
+  /** Bot-card drops: the task node under the pointer, from the same hit index the clicks use. */
+  useEffect(() => {
+    if (!active) return;
+    return registerDropResolver((clientX, clientY) => {
+      const el = containerRef.current;
+      if (!el || useSvgRenderer) return null;
+      const box = el.getBoundingClientRect();
+      if (clientX < box.left || clientX > box.right || clientY < box.top || clientY > box.bottom) return null;
+      refreshContainerRect();
+      const world = clientToWorld(clientX, clientY);
+      const hit = rendererRef.current?.hitTest(world.x, world.y) ?? null;
+      const n = hit?.kind === "node" ? nodeByIdRef.current.get(hit.id) : null;
+      if (!n?.task) return null;
+      const p = bodiesRef.current.get(n.id) ?? n;
+      const depth = depthActiveRef.current
+        ? depthTransform(cardLayersRef.current.get(n.task.id) ?? 0)
+        : null;
+      return {
+        taskId: n.task.id,
+        rect: screenNodeRect(
+          p.x,
+          p.y,
+          depth,
+          { x: panRef.current.x, y: panRef.current.y, k: scaleRef.current || 1 },
+          { left: box.left, top: box.top },
+        ),
+      };
+    });
+  }, [active, useSvgRenderer]);
+
   const applyMarqueeHits = () => {
     const m = marqueeRef.current;
     if (!m) return;
@@ -1887,24 +2939,37 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const y = Math.min(m.y0, m.y1);
     const w = Math.abs(m.x1 - m.x0);
     const h = Math.abs(m.y1 - m.y0);
-    setMarqueeBox({ x, y, w, h });
-    if (!m.moved) return;
-    for (const n of nodesRef.current) {
-      if (!n.task) continue;
-      const p = bodiesRef.current.get(n.id) ?? n;
-      if (
-        rectsOverlap(
-          p.x - NODE_W / 2,
-          p.y - NODE_H / 2,
-          NODE_W,
-          NODE_H,
-          x,
-          y,
-          w,
-          h,
-        )
-      ) {
-        m.hit.add(n.id);
+    if (useSvgRenderer) {
+      setMarqueeBox({ x, y, w, h });
+      if (!m.moved) return;
+      for (const n of nodesRef.current) {
+        if (!n.task) continue;
+        const p = bodiesRef.current.get(n.id) ?? n;
+        if (
+          rectsOverlap(
+            p.x - NODE_W / 2,
+            p.y - NODE_H / 2,
+            NODE_W,
+            NODE_H,
+            x,
+            y,
+            w,
+            h,
+          )
+        ) {
+          m.hit.add(n.id);
+        }
+      }
+    } else {
+      const r = rendererRef.current;
+      r?.setOverlay({
+        marquee: w + h > 0 ? { x, y, w, h } : null,
+      });
+      if (!m.moved) return;
+      const ids = r?.nodesInRect(x, y, x + w, y + h) ?? [];
+      for (const id of ids) {
+        const n = nodeByIdRef.current.get(id);
+        if (n?.task) m.hit.add(id);
       }
     }
     selectTasks([...new Set([...m.base, ...m.hit])]);
@@ -1926,7 +2991,14 @@ export function GraphView({ active = true }: { active?: boolean }) {
       seedId,
       moved: false,
     };
-    setMarqueeBox({ x: p.x, y: p.y, w: 0, h: 0 });
+    if (useSvgRenderer) {
+      setMarqueeBox({ x: p.x, y: p.y, w: 0, h: 0 });
+    } else {
+      rendererRef.current?.setOverlay({
+        marquee: { x: p.x, y: p.y, w: 0, h: 0 },
+      });
+      if (containerRef.current) containerRef.current.style.cursor = "crosshair";
+    }
     try {
       containerRef.current?.setPointerCapture?.(e.pointerId);
     } catch {
@@ -1935,7 +3007,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
   };
 
   const onBgPointerDown = (e: React.PointerEvent) => {
-    // Always drop wheel-routing held refs on click (unstick). Marquee uses e.ctrlKey.
+    // Always drop wheel-routing held refs on click (unstick). Marquee uses Shift.
     altHeldRef.current = false;
     ctrlHeldRef.current = false;
     if (altHeld) setAltHeld(false);
@@ -1949,7 +3021,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
       dragPan.current = null;
       dragNode.current = null;
       marqueeRef.current = null;
-      setMarqueeBox(null);
+      if (useSvgRenderer) setMarqueeBox(null);
+      else rendererRef.current?.setOverlay({ marquee: null });
       const pts = [...pointersRef.current.values()];
       const dx = pts[0]!.x - pts[1]!.x;
       const dy = pts[0]!.y - pts[1]!.y;
@@ -1965,21 +3038,28 @@ export function GraphView({ active = true }: { active?: boolean }) {
         midX: mid.x,
         midY: mid.y,
       };
+      panTargetRef.current = { x: panRef.current.x, y: panRef.current.y };
+      panReleasedRef.current = false;
+      panEaseLastTRef.current = 0;
       beginCameraGesture();
       return;
     }
-    if (e.ctrlKey || e.metaKey || ctrlHeld) {
+    if (pointerStartsMarquee(e, shiftHeld)) {
       beginMarquee(e, null);
       return;
     }
     e.preventDefault();
     killSelection();
-    beginCameraGesture();
+    panTargetRef.current = { x: panRef.current.x, y: panRef.current.y };
+    panReleasedRef.current = false;
+    panEaseLastTRef.current = 0;
     dragPan.current = {
       x: panRef.current.x,
       y: panRef.current.y,
       px: e.clientX,
       py: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
     };
     try {
       (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
@@ -1990,34 +3070,29 @@ export function GraphView({ active = true }: { active?: boolean }) {
 
   const onNodePointerMove = (e: React.PointerEvent) => {
     const drag = dragNode.current;
-    if (!drag) return;
+    if (!drag || drag.released) return;
     e.preventDefault();
     killSelection();
     const s = scaleRef.current || 1;
     const dx = (e.clientX - drag.startX) / s;
     const dy = (e.clientY - drag.startY) / s;
-    if (Math.hypot(dx, dy) > 2) drag.moved = true;
-    const x = drag.origX + dx;
-    const y = drag.origY + dy;
-    const id = drag.id;
-    const body = bodiesRef.current.get(id);
-    if (body) {
-      body.x = x;
-      body.y = y;
-      clampBodyToRegion(
-        body,
-        taskProjectMapRef.current.get(id),
-        projectRegionsRef.current,
-      );
-      body.vx = 0;
-      body.vy = 0;
+    if (Math.hypot(dx, dy) > 2) {
+      if (!drag.moved) {
+        dragEaseLastTRef.current = 0;
+        wakeSim();
+      }
+      drag.moved = true;
     }
-    paintNow();
+    if (!drag.moved) return;
+    drag.targetX = drag.origX + dx;
+    drag.targetY = drag.origY + dy;
+    wakeSim();
+    ensureDragEaseRaf();
   };
 
   const onNodePointerUp = (e: React.PointerEvent) => {
     const drag = dragNode.current;
-    if (!drag) return;
+    if (!drag || drag.released) return;
     const s = scaleRef.current || 1;
     const dx = (e.clientX - drag.startX) / s;
     const dy = (e.clientY - drag.startY) / s;
@@ -2025,7 +3100,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const y = drag.origY + dy;
     const id = drag.id;
     const moved = drag.moved || Math.hypot(dx, dy) > 2;
-    dragNode.current = null;
     const persistPin = (px: number, py: number) => {
       const ix = snapInt(px);
       const iy = snapInt(py);
@@ -2040,6 +3114,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     };
     const alt = e.altKey || altHeld;
     if (!moved && id && alt) {
+      dragNode.current = null;
       if (drag.wasPinned) unlockNode(id);
       else {
         persistPin(drag.origX, drag.origY);
@@ -2049,52 +3124,21 @@ export function GraphView({ active = true }: { active?: boolean }) {
       return;
     }
     if (moved && id) {
-      const body = bodiesRef.current.get(id);
-      let px = x;
-      let py = y;
-      if (body) {
-        body.x = x;
-        body.y = y;
-        clampBodyToRegion(
-          body,
-          taskProjectMapRef.current.get(id),
-          projectRegionsRef.current,
-        );
-        px = body.x;
-        py = body.y;
-        body.vx = 0;
-        body.vy = 0;
-      }
-      if (lockOnMoveRef.current && (useTaskPinsRef.current || id.startsWith("g:"))) {
-        persistPin(px, py);
-      } else if (drag.wasPinned) {
-        persistPin(px, py);
-      } else {
-        if (id && !drag.wasPinned) pinnedRef.current.delete(id);
-      }
-      if (allMode) {
-        setAllNodesPos((prev) => {
-          const next = new Map(prev);
-          next.set(id, { x: px, y: py });
-          return next;
-        });
-      }
-      setLivePos((prev) => {
-        const next = new Map(prev);
-        next.set(id, { x: px, y: py });
-        return next;
-      });
-      paintNow();
-      setPinRev((n) => n + 1);
+      drag.moved = true;
+      drag.targetX = x;
+      drag.targetY = y;
+      drag.released = true;
       wakeSim();
-    } else {
-      if (id && !drag.wasPinned) pinnedRef.current.delete(id);
-      if (id.startsWith("g:")) {
-        enterGroupLayer(id.slice(2));
-      } else if (id) {
-        if (e.ctrlKey || e.metaKey) toggleTaskSelection(id);
-        else selectTask(id);
-      }
+      ensureDragEaseRaf();
+      return;
+    }
+    dragNode.current = null;
+    if (id && !drag.wasPinned) pinnedRef.current.delete(id);
+    if (id.startsWith("g:")) {
+      enterGroupLayer(id.slice(2));
+    } else if (id) {
+      if (e.ctrlKey || e.metaKey) toggleTaskSelection(id);
+      else selectTask(id);
     }
   };
 
@@ -2113,8 +3157,24 @@ export function GraphView({ active = true }: { active?: boolean }) {
         (pts[0]!.x + pts[1]!.x) / 2,
         (pts[0]!.y + pts[1]!.y) / 2,
       );
-      const factor = dist / pinchRef.current.dist;
-      zoomTo(pinchRef.current.scale * factor, mid);
+      const pinch = pinchRef.current;
+      const dmidX = mid.x - pinch.midX;
+      const dmidY = mid.y - pinch.midY;
+      pinch.midX = mid.x;
+      pinch.midY = mid.y;
+      const pt = panTargetRef.current;
+      if (pt) {
+        pt.x += dmidX;
+        pt.y += dmidY;
+      } else {
+        panTargetRef.current = {
+          x: panRef.current.x + dmidX,
+          y: panRef.current.y + dmidY,
+        };
+      }
+      const factor = dist / pinch.dist;
+      zoomTo(pinch.scale * factor, mid);
+      if (dmidX !== 0 || dmidY !== 0) ensurePanEaseRaf();
       return;
     }
     if (marqueeRef.current) {
@@ -2128,17 +3188,37 @@ export function GraphView({ active = true }: { active?: boolean }) {
       applyMarqueeHits();
       return;
     }
-    if (dragNode.current) {
+    if (dragNode.current && !dragNode.current.released) {
       onNodePointerMove(e);
+      if (!useSvgRenderer) updateCanvasHover(e.clientX, e.clientY);
       return;
     }
     const d = dragPan.current;
-    if (!d) return;
+    if (!d) {
+      if (!useSvgRenderer) updateCanvasHover(e.clientX, e.clientY);
+      return;
+    }
     e.preventDefault();
     killSelection();
-    const next = { x: d.x + (e.clientX - d.px), y: d.y + (e.clientY - d.py) };
-    panRef.current = next;
-    applyCamera();
+    // Start the pan gesture on the first real move so a plain click never
+    // swaps edges or pauses the sim.
+    if (!cameraGesturingRef.current) {
+      if (e.clientX === d.px && e.clientY === d.py) return;
+      beginCameraGesture();
+    }
+    const pt = panTargetRef.current;
+    if (pt) {
+      pt.x += e.clientX - d.lastX;
+      pt.y += e.clientY - d.lastY;
+    } else {
+      panTargetRef.current = {
+        x: panRef.current.x + (e.clientX - d.lastX),
+        y: panRef.current.y + (e.clientY - d.lastY),
+      };
+    }
+    d.lastX = e.clientX;
+    d.lastY = e.clientY;
+    ensurePanEaseRaf();
   };
 
   const onBgPointerUp = (e: React.PointerEvent) => {
@@ -2146,38 +3226,54 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (pinchRef.current) {
       if (pointersRef.current.size < 2) {
         pinchRef.current = null;
-        flushCamera();
-        endCameraGestureNow();
+        if (panTargetRef.current) {
+          panReleasedRef.current = true;
+          ensurePanEaseRaf();
+        } else {
+          flushCamera();
+          endCameraGestureSoon();
+        }
       }
       return;
     }
     if (marqueeRef.current) {
       const m = marqueeRef.current;
       marqueeRef.current = null;
-      setMarqueeBox(null);
+      if (useSvgRenderer) setMarqueeBox(null);
+      else rendererRef.current?.setOverlay({ marquee: null });
       if (!m.moved && m.seedId && !m.seedId.startsWith("g:")) {
         toggleTaskSelection(m.seedId);
       }
       return;
     }
-    if (dragNode.current) {
+    if (dragNode.current && !dragNode.current.released) {
       onNodePointerUp(e);
       return;
     }
     const d = dragPan.current;
     dragPan.current = null;
     if (d) {
-      flushCamera();
-      endCameraGestureNow();
+      if (cameraGesturingRef.current && panTargetRef.current) {
+        panReleasedRef.current = true;
+        ensurePanEaseRaf();
+      } else {
+        panTargetRef.current = null;
+        panReleasedRef.current = false;
+        if (cameraGesturingRef.current) {
+          flushCamera();
+          endCameraGestureSoon();
+        }
+      }
     }
     if (d && Math.hypot(e.clientX - d.px, e.clientY - d.py) < 4) {
       clearTaskSelection();
     }
+    if (!useSvgRenderer) updateCanvasHover(e.clientX, e.clientY);
   };
 
   const onNodePointerDown = (e: React.PointerEvent, n: DrawNode) => {
     e.stopPropagation();
-    if ((e.ctrlKey || e.metaKey || ctrlHeld) && !e.altKey && !altHeld) {
+    if (pointerStartsMarquee(e, shiftHeld) && !e.altKey && !altHeld) {
       beginMarquee(e, n.task ? n.id : null);
       return;
     }
@@ -2189,129 +3285,210 @@ export function GraphView({ active = true }: { active?: boolean }) {
       /* ignore */
     }
     const body = bodiesRef.current.get(n.id);
+    const ox = body?.x ?? n.x;
+    const oy = body?.y ?? n.y;
     dragNode.current = {
       id: n.id,
       startX: e.clientX,
       startY: e.clientY,
-      origX: body?.x ?? n.x,
-      origY: body?.y ?? n.y,
+      origX: ox,
+      origY: oy,
       moved: false,
       wasPinned: pinnedRef.current.has(n.id),
+      targetX: ox,
+      targetY: oy,
+      released: false,
     };
     pinnedRef.current.add(n.id);
     if (body) {
       body.vx = 0;
       body.vy = 0;
     }
-    wakeSim();
+  };
+
+  const updateCanvasHover = (clientX: number, clientY: number) => {
+    if (useSvgRenderer) return;
+    const el = containerRef.current;
+    if (!el) return;
+    if (shiftHeldRef.current || marqueeRef.current) {
+      el.style.cursor = "crosshair";
+      el.removeAttribute("title");
+      return;
+    }
+    if (dragNode.current) {
+      el.style.cursor = "grab";
+      el.removeAttribute("title");
+      return;
+    }
+    const world = clientToWorld(clientX, clientY);
+    const hit = rendererRef.current?.hitTest(world.x, world.y) ?? null;
+    if (hit?.kind === "pin") {
+      el.style.cursor = "pointer";
+      el.title = PIN_UNLOCK_TITLE;
+    } else if (hit?.kind === "node") {
+      el.style.cursor = "grab";
+      el.removeAttribute("title");
+    } else {
+      el.style.cursor = "";
+      el.removeAttribute("title");
+    }
+  };
+
+  const onGraphPointerDown = (e: React.PointerEvent) => {
+    if (useSvgRenderer) {
+      onBgPointerDown(e);
+      return;
+    }
+    refreshContainerRect();
+    const world = clientToWorld(e.clientX, e.clientY);
+    const hit = rendererRef.current?.hitTest(world.x, world.y) ?? null;
+    if (hit?.kind === "pin") {
+      e.preventDefault();
+      e.stopPropagation();
+      unlockNode(hit.id);
+      return;
+    }
+    if (hit?.kind === "node") {
+      const n = nodeByIdRef.current.get(hit.id);
+      if (n) onNodePointerDown(e, n);
+      return;
+    }
+    onBgPointerDown(e);
+  };
+
+  const onGraphDoubleClick = (e: React.MouseEvent) => {
+    if (useSvgRenderer) return;
+    const world = clientToWorld(e.clientX, e.clientY);
+    const hit = rendererRef.current?.hitTest(world.x, world.y) ?? null;
+    if (hit?.kind !== "node") return;
+    const n = nodeByIdRef.current.get(hit.id);
+    if (!n) return;
+    e.stopPropagation();
+    if (n.kind === "subgroup" && n.group) {
+      enterGroupLayer(n.group.id);
+    } else if (n.task) {
+      selectTask(n.task.id);
+    }
+  };
+
+  const onGraphPointerLeave = () => {
+    if (useSvgRenderer) return;
+    if (marqueeRef.current || dragNode.current) return;
+    const el = containerRef.current;
+    if (!el) return;
+    if (!shiftHeldRef.current) el.style.cursor = "";
+    el.removeAttribute("title");
   };
 
   const onWheel = (e: React.WheelEvent) => {
-    if (marqueeRef.current) {
-      e.preventDefault();
+    const marquee = !!marqueeRef.current;
+    const mode = wheelMode(e, {
+      ctrlHeld: ctrlHeldRef.current,
+      altHeld: altHeldRef.current,
+      depthActive,
+      marquee,
+    });
+    if (mode === "none") {
+      if (marquee) e.preventDefault();
       return;
     }
-    if (e.deltaY === 0 && e.deltaX === 0) return;
 
-    const shift = e.shiftKey;
-    // Hold model (Ctrl ↑ / Alt ↓) — same arm/clear on keydown/keyup/blur.
-    // Never arm from e.ctrlKey (trackpad pinch). Shift cancels both.
-    // Ctrl: also unlatch if wheel says ctrl is up (reliable).
-    // Alt: do NOT unlatch from !e.altKey — on Windows wheel often reports
-    // altKey=false while Alt is still held, which would kill ↓ mid-scroll.
-    // Alt keyup is kept reliable via preventDefault on Alt keydown (no menu steal).
-    if (shift) {
-      if (ctrlHeldRef.current) {
-        ctrlHeldRef.current = false;
-        setCtrlHeld(false);
-      }
-      if (altHeldRef.current) {
-        altHeldRef.current = false;
-        setAltHeld(false);
-      }
+    // Latch cleanup is a wheel signal (Shift cancels both; Ctrl unlatches if
+    // the event reports it up). Alt never unlatches from e.altKey (Windows).
+    // Only setState when the latch actually changes — never on a zoom tick.
+    const nextHeld = wheelHeldAfter(e, {
+      ctrlHeld: ctrlHeldRef.current,
+      altHeld: altHeldRef.current,
+    });
+    if (nextHeld.ctrlHeld !== ctrlHeldRef.current) {
+      ctrlHeldRef.current = nextHeld.ctrlHeld;
+      setCtrlHeld(nextHeld.ctrlHeld);
     }
-    if (!e.ctrlKey && !e.metaKey && ctrlHeldRef.current) {
-      ctrlHeldRef.current = false;
-      setCtrlHeld(false);
+    if (nextHeld.altHeld !== altHeldRef.current) {
+      altHeldRef.current = nextHeld.altHeld;
+      setAltHeld(nextHeld.altHeld);
     }
-
-    const ctrlDown = ctrlHeldRef.current;
-    const altDown = altHeldRef.current;
-    const reachBackMod = depthActive && ctrlDown && !shift && !altDown;
-    const reachAheadMod = depthActive && altDown && !shift && !ctrlDown;
-    const pinchZoom = (e.ctrlKey || e.metaKey) && !ctrlDown;
 
     e.preventDefault();
-
-    // 1) Physical Ctrl → ↑ desired. Held Ctrl always consumes scroll (no Z/zoom).
-    if (reachBackMod) {
-      const step = e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0;
-      if (step !== 0) {
-        const live = depthLiveRef.current;
-        const nextBack = Math.max(
-          0,
-          Math.min(live.reachBackSetMax, live.reachBackDesired + step),
-        );
-        if (nextBack !== live.reachBackDesired) {
-          live.reachBackDesired = nextBack;
-          scheduleDepthSettings({
-            graphDepthReachBack:
-              nextBack >= live.reachBackSetMax ? DEPTH_REACH_SET_MAX : nextBack,
-          });
-          flashReachTip(
-            nextBack,
-            live.reachBackMax,
-            live.reachAheadDesired,
-            live.reachAheadMax,
+    switch (mode) {
+      case "reachBack": {
+        // Physical Ctrl → ↑ desired. Held Ctrl always consumes scroll (no Z/zoom).
+        const step = e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0;
+        if (step !== 0) {
+          const live = depthLiveRef.current;
+          const nextBack = Math.max(
+            0,
+            Math.min(live.reachBackSetMax, live.reachBackDesired + step),
           );
+          if (nextBack !== live.reachBackDesired) {
+            live.reachBackDesired = nextBack;
+            scheduleDepthSettings({
+              graphDepthReachBack:
+                nextBack >= live.reachBackSetMax ? DEPTH_REACH_SET_MAX : nextBack,
+            });
+            flashReachTip(
+              nextBack,
+              live.reachBackMax,
+              live.reachAheadDesired,
+              live.reachAheadMax,
+            );
+          }
+          // At bound: still consume — do not fall through to Z/zoom.
         }
-        // At bound: still consume — do not fall through to Z/zoom.
+        break;
       }
-      return;
-    }
-    // 2) Physical Alt → ↓ desired. Same: held Alt always consumes scroll.
-    if (reachAheadMod) {
-      const step = e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0;
-      if (step !== 0) {
-        const live = depthLiveRef.current;
-        const nextAhead = Math.max(
-          0,
-          Math.min(live.reachAheadSetMax, live.reachAheadDesired + step),
-        );
-        if (nextAhead !== live.reachAheadDesired) {
-          live.reachAheadDesired = nextAhead;
-          scheduleDepthSettings({ graphDepthReachAhead: nextAhead });
-          flashReachTip(
-            live.reachBackDesired,
-            live.reachBackMax,
-            nextAhead,
-            live.reachAheadMax,
+      case "reachAhead": {
+        // Physical Alt → ↓ desired. Same: held Alt always consumes scroll.
+        const step = e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0;
+        if (step !== 0) {
+          const live = depthLiveRef.current;
+          const nextAhead = Math.max(
+            0,
+            Math.min(live.reachAheadSetMax, live.reachAheadDesired + step),
           );
+          if (nextAhead !== live.reachAheadDesired) {
+            live.reachAheadDesired = nextAhead;
+            scheduleDepthSettings({ graphDepthReachAhead: nextAhead });
+            flashReachTip(
+              live.reachBackDesired,
+              live.reachBackMax,
+              nextAhead,
+              live.reachAheadMax,
+            );
+          }
         }
+        break;
       }
-      return;
-    }
-    // 3) Shift, pinch, or no depth → zoom
-    // Shift+wheel often remaps to deltaX (deltaY=0) on Linux/WebKit/Chromium.
-    if (shift || pinchZoom || !depthActive) {
-      const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
-      const factor = delta > 0 ? 0.92 : delta < 0 ? 1.08 : 1;
-      if (factor !== 1) {
-        beginCameraGesture();
-        const pt = localPoint(e.clientX, e.clientY);
-        zoomTo(scaleRef.current * factor, pt);
-        endCameraGestureSoon(150);
+      case "zoom": {
+        // Shift, pinch, or no depth. Shift+wheel often remaps to deltaX
+        // (deltaY=0) on Linux/WebKit/Chromium.
+        const pixels = wheelDeltaPx(e);
+        if (pixels !== 0) {
+          markCameraMoving();
+          const pt = localPoint(e.clientX, e.clientY);
+          const from = zoomTargetRef.current ?? scaleRef.current;
+          const next = Math.min(
+            SCALE_MAX,
+            Math.max(SCALE_MIN, from * Math.exp(-pixels * ZOOM_WHEEL_K)),
+          );
+          zoomTargetRef.current = next;
+          zoomAnchorRef.current = pt;
+          applyCamera();
+        }
+        break;
       }
-      return;
-    }
-    // 4) Plain scroll → focus Z
-    const step = e.deltaY < 0 ? -1 : e.deltaY > 0 ? 1 : 0;
-    if (step !== 0) {
-      const live = depthLiveRef.current;
-      const nextZ = Math.max(0, Math.min(live.maxWave, live.viewLayer + step));
-      if (nextZ !== live.viewLayer) {
-        live.viewLayer = nextZ;
-        scheduleDepthSettings({ graphViewLayer: nextZ });
+      case "focusZ": {
+        // Plain scroll → focus Z
+        const step = e.deltaY < 0 ? -1 : e.deltaY > 0 ? 1 : 0;
+        if (step !== 0) {
+          const live = depthLiveRef.current;
+          const nextZ = Math.max(0, Math.min(live.maxWave, live.viewLayer + step));
+          if (nextZ !== live.viewLayer) {
+            live.viewLayer = nextZ;
+            scheduleDepthSettings({ graphViewLayer: nextZ });
+          }
+        }
+        break;
       }
     }
   };
@@ -2710,7 +3887,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
                       key={hit.id}
                       type="button"
                       className={cn(
-                        "block w-full truncate px-2.5 py-1.5 text-left text-[11px]",
+                        "block w-full min-w-0 px-2.5 py-1.5 text-left text-[11px]",
                         i === findHi
                           ? "bg-secondary text-foreground"
                           : "text-foreground/90 hover:bg-secondary/70",
@@ -2718,10 +3895,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
                       onMouseEnter={() => setFindHi(i)}
                       onClick={() => jumpToNode(hit.id)}
                     >
-                      <span className="truncate">{hit.label}</span>
+                      <MiddleTruncate className="text-[11px]">{hit.label}</MiddleTruncate>
                       {hit.project ? (
-                        <span className="mt-0.5 block truncate text-[10px] text-muted-foreground">
-                          {hit.project}
+                        <span className="mt-0.5 block text-[10px] text-muted-foreground">
+                          <MiddleTruncate>{hit.project}</MiddleTruncate>
                         </span>
                       ) : null}
                     </button>
@@ -2778,12 +3955,14 @@ export function GraphView({ active = true }: { active?: boolean }) {
         style={{
           userSelect: "none",
           WebkitUserSelect: "none",
-          cursor: ctrlHeld || marqueeBox ? "crosshair" : undefined,
+          cursor: shiftHeld || (useSvgRenderer && marqueeBox) ? "crosshair" : undefined,
         }}
-        onPointerDown={onBgPointerDown}
+        onPointerDown={onGraphPointerDown}
         onPointerMove={onBgPointerMove}
         onPointerUp={onBgPointerUp}
         onPointerCancel={onBgPointerUp}
+        onDoubleClick={onGraphDoubleClick}
+        onPointerLeave={onGraphPointerLeave}
         onWheel={onWheel}
         onDragStart={(e) => e.preventDefault()}
       >
@@ -2793,7 +3972,12 @@ export function GraphView({ active = true }: { active?: boolean }) {
           </div>
         )}
         {isForce && showForces && (
-          <GraphForcePanel paramsRef={forceParamsRef} onWake={wakeSim} />
+          <GraphForcePanel
+            paramsRef={forceParamsRef}
+            groupPhysicsRef={groupPhysicsRef}
+            groupPullRef={groupPullRef}
+            onWake={wakeSim}
+          />
         )}
         {isForce && showJostle && (
           <GraphJostlePanel paramsRef={jostleParamsRef} onJostle={jostle} />
@@ -2817,6 +4001,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
           </div>
         ) : null}
 
+        {useSvgRenderer ? (
         <svg
           ref={svgRef}
           className="absolute inset-0 h-full w-full select-none"
@@ -2857,30 +4042,42 @@ export function GraphView({ active = true }: { active?: boolean }) {
               projectRegions.map((r) => {
                 const project = layerProjects.find((p) => p.id === r.projectId);
                 const tint = tintByProjectId.get(r.projectId);
-                const w = r.maxX - r.minX;
-                const h = r.maxY - r.minY;
+                const fill =
+                  "color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent)";
+                const stroke = tint ?? "var(--app-border, #2a2e38)";
                 return (
                   <g key={r.projectId} pointerEvents="none">
-                    <rect
-                      x={r.minX}
-                      y={r.minY}
-                      width={w}
-                      height={h}
-                      rx={12}
-                      fill="color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent)"
-                      stroke={tint ?? "var(--app-border, #2a2e38)"}
-                      strokeWidth={1.5}
-                      opacity={0.85}
-                    />
+                    {groupPhysics ? (
+                      <path
+                        data-region-frame={r.projectId}
+                        fill={fill}
+                        stroke={stroke}
+                        strokeWidth={1.5}
+                        opacity={0.85}
+                      />
+                    ) : (
+                      // Geometry comes from paintForceSvg (eased wrap), not React.
+                      <rect
+                        data-region-frame={r.projectId}
+                        rx={12}
+                        fill={fill}
+                        stroke={stroke}
+                        strokeWidth={1.5}
+                        vectorEffect="non-scaling-stroke"
+                        opacity={0.85}
+                      />
+                    )}
                     <circle
-                      cx={r.minX + 14}
-                      cy={r.minY + 16}
+                      data-region-dot={r.projectId}
+                      cx={groupPhysics ? r.minX + 14 : undefined}
+                      cy={groupPhysics ? r.minY + 16 : undefined}
                       r={4}
                       fill={tint ?? "var(--app-accent)"}
                     />
                     <text
-                      x={r.minX + 24}
-                      y={r.minY + 20}
+                      data-region-label={r.projectId}
+                      x={groupPhysics ? r.minX + 24 : undefined}
+                      y={groupPhysics ? r.minY + 20 : undefined}
                       fill="color-mix(in oklab, var(--app-fg, #e8eaed) 72%, transparent)"
                       fontSize={11}
                       fontWeight={600}
@@ -2905,12 +4102,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
                 const dashed = e.kind === "mayUtilize";
                 const layerA = a.task ? (cardLayers.get(a.task.id) ?? 0) : 0;
                 const layerB = b.task ? (cardLayers.get(b.task.id) ?? 0) : 0;
-                const depthRectA = depthActive
-                  ? { scale: 1 - 0.02 * layerA, ty: layerA * 2 }
-                  : null;
-                const depthRectB = depthActive
-                  ? { scale: 1 - 0.02 * layerB, ty: layerB * 2 }
-                  : null;
+                const depthRectA = depthActive ? depthTransform(layerA) : null;
+                const depthRectB = depthActive ? depthTransform(layerB) : null;
                 const va = depthVisualRect(a.x, a.y, depthRectA);
                 const vb = depthVisualRect(b.x, b.y, depthRectB);
                 const start = rectEdge(
@@ -3010,6 +4203,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
                       data-from={e.from}
                       data-to={e.to}
                       data-gid={gid}
+                      data-plain-stroke={hasSel ? solidStroke : baseColor}
+                      data-full-stroke={stroke}
+                      data-full-marker={`url(#${gid}-arr)`}
                       x1={start.x}
                       y1={start.y}
                       x2={end.x}
@@ -3050,8 +4246,11 @@ export function GraphView({ active = true }: { active?: boolean }) {
                   depthActive && n.task
                     ? (cardLayers.get(n.task.id) ?? 0)
                     : 0;
-                const depthScale = depthActive ? 1 - 0.02 * cardLayer : 1;
-                const depthTy = depthActive ? cardLayer * 2 : 0;
+                const depth = depthActive
+                  ? depthTransform(cardLayer)
+                  : { scale: 1, ty: 0 };
+                const depthScale = depth.scale;
+                const depthTy = depth.ty;
                 const depthPointer = !depthActive || depthOp >= 0.15;
                 const x = n.x - w / 2;
                 const y = n.y - h / 2 + depthTy;
@@ -3169,7 +4368,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
                         textDecoration: done ? "line-through" : undefined,
                       }}
                     >
-                      {n.label.length > 16 ? `${n.label.slice(0, 15)}…` : n.label}
+                      {fitGraphLabel(n.label, isSub ? 600 : 500, graphFontFamily)}
                     </text>
                   </g>
                 );
@@ -3190,9 +4389,16 @@ export function GraphView({ active = true }: { active?: boolean }) {
             )}
           </g>
         </svg>
+        ) : (
+        <canvas
+          ref={canvasRef}
+          className="absolute inset-0 h-full w-full select-none"
+          style={{ userSelect: "none", display: "block" }}
+        />
+        )}
 
         <div
-          className="absolute inset-x-3 bottom-3 z-20 flex items-center gap-1 rounded-lg border border-border bg-card/95 p-1 shadow-lg backdrop-blur-sm md:inset-x-auto md:right-3"
+          className="absolute inset-x-3 bottom-3 z-20 flex items-center gap-1 rounded-lg border border-border bg-card/95 p-1 shadow-lg md:inset-x-auto md:right-3"
           onPointerDown={(e) => e.stopPropagation()}
           onPointerMove={(e) => e.stopPropagation()}
           onPointerUp={(e) => e.stopPropagation()}
@@ -3201,7 +4407,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
             size="icon-sm"
             variant="ghost"
             className="h-7 w-7 shrink-0"
-            onClick={() => zoomTo(scaleRef.current - 0.15)}
+            onClick={() => {
+              markCameraMoving();
+              zoomTo(scaleRef.current - 0.15);
+            }}
             aria-label="Zoom out"
           >
             <ZoomOut className="h-3.5 w-3.5" />
@@ -3214,14 +4423,23 @@ export function GraphView({ active = true }: { active?: boolean }) {
             step={0.02}
             defaultValue="1"
             aria-label="Zoom"
-            onChange={(e) => zoomTo(Number(e.target.value))}
+            onPointerDown={() => beginCameraGesture()}
+            onPointerUp={() => endCameraGestureSoon()}
+            onPointerCancel={() => endCameraGestureSoon()}
+            onChange={(e) => {
+              markCameraMoving();
+              zoomTo(Number(e.target.value));
+            }}
             className="tint-slider h-6 min-w-0 flex-1 cursor-pointer md:w-28 md:flex-none"
           />
           <Button
             size="icon-sm"
             variant="ghost"
             className="h-7 w-7 shrink-0"
-            onClick={() => zoomTo(scaleRef.current + 0.15)}
+            onClick={() => {
+              markCameraMoving();
+              zoomTo(scaleRef.current + 0.15);
+            }}
             aria-label="Zoom in"
           >
             <ZoomIn className="h-3.5 w-3.5" />
@@ -3271,6 +4489,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
           )}
         </div>
       )}
+      <GraphFpsOverlay active={active} />
     </div>
   );
 }

@@ -7,6 +7,7 @@ import {
 } from "react";
 import { GripVertical } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 function clamp(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, n));
@@ -31,7 +32,7 @@ type Props = {
 export function GraphFloatingPanel({
   title,
   headerRight,
-  initialPos = { left: 12, top: 12 },
+  initialPos = { left: 12, top: 56 },
   className,
   bodyClassName,
   children,
@@ -48,15 +49,16 @@ export function GraphFloatingPanel({
   const clampPos = useCallback((left: number, top: number) => {
     const el = rootRef.current;
     const parent = el?.offsetParent as HTMLElement | null;
-    if (!el || !parent) {
-      return { left: Math.max(4, left), top: Math.max(4, top) };
-    }
     const pad = 4;
+    const padTop = 56;
+    if (!el || !parent) {
+      return { left: Math.max(pad, left), top: Math.max(padTop, top) };
+    }
     const maxLeft = Math.max(pad, parent.clientWidth - el.offsetWidth - pad);
-    const maxTop = Math.max(pad, parent.clientHeight - el.offsetHeight - pad);
+    const maxTop = Math.max(padTop, parent.clientHeight - el.offsetHeight - pad);
     return {
       left: clamp(left, pad, maxLeft),
-      top: clamp(top, pad, maxTop),
+      top: clamp(top, padTop, maxTop),
     };
   }, []);
 
@@ -106,7 +108,7 @@ export function GraphFloatingPanel({
     <div
       ref={rootRef}
       className={cn(
-        "absolute z-30 flex w-44 flex-col overflow-hidden rounded-lg border border-border bg-[color-mix(in_oklab,var(--app-card,#151820)_var(--app-glass,40%),transparent)] text-foreground shadow-lg ring-1 ring-border/60 backdrop-blur-[3px] touch-auto sm:w-48",
+        "absolute z-30 flex w-44 flex-col overflow-hidden rounded-lg border border-border bg-[color-mix(in_oklab,var(--app-card,#151820)_var(--app-glass,40%),transparent)] text-foreground shadow-lg ring-1 ring-border/60 touch-auto sm:w-48",
         className,
       )}
       style={{ left: pos.left, top: pos.top }}
@@ -124,9 +126,9 @@ export function GraphFloatingPanel({
         onPointerCancel={onPointerUp}
       >
         <GripVertical className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-foreground/90">
+        <MiddleTruncate className="min-w-0 flex-1 text-[11px] font-medium text-foreground/90">
           {title}
-        </span>
+        </MiddleTruncate>
         {headerRight ? (
           <div
             className="flex shrink-0 items-center gap-0.5"

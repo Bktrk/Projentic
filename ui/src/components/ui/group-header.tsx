@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { ColorDot } from "@/components/ui/color-dot";
 import { cn } from "@/lib/utils";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 export function GroupHeader({
   name,
@@ -50,17 +51,17 @@ export function GroupHeader({
       {foldable ? (
         <button
           type="button"
-          className="min-w-0 flex-1 truncate text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
+          className="min-w-0 flex-1 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
           onClick={(e) => {
             e.stopPropagation();
             onToggle();
           }}
         >
-          {name}
+          <MiddleTruncate>{name}</MiddleTruncate>
         </button>
       ) : (
-        <h3 className="min-w-0 flex-1 truncate text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-          {name}
+        <h3 className="min-w-0 flex-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+          <MiddleTruncate>{name}</MiddleTruncate>
         </h3>
       )}
       {typeof count === "number" && (

@@ -1,3 +1,5 @@
+import { clearColorCache } from "./graph-render/colors";
+
 /** Parse #rgb / #rrggbb → [r,g,b] 0–255 */
 export function parseHex(hex: string): [number, number, number] | null {
   const h = hex.trim().replace(/^#/, "");
@@ -155,6 +157,7 @@ let themeStreamDepth = 0;
 
 export function beginThemeStream(): void {
   themeStreamDepth += 1;
+  clearColorCache();
 }
 
 export function endThemeStream(): void {
@@ -177,6 +180,7 @@ export function applyThemeColors(opts: {
   tintStrength: number;
   brightness?: number;
 }): string {
+  clearColorCache();
   const root = document.documentElement;
   const strength = Math.max(0, Math.min(100, opts.tintStrength)) / 100;
   const brightness = Math.max(0, Math.min(100, opts.brightness ?? 50));
@@ -284,6 +288,7 @@ export function applyThemeColors(opts: {
 }
 
 export function clearThemeSurfaceOverrides(): void {
+  clearColorCache();
   const root = document.documentElement;
   for (const k of [
     "--app-bg",

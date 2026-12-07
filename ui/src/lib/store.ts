@@ -23,12 +23,8 @@ import type {
   ThemeMode,
   ViewType,
   StoriesView,
-  PomodoroState,
-  PomodoroSettings,
 } from "./types";
 import {
-  DEFAULT_POMODORO_SETTINGS,
-  DEFAULT_POMODORO_STATE,
   DEFAULT_NAV_ORDER,
   DEFAULT_SETTINGS,
   normalizeAppSettings,
@@ -62,6 +58,8 @@ import {
 } from "./deps";
 import { canAddSubgroup, canMoveGroup } from "./group-tree";
 import { isRecognizedSave, stripDangerousKeys } from "./save-io";
+import { installHistory } from "./history";
+import { ACTION_LABELS, COALESCED_ACTIONS } from "./history-actions";
 
 function withTaskStatus(t: Task, status: TaskStatus): Task {
   return {
@@ -76,7 +74,6 @@ function withTaskStatus(t: Task, status: TaskStatus): Task {
           : t.kanbanColumn,
   };
 }
-import { customChecklistGoalId } from "./checklists";
 import { normalizeForceParams, normalizeJostleParams } from "./graph-forces";
 import {
   eventLinkText,
@@ -115,6 +112,7 @@ export interface OutlineExportPayload {
   preamble?: string;
   /** `_Version:` text. Not shown. */
   versionNote?: string;
+  mode?: "review" | "build";
   groups: Array<{
     id: string;
     name: string;
@@ -363,6 +361,29 @@ function savedGraphPos(
   return { x, y };
 }
 
+/**
+ * Opening a file keeps its g_/t_/tag_/n_ ids so links and the next save stay
+ * stable. Ids already used elsewhere in the store still get fresh ones.
+ */
+function diskIdKeeper(state: {
+  groups: { id: string }[];
+  tasks: { id: string }[];
+  tags: { id: string }[];
+  notes: { id: string }[];
+}) {
+  const taken = new Set(
+    [state.groups, state.tasks, state.tags, state.notes].flatMap((rows) =>
+      rows.map((row) => row.id),
+    ),
+  );
+  return (id: string | undefined, prefix: string): string | undefined => {
+    if (!id || !id.startsWith(prefix) || taken.has(id)) return undefined;
+    if (!/^[a-z0-9_]+$/i.test(id)) return undefined;
+    taken.add(id);
+    return id;
+  };
+}
+
 function remapImportedIds(
   ids: string[] | undefined,
   map: Record<string, string>,
@@ -430,7 +451,6 @@ function emptyTask(
     completionImage: null,
     graphX: null,
     graphY: null,
-    focusSeconds: 0,
   };
 }
 
@@ -468,7 +488,6 @@ function migrateTasksAndGroups(
       mayUtilizeIds: t.mayUtilizeIds ?? [],
       graphX: t.graphX ?? null,
       graphY: t.graphY ?? null,
-      focusSeconds: t.focusSeconds ?? 0,
       completionImage: t.completionImage ?? null,
       kanbanColumn: t.kanbanColumn ?? "todo",
     };
@@ -499,7 +518,6 @@ function seedData(): AppData {
     selectedNoteId: null,
     selectedIndexId: null,
     sidebarOpen: true,
-    pomodoro: { ...DEFAULT_POMODORO_STATE },
   };
 }
 
@@ -515,58 +533,6 @@ function withoutDemoProjects<T extends { projectId?: string; id?: string }>(
   });
 }
 
-function phaseDurationSec(phase: PomodoroState["phase"], settings: PomodoroSettings) {
-  if (phase === "work") return settings.workMinutes * 60;
-  if (phase === "short_break") return settings.shortBreakMinutes * 60;
-  return settings.longBreakMinutes * 60;
-}
-
-function advancePomodoro(
-  state: PomodoroState,
-  settings: PomodoroSettings,
-  skip: boolean,
-): PomodoroState {
-  let phase = state.phase;
-  let workSessionsCompleted = state.workSessionsCompleted;
-  if (phase === "work") {
-    workSessionsCompleted += 1;
-    phase =
-      workSessionsCompleted % settings.sessionsUntilLongBreak === 0
-        ? "long_break"
-        : "short_break";
-    if (phase === "long_break") workSessionsCompleted = 0;
-  } else {
-    phase = "work";
-  }
-  if (skip && state.phase !== "work") {
-    phase = "work";
-  }
-  return {
-    ...state,
-    phase,
-    workSessionsCompleted,
-    running: false,
-    endsAt: null,
-    remainingSec: phaseDurationSec(phase, settings),
-  };
-}
-
-function linkedChecklistStillValid(
-  linkedId: string | null,
-  taskIds: Set<string>,
-  customChecklists: CustomChecklist[],
-): string | null {
-  if (!linkedId) return null;
-  if (linkedId.startsWith("custom:")) {
-    const clId = linkedId.slice(7);
-    const cl = customChecklists.find((c) => c.id === clId);
-    if (!cl) return null;
-    const goalId = customChecklistGoalId(cl);
-    return goalId && taskIds.has(goalId) ? linkedId : null;
-  }
-  return taskIds.has(linkedId) ? linkedId : null;
-}
-
 function pruneCustomChecklists(
   lists: CustomChecklist[],
   removedTaskIds: Set<string>,
@@ -580,49 +546,7 @@ function pruneCustomChecklists(
     .filter((cl) => cl.taskIds.length > 0);
 }
 
-function creditFocusToChecklist(
-  tasks: Task[],
-  linkedId: string | null,
-  seconds: number,
-  customChecklists: CustomChecklist[] = [],
-): Task[] {
-  if (!linkedId || seconds <= 0) return tasks;
-  if (linkedId.startsWith("custom:")) {
-    const cl = customChecklists.find((c) => c.id === linkedId.slice(7));
-    if (!cl) return tasks;
-    const byId = new Map(tasks.map((t) => [t.id, t]));
-    const steps = cl.taskIds
-      .map((id) => byId.get(id))
-      .filter((t): t is Task => !!t);
-    const target =
-      steps.find((t) => t.status !== "completed") ?? steps[steps.length - 1];
-    if (!target) return tasks;
-    return tasks.map((t) =>
-      t.id === target.id
-        ? { ...t, focusSeconds: (t.focusSeconds ?? 0) + seconds }
-        : t,
-    );
-  }
-  const goal = tasks.find((t) => t.id === linkedId);
-  if (!goal) return tasks;
-  const nextOpen =
-    goal.status !== "completed"
-      ? goal
-      : tasks.find(
-          (t) =>
-            t.projectId === goal.projectId &&
-            goal.dependsOnIds.includes(t.id) &&
-            t.status !== "completed",
-        );
-  const target = nextOpen ?? goal;
-  return tasks.map((t) =>
-    t.id === target.id
-      ? { ...t, focusSeconds: (t.focusSeconds ?? 0) + seconds }
-      : t,
-  );
-}
-
-type Store = AppData & {
+export type Store = AppData & {
   graphScopeGroupId: string | null;
   graphEgoTaskId: string | null;
   graphShowAll: boolean;
@@ -645,7 +569,7 @@ type Store = AppData & {
   createProject: (
     name: string,
     description?: string,
-    opts?: { focus?: boolean; layerOn?: boolean },
+    opts?: { focus?: boolean; layerOn?: boolean; mode?: "review" | "build" },
   ) => string;
   renameProject: (id: string, name: string) => void;
   updateProject: (
@@ -659,6 +583,7 @@ type Store = AppData & {
         | "sourcePath"
         | "markdownExportedAt"
         | "markdownVersion"
+        | "markdownMode"
       >
     >,
   ) => void;
@@ -724,7 +649,7 @@ type Store = AppData & {
   toggleCollapsedProject: (id: string) => void;
   setTheme: (theme: ThemeMode) => void;
   setAccent: (accent: AccentPalette) => void;
-  createTag: (projectId: string, name: string, color?: string) => string;
+  createTag: (projectId: string, name: string, color?: string, keepId?: string) => string;
   updateTag: (id: string, partial: Partial<Tag>) => void;
   deleteTag: (id: string) => void;
   reorderTags: (projectId: string, ids: string[]) => void;
@@ -732,6 +657,7 @@ type Store = AppData & {
     projectId: string,
     name: string,
     parentId?: string | null,
+    keepId?: string,
   ) => string | null;
   updateGroup: (id: string, partial: Partial<TaskGroup>) => void;
   deleteGroup: (id: string) => void;
@@ -766,14 +692,6 @@ type Store = AppData & {
   recoverAllDeleted: (projectId: string) => void;
   confirmUncompleteWarning: () => void;
   cancelUncompleteWarning: () => void;
-  updatePomodoroSettings: (partial: Partial<PomodoroSettings>) => void;
-  pomodoroStart: () => void;
-  pomodoroPause: () => void;
-  pomodoroReset: () => void;
-  pomodoroSkip: () => void;
-  pomodoroSetPhase: (phase: PomodoroState["phase"]) => void;
-  pomodoroTick: () => void;
-  pomodoroLinkChecklist: (goalTaskId: string | null) => void;
   selectIndexEntry: (id: string | null) => void;
   selectStoryEvent: (id: string | null) => void;
   openStoryEvent: (id: string) => void;
@@ -872,7 +790,6 @@ export const useStore = create<Store>()(
       graphEgoTaskId: null,
       graphShowAll: true,
       checklistFilterTaskId: null,
-      pomodoro: initial.pomodoro ?? { ...DEFAULT_POMODORO_STATE },
 
       setGraphScopeGroupId: (id) =>
         set({ graphScopeGroupId: id, graphEgoTaskId: null }),
@@ -936,6 +853,7 @@ export const useStore = create<Store>()(
           layerOn: alone ? true : layerOn,
           layerFolderId: null,
           order,
+          ...(opts?.mode === "build" ? { markdownMode: "build" as const } : {}),
         };
         set((s) => ({
           projects: [
@@ -994,6 +912,9 @@ export const useStore = create<Store>()(
             }
             if (partial.sourcePath !== undefined) {
               next.sourcePath = partial.sourcePath;
+            }
+            if (partial.markdownMode !== undefined) {
+              next.markdownMode = partial.markdownMode;
             }
             return next;
           }),
@@ -1452,16 +1373,8 @@ export const useStore = create<Store>()(
           const layerFolders = (s.layerFolders ?? []).filter((f) =>
             projects.some((p) => p.layerFolderId === f.id),
           );
-          const remainingTaskIds = new Set(
-            s.tasks.filter((t) => t.projectId !== id).map((t) => t.id),
-          );
           const customChecklists = (s.customChecklists ?? []).filter(
             (c) => c.projectId !== id,
-          );
-          const linkedChecklistId = linkedChecklistStillValid(
-            s.pomodoro.linkedChecklistId,
-            remainingTaskIds,
-            customChecklists,
           );
           const nextActive =
             s.activeProjectId === id
@@ -1492,7 +1405,6 @@ export const useStore = create<Store>()(
             selectedNoteId: null,
             graphScopeGroupId: null,
             graphEgoTaskId: null,
-            pomodoro: { ...s.pomodoro, linkedChecklistId },
           };
         });
         if (dropped) void unwatchOpenedFile(dropped);
@@ -1803,8 +1715,8 @@ export const useStore = create<Store>()(
       setSidebarOpen: (open) => set({ sidebarOpen: open }),
       selectNote: (id) => set({ selectedNoteId: id }),
 
-      createTag: (projectId, name, color) => {
-        const id = uid("tag_");
+      createTag: (projectId, name, color, keepId) => {
+        const id = keepId ?? uid("tag_");
         set((s) => {
           const used = s.tags.filter((t) => t.projectId === projectId).map((t) => t.color);
           const tag: Tag = {
@@ -1846,13 +1758,13 @@ export const useStore = create<Store>()(
           return { tags: [...rest, ...mine] };
         }),
 
-      createGroup: (projectId, name, parentId = null) => {
+      createGroup: (projectId, name, parentId = null, keepId) => {
         const check = canAddSubgroup(get().groups, projectId, parentId);
         if (!check.ok) return null;
         if (get().groups.filter((g) => g.projectId === projectId).length >= MAX_GROUPS_PER_PROJECT) {
           return null;
         }
-        const id = uid("g_");
+        const id = keepId ?? uid("g_");
         set((s) => {
           const siblings = s.groups.filter(
             (g) => g.projectId === projectId && (g.parentId ?? null) === parentId,
@@ -2077,7 +1989,6 @@ export const useStore = create<Store>()(
                   }
                 : t,
             );
-          const remainingIds = new Set(remaining.map((t) => t.id));
           const customChecklists = pruneCustomChecklists(
             s.customChecklists ?? [],
             new Set([id]),
@@ -2093,14 +2004,6 @@ export const useStore = create<Store>()(
             deletedTasks: [...(s.deletedTasks ?? []), { ...task, deletedAt: now }],
             selectedTaskId: s.selectedTaskId === id ? null : s.selectedTaskId,
             selectedTaskIds: s.selectedTaskIds.filter((x) => x !== id),
-            pomodoro: {
-              ...s.pomodoro,
-              linkedChecklistId: linkedChecklistStillValid(
-                s.pomodoro.linkedChecklistId,
-                remainingIds,
-                customChecklists,
-              ),
-            },
           };
         }),
       deleteTasks: (ids) => {
@@ -2329,13 +2232,6 @@ export const useStore = create<Store>()(
       deleteCustomChecklist: (id) =>
         set((s) => ({
           customChecklists: (s.customChecklists ?? []).filter((c) => c.id !== id),
-          pomodoro: {
-            ...s.pomodoro,
-            linkedChecklistId:
-              s.pomodoro.linkedChecklistId === `custom:${id}`
-                ? null
-                : s.pomodoro.linkedChecklistId,
-          },
         })),
 
       permanentlyDeleteTask: (id) =>
@@ -2377,105 +2273,6 @@ export const useStore = create<Store>()(
           };
         }),
       cancelUncompleteWarning: () => set({ uncompleteWarning: null }),
-
-      updatePomodoroSettings: (partial) =>
-        set((s) => {
-          const next = { ...s.settings.pomodoro, ...partial };
-          const pomodoro = {
-            ...s.pomodoro,
-            remainingSec: s.pomodoro.running
-              ? s.pomodoro.remainingSec
-              : phaseDurationSec(s.pomodoro.phase, next),
-          };
-          const settings = { ...s.settings, pomodoro: next };
-          return {
-            settings,
-            pomodoro,
-          };
-        }),
-      pomodoroStart: () =>
-        set((s) => {
-          const remaining = Math.max(0, s.pomodoro.remainingSec);
-          if (remaining <= 0) return s;
-          return {
-            pomodoro: {
-              ...s.pomodoro,
-              running: true,
-              endsAt: Date.now() + remaining * 1000,
-            },
-          };
-        }),
-      pomodoroPause: () =>
-        set((s) => {
-          if (!s.pomodoro.running) return s;
-          const left = s.pomodoro.endsAt
-            ? Math.max(0, Math.ceil((s.pomodoro.endsAt - Date.now()) / 1000))
-            : s.pomodoro.remainingSec;
-          return {
-            pomodoro: { ...s.pomodoro, running: false, endsAt: null, remainingSec: left },
-          };
-        }),
-      pomodoroReset: () =>
-        set((s) => ({
-          pomodoro: {
-            ...s.pomodoro,
-            running: false,
-            endsAt: null,
-            remainingSec: phaseDurationSec(s.pomodoro.phase, s.settings.pomodoro),
-          },
-        })),
-      pomodoroSkip: () =>
-        set((s) => {
-          const elapsed =
-            s.pomodoro.phase === "work"
-              ? Math.max(
-                  0,
-                  phaseDurationSec("work", s.settings.pomodoro) - s.pomodoro.remainingSec,
-                )
-              : 0;
-          return {
-            pomodoro: advancePomodoro(s.pomodoro, s.settings.pomodoro, true),
-            tasks: creditFocusToChecklist(
-              s.tasks,
-              s.pomodoro.linkedChecklistId,
-              elapsed,
-              s.customChecklists ?? [],
-            ),
-          };
-        }),
-      pomodoroSetPhase: (phase) =>
-        set((s) => ({
-          pomodoro: {
-            ...s.pomodoro,
-            phase,
-            running: false,
-            endsAt: null,
-            remainingSec: phaseDurationSec(phase, s.settings.pomodoro),
-          },
-        })),
-      pomodoroTick: () =>
-        set((s) => {
-          if (!s.pomodoro.running) return s;
-          const left = s.pomodoro.endsAt
-            ? Math.max(0, Math.ceil((s.pomodoro.endsAt - Date.now()) / 1000))
-            : Math.max(0, s.pomodoro.remainingSec - 1);
-          if (left > 0) return { pomodoro: { ...s.pomodoro, remainingSec: left } };
-          const credit =
-            s.pomodoro.phase === "work"
-              ? phaseDurationSec("work", s.settings.pomodoro)
-              : 0;
-          return {
-            pomodoro: advancePomodoro(s.pomodoro, s.settings.pomodoro, false),
-            tasks: creditFocusToChecklist(
-              s.tasks,
-              s.pomodoro.linkedChecklistId,
-              credit,
-              s.customChecklists ?? [],
-            ),
-          };
-        }),
-      pomodoroLinkChecklist: (goalTaskId) =>
-        set((s) => ({ pomodoro: { ...s.pomodoro, linkedChecklistId: goalTaskId } })),
 
       selectIndexEntry: (id) => set({ selectedIndexId: id }),
       selectStoryEvent: (id) => set({ selectedEventId: id }),
@@ -2656,7 +2453,6 @@ export const useStore = create<Store>()(
           selectedNoteId: null,
           selectedIndexId: null,
           sidebarOpen: s.sidebarOpen,
-          pomodoro: { ...s.pomodoro, running: false, endsAt: null },
         };
       },
       importData: (data) => {
@@ -2709,6 +2505,7 @@ export const useStore = create<Store>()(
           get().updateProject(projectId, {
             markdownExportedAt: clean.exportedAt || null,
             markdownVersion: clean.versionNote || null,
+            markdownMode: clean.mode ?? null,
           });
           const analysis = get().analyzeOutlineImport(projectId, clean);
           get().applyOutlineImportBase(analysis);
@@ -2908,6 +2705,7 @@ export const useStore = create<Store>()(
           version: 2,
           exportedAt: new Date().toISOString(),
           projectName: project?.name,
+          ...(project?.markdownMode ? { mode: project.markdownMode } : {}),
           settings: projectSettings,
           groups: s.groups
             .filter((g) => g.projectId === projectId)
@@ -3254,6 +3052,7 @@ export const useStore = create<Store>()(
       },
       applyOutlineImportBase: (analysis) => {
         const { projectId, payload } = analysis;
+        const keep = diskIdKeeper(get());
         const groupIdMap = { ...analysis.groupIdMap };
         const tagIdMap = { ...analysis.tagIdMap };
         const incomingById = new Map(
@@ -3278,6 +3077,7 @@ export const useStore = create<Store>()(
             projectId,
             g.name,
             g.parentId ? groupIdMap[g.parentId] ?? null : null,
+            keep(g.id, "g_"),
           );
           if (nid) groupIdMap[g.id] = nid;
         }
@@ -3308,7 +3108,7 @@ export const useStore = create<Store>()(
           }),
         }));
         for (const t of analysis.tagsToCreate) {
-          tagIdMap[t.id] = get().createTag(projectId, t.name, t.color);
+          tagIdMap[t.id] = get().createTag(projectId, t.name, t.color, keep(t.id, "tag_"));
         }
         const existingNames = new Set(
           get()
@@ -3321,9 +3121,11 @@ export const useStore = create<Store>()(
           if (existingNames.has(t.name.toLowerCase())) continue;
           const gid = groupIdMap[t.groupId] ?? firstGroup;
           if (!gid) continue;
+          const keptId = keep(t.id, "t_");
           const nid = get().createTask(
             projectId,
             {
+              ...(keptId ? { id: keptId } : {}),
               name: t.name,
               description: t.description ?? "",
               groupId: gid,
@@ -3398,7 +3200,6 @@ export const useStore = create<Store>()(
               completionImage: null,
               graphX: pos ? pos.x : null,
               graphY: pos ? pos.y : null,
-              focusSeconds: 0,
               deletedAt: t.deletedAt,
             });
           }
@@ -3450,7 +3251,7 @@ export const useStore = create<Store>()(
               },
             );
             importedNotes.push({
-              id: uid("n_"),
+              id: keep(n.id, "n_") ?? uid("n_"),
               projectId,
               title,
               content: n.content ?? "",
@@ -3564,7 +3365,6 @@ export const useStore = create<Store>()(
         graphShowAll: s.graphShowAll,
         graphScopeGroupId: s.graphScopeGroupId,
         graphEgoTaskId: s.graphEgoTaskId,
-        pomodoro: { ...s.pomodoro, running: false, endsAt: null },
       }),
       merge: (persisted, current) => {
         try {
@@ -3674,20 +3474,6 @@ export const useStore = create<Store>()(
             sidebarOpen:
               typeof p.sidebarOpen === "boolean" ? p.sidebarOpen : current.sidebarOpen,
             checklistFilterTaskId: null,
-            pomodoro: {
-              ...DEFAULT_POMODORO_STATE,
-              ...(p.pomodoro ?? {}),
-              running: false,
-              endsAt: null,
-              linkedChecklistId: linkedChecklistStillValid(
-                (p.pomodoro as PomodoroState | undefined)?.linkedChecklistId ??
-                  null,
-                new Set(tasks.map((t) => t.id)),
-                Array.isArray(p.customChecklists)
-                  ? withoutDemoProjects(p.customChecklists)
-                  : (current.customChecklists ?? []),
-              ),
-            },
           };
         } catch {
           try {
@@ -3709,6 +3495,12 @@ export const useStore = create<Store>()(
     },
   ),
 );
+
+installHistory(useStore, {
+  labels: ACTION_LABELS,
+  coalesce: COALESCED_ACTIONS,
+  visibleProjectIds: (s) => onLayerProjectIds(s.projects, s.activeProjectId),
+});
 
 // hydrate-gate: block bp-data writes until useStoreHydration finishes.
 // Single rehydrate driver lives in use-store-hydration.ts (skipHydration: true).

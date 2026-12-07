@@ -27,6 +27,7 @@ import { importTextFailMessage } from "@/lib/save-io";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { EditableName } from "@/components/ui/editable-name";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -241,7 +242,8 @@ function SingleTaskDetail() {  const task = useSelectedTask();
 
       <DetailPanelBody className="space-y-4">
         <div>
-          <Input
+          <EditableName
+            key={task.id}
             value={task.name}
             onChange={(e) => updateTask(task.id, { name: e.target.value })}
             className="h-10 border-transparent bg-transparent px-1 text-base font-semibold focus-visible:border-border focus-visible:bg-card"

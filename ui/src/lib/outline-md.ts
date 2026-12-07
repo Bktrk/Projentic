@@ -1,5 +1,5 @@
 /**
- * KNOWLEDGEMD outline dialect (bpp-desktop-conversion Markdown walk).
+ * KNOWLEDGEMD outline dialect (projentic-desktop-conversion Markdown walk).
  * Notes stay in markdown-io.ts — this module is outlines only.
  *
  * Write:
@@ -43,6 +43,7 @@ export type OutlineMarkdownPayload = {
   }>;
   preamble?: string;
   versionNote?: string;
+  mode?: "review" | "build";
   tags: Array<{ id: string; name: string; color: string }>;
   tasks: Array<{
     id: string;
@@ -81,6 +82,8 @@ type MdNode = {
   id: string | null;
   status: TaskStatus;
   tagNames: string[];
+  /** Ids from a `_Tags:` line. The heading ticks then carry their names. */
+  tagIds: string[];
   body: string;
   edges: MdEdges;
   children: MdNode[];
@@ -271,11 +274,13 @@ function parseHeadingForest(text: string): {
   preamble: string;
   exportedAt: string;
   versionNote: string;
+  mode: "review" | "build" | null;
 } {
   const lines = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").split("\n");
   let title = "Imported";
   let exportedAt = "";
   let versionNote = "";
+  let mode: "review" | "build" | null = null;
   const preambleLines: string[] = [];
   const roots: MdNode[] = [];
   const stack: MdNode[] = [];
@@ -291,8 +296,13 @@ function parseHeadingForest(text: string): {
         const trimmed = lines[i].trim();
         const exported = trimmed.match(/^_Exported:\s*(.+)_$/i);
         const version = trimmed.match(/^_Version:\s*(.+)_$/i);
+        const modeLine = trimmed.match(/^_Mode:\s*(.+)_$/i);
         if (exported) exportedAt = exported[1].trim();
         else if (version) versionNote = version[1].trim();
+        else if (modeLine) {
+          const v = modeLine[1].trim().toLowerCase();
+          if (v === "review" || v === "build") mode = v;
+        }
         else if (trimmed && !/^_Format:/i.test(trimmed) && !/^Source:\s*`/i.test(trimmed)) {
           preambleLines.push(lines[i]);
         }
@@ -310,11 +320,11 @@ function parseHeadingForest(text: string): {
     current.body = stripped.body;
     current.edges = stripped.edges;
     if (stripped.tagNames.length) {
-      // Ids in _Tags: win (same as Depends). Name-only lines merge with heading ticks.
+      // Ids in _Tags: win (same as Depends); heading ticks keep their names.
+      // Name-only lines merge with heading ticks.
       const hasId = stripped.tagNames.some((t) => /^tag_[a-z0-9]+$/i.test(t));
-      current.tagNames = hasId
-        ? [...new Set(stripped.tagNames)]
-        : [...new Set([...current.tagNames, ...stripped.tagNames])];
+      if (hasId) current.tagIds = [...new Set(stripped.tagNames)];
+      else current.tagNames = [...new Set([...current.tagNames, ...stripped.tagNames])];
     }
     bodyLines.length = 0;
   };
@@ -332,6 +342,7 @@ function parseHeadingForest(text: string): {
         id: parsed.id,
         status: parsed.status,
         tagNames: parsed.tagNames,
+        tagIds: [],
         body: "",
         edges: emptyEdges(),
         children: [],
@@ -355,6 +366,7 @@ function parseHeadingForest(text: string): {
     preamble: preambleLines.join("\n").trim(),
     exportedAt,
     versionNote,
+    mode,
   };
 }
 
@@ -375,7 +387,7 @@ export function looksLikeOutlineMarkdown(text: string): boolean {
 export function markdownToOutline(text: string): OutlineMarkdownPayload {
   const trimmed = text.replace(/^\uFEFF/, "").trim();
   const now = new Date().toISOString();
-  const { title, roots, preamble, exportedAt, versionNote } = parseHeadingForest(trimmed);
+  const { title, roots, preamble, exportedAt, versionNote, mode } = parseHeadingForest(trimmed);
 
   const groups: OutlineMarkdownPayload["groups"] = [];
   const tasks: OutlineMarkdownPayload["tasks"] = [];
@@ -400,21 +412,27 @@ export function markdownToOutline(text: string): OutlineMarkdownPayload {
       ),
     ];
 
-  const ensureTag = (nameOrId: string) => {
+  // `name` is the heading tick paired with a `_Tags:` id.
+  const ensureTag = (nameOrId: string, name?: string) => {
     const key = nameOrId.toLowerCase();
     // Preserve tag_… ids the same way mintOrKeep does for g_/t_.
     if (/^tag_[a-z0-9]+$/i.test(nameOrId)) {
       for (const existing of tagByName.values()) {
-        if (existing.id.toLowerCase() === key) return existing;
+        if (existing.id.toLowerCase() === key) {
+          if (name && existing.name === existing.id) existing.name = name;
+          if (name) remember(name, existing.id);
+          return existing;
+        }
       }
       const tag = {
         id: nameOrId,
-        name: nameOrId,
+        name: name || nameOrId,
         color: GROUP_COLORS[tagByName.size % GROUP_COLORS.length],
       };
       tagByName.set(key, tag);
       remember(nameOrId, tag.id);
       remember(tag.id, tag.id);
+      if (name) remember(name, tag.id);
       return tag;
     }
     let tag = tagByName.get(key);
@@ -460,7 +478,14 @@ export function markdownToOutline(text: string): OutlineMarkdownPayload {
 
   const emitTask = (node: MdNode, groupId: string) => {
     const id = mintOrKeep("t_", node.id);
-    const tagIds = node.tagNames.map((n) => ensureTag(n).id);
+    // The writer puts one heading tick per `_Tags:` id, in the same order.
+    const paired = node.tagNames.length === node.tagIds.length;
+    const tagIds = node.tagIds.length
+      ? node.tagIds.map((tid, index) => {
+          const name = paired ? node.tagNames[index] : undefined;
+          return ensureTag(tid, name && !ID_RE.test(name) ? name : undefined).id;
+        })
+      : node.tagNames.map((n) => ensureTag(n).id);
     tasks.push({
       id,
       name: node.name,
@@ -482,7 +507,8 @@ export function markdownToOutline(text: string): OutlineMarkdownPayload {
   };
 
   const walk = (node: MdNode, parentGroupId: string | null) => {
-    if (node.children.length > 0) {
+    // A `g_` id marks a group even with nothing under it yet (an empty group).
+    if (node.children.length > 0 || /^g_/i.test(node.id ?? "")) {
       const groupId = emitGroup(node, parentGroupId);
       for (const child of node.children) walk(child, groupId);
       return;
@@ -495,6 +521,7 @@ export function markdownToOutline(text: string): OutlineMarkdownPayload {
         id: null,
         status: "active",
         tagNames: [],
+        tagIds: [],
         body: "",
         edges: emptyEdges(),
         children: [],
@@ -604,6 +631,7 @@ export function markdownToOutline(text: string): OutlineMarkdownPayload {
     version: 2,
     exportedAt: exportedAt || now,
     versionNote,
+    ...(mode ? { mode } : {}),
     preamble,
     projectName: title,
     groups,
@@ -617,6 +645,7 @@ type OutlineLike = {
   projectName?: string;
   exportedAt?: string;
   versionNote?: string;
+  mode?: "review" | "build" | null;
   preamble?: string;
   groups?: Array<{
     id: string;
@@ -682,6 +711,7 @@ export function outlineToMarkdown(data: OutlineLike): string {
   if (data.exportedAt) lines.push(`_Exported: ${data.exportedAt}_`);
   lines.push(`_Format: bpmanager-outline v2_`);
   if ((data.versionNote || "").trim()) lines.push(`_Version: ${data.versionNote!.trim()}_`);
+  if (data.mode) lines.push(`_Mode: ${data.mode}_`);
   lines.push("");
   if ((data.preamble || "").trim()) lines.push(data.preamble!.trim(), "");
 
