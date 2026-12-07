@@ -66,3 +66,24 @@ Ids use `(g_|t_|tag_|n_)[a-z0-9]+`, are unique in the file, and must stay stable
 The app owns `name.md.bpp.json` (due dates, graph pins, colors, checklists, settings). Do not write it, except you may set `tags[].name` for a tag that never appears as a heading name (for example a tag only linked from a note).
 
 Write the markdown atomically: write a temp file in the same directory, then rename it over the target, so the watcher refreshes once on the finished file.
+
+## Agent chat files (projentic-chat v1)
+
+The Agent jobs panel keeps one chat per connected bot at `~/.local/share/projentic/chats/<slug>.md` (`$XDG_DATA_HOME` if set). The webhook `message` body carries the exact path as `chat_path`.
+
+```
+# Chat with Org
+_Format: projentic-chat v1_
+
+### user · 2026-12-07T01:40:00Z `m_1a2b3c4d`
+
+hello
+
+### bot · 2026-12-07T01:41:05Z `m_9f8e7d6c`
+
+hi, multi-line is fine
+```
+
+- Heading: `### <user|bot> · <ISO-8601 UTC> `m_<8+ hex>``. The body runs until the next `### ` line.
+- A body line starting with `### ` is written as `\### ` (each extra leading backslash is doubled).
+- To reply, append one `bot` entry with a fresh id and rewrite the whole file atomically (temp file in the same dir, then rename). Never edit or reorder existing entries.
