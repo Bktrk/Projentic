@@ -43,6 +43,7 @@ export type OutlineMarkdownPayload = {
   }>;
   preamble?: string;
   versionNote?: string;
+  mode?: "review" | "build";
   tags: Array<{ id: string; name: string; color: string }>;
   tasks: Array<{
     id: string;
@@ -273,11 +274,13 @@ function parseHeadingForest(text: string): {
   preamble: string;
   exportedAt: string;
   versionNote: string;
+  mode: "review" | "build" | null;
 } {
   const lines = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").split("\n");
   let title = "Imported";
   let exportedAt = "";
   let versionNote = "";
+  let mode: "review" | "build" | null = null;
   const preambleLines: string[] = [];
   const roots: MdNode[] = [];
   const stack: MdNode[] = [];
@@ -293,8 +296,13 @@ function parseHeadingForest(text: string): {
         const trimmed = lines[i].trim();
         const exported = trimmed.match(/^_Exported:\s*(.+)_$/i);
         const version = trimmed.match(/^_Version:\s*(.+)_$/i);
+        const modeLine = trimmed.match(/^_Mode:\s*(.+)_$/i);
         if (exported) exportedAt = exported[1].trim();
         else if (version) versionNote = version[1].trim();
+        else if (modeLine) {
+          const v = modeLine[1].trim().toLowerCase();
+          if (v === "review" || v === "build") mode = v;
+        }
         else if (trimmed && !/^_Format:/i.test(trimmed) && !/^Source:\s*`/i.test(trimmed)) {
           preambleLines.push(lines[i]);
         }
@@ -358,6 +366,7 @@ function parseHeadingForest(text: string): {
     preamble: preambleLines.join("\n").trim(),
     exportedAt,
     versionNote,
+    mode,
   };
 }
 
@@ -378,7 +387,7 @@ export function looksLikeOutlineMarkdown(text: string): boolean {
 export function markdownToOutline(text: string): OutlineMarkdownPayload {
   const trimmed = text.replace(/^\uFEFF/, "").trim();
   const now = new Date().toISOString();
-  const { title, roots, preamble, exportedAt, versionNote } = parseHeadingForest(trimmed);
+  const { title, roots, preamble, exportedAt, versionNote, mode } = parseHeadingForest(trimmed);
 
   const groups: OutlineMarkdownPayload["groups"] = [];
   const tasks: OutlineMarkdownPayload["tasks"] = [];
@@ -622,6 +631,7 @@ export function markdownToOutline(text: string): OutlineMarkdownPayload {
     version: 2,
     exportedAt: exportedAt || now,
     versionNote,
+    ...(mode ? { mode } : {}),
     preamble,
     projectName: title,
     groups,
@@ -635,6 +645,7 @@ type OutlineLike = {
   projectName?: string;
   exportedAt?: string;
   versionNote?: string;
+  mode?: "review" | "build" | null;
   preamble?: string;
   groups?: Array<{
     id: string;
@@ -700,6 +711,7 @@ export function outlineToMarkdown(data: OutlineLike): string {
   if (data.exportedAt) lines.push(`_Exported: ${data.exportedAt}_`);
   lines.push(`_Format: bpmanager-outline v2_`);
   if ((data.versionNote || "").trim()) lines.push(`_Version: ${data.versionNote!.trim()}_`);
+  if (data.mode) lines.push(`_Mode: ${data.mode}_`);
   lines.push("");
   if ((data.preamble || "").trim()) lines.push(data.preamble!.trim(), "");
 

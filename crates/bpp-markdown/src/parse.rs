@@ -1,7 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-use bpp_model::{color_at, Group, KanbanColumn, Note, Outline, Tag, Task, TaskStatus};
+use bpp_model::{
+    color_at, Group, KanbanColumn, Note, Outline, ProjectMode, Tag, Task, TaskStatus,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutlineParseError {
@@ -208,6 +210,7 @@ pub fn parse_outline(text: &str) -> Result<Outline, OutlineParseError> {
 
     let mut exported_at = None;
     let mut version_note = None;
+    let mut mode = None;
     while index < lines.len() && is_header_meta(lines[index]) {
         let line = lines[index].trim();
         if let Some(value) = italic_field(line, "exported") {
@@ -218,6 +221,8 @@ pub fn parse_outline(text: &str) -> Result<Outline, OutlineParseError> {
             }
         } else if let Some(value) = italic_field(line, "version") {
             version_note = Some(value);
+        } else if let Some(value) = italic_field(line, "mode") {
+            mode = ProjectMode::parse(&value);
         }
         index += 1;
     }
@@ -331,6 +336,7 @@ pub fn parse_outline(text: &str) -> Result<Outline, OutlineParseError> {
         project_name: title,
         exported_at,
         version_note,
+        mode,
         preamble,
         groups: builder.groups,
         tags: builder.tags,
@@ -761,6 +767,7 @@ fn is_header_meta(line: &str) -> bool {
     lower.starts_with("_exported:")
         || lower.starts_with("_format:")
         || lower.starts_with("_version:")
+        || lower.starts_with("_mode:")
         || lower.starts_with("source:")
 }
 

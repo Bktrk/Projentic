@@ -10,7 +10,8 @@ use std::sync::{Mutex, OnceLock};
 use bpp_markdown::{parse_outline, serialize_outline};
 use bpp_model::{
     apply_extras, extract_extras, extras_path, parse_extras, serialize_extras, Checklist,
-    ColorOffset, GraphPreferences, Group, KanbanColumn, Note, Outline, Tag, Task, TaskStatus,
+    ColorOffset, GraphPreferences, Group, KanbanColumn, Note, Outline, ProjectMode, Tag, Task,
+    TaskStatus,
 };
 use bpp_store::write_atomically;
 use serde_json::{json, Map, Value};
@@ -110,6 +111,14 @@ pub fn load_workspace_payload() -> Result<Option<String>, String> {
                 }
                 None => {
                     object.remove("markdownVersion");
+                }
+            }
+            match outline.mode {
+                Some(mode) => {
+                    object.insert("markdownMode".to_string(), json!(mode.as_str()));
+                }
+                None => {
+                    object.remove("markdownMode");
                 }
             }
         }
@@ -289,6 +298,10 @@ fn outline_for_project(state: &Value, project_id: &str, project: &Value) -> Outl
         project_name: name,
         exported_at: nonempty_str(project.get("markdownExportedAt")),
         version_note: nonempty_str(project.get("markdownVersion")),
+        mode: project
+            .get("markdownMode")
+            .and_then(|value| value.as_str())
+            .and_then(ProjectMode::parse),
         preamble: project
             .get("description")
             .and_then(|value| value.as_str())

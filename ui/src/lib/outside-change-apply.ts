@@ -69,6 +69,7 @@ type DiskOutline = {
   tags?: DiskTag[];
   notes?: DiskNote[];
   projectName?: string;
+  mode?: "review" | "build" | null;
 };
 
 function completedFromDisk(t: DiskTask): boolean {
@@ -314,11 +315,15 @@ export function applyOutlineHardReplace(projectId: string, raw: unknown) {
     nextTasksProj.some((t) => t.id === id),
   );
 
-  const projects = disk.projectName
-    ? prev.projects.map((p) =>
-        p.id === projectId ? { ...p, name: disk.projectName! } : p,
-      )
-    : prev.projects;
+  const projects = prev.projects.map((p) =>
+    p.id === projectId
+      ? {
+          ...p,
+          name: disk.projectName || p.name,
+          markdownMode: disk.mode ?? null,
+        }
+      : p,
+  );
 
   useStore.setState({
     projects,

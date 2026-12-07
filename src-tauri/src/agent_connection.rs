@@ -16,6 +16,7 @@ use reqwest::blocking::Client;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use bpp_model::ProjectMode;
 use tauri::{AppHandle, Emitter};
 
 use crate::agent_chat::{self, ChatEntry, ChatRole};
@@ -335,11 +336,26 @@ fn now_iso() -> String {
     iso_utc(seconds)
 }
 
+/// The one place a mode is attached. Both `send_message` and `send_job` run
+/// their text through this, so a bot always knows whether it may edit.
+pub fn with_mode_header(project: &str, mode: ProjectMode, text: &str) -> String {
+    let file = Path::new(project)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(project);
+    let rule = match mode {
+        ProjectMode::Review => "review. read and report only, don't create or edit files or code",
+        ProjectMode::Build => "build. you may create and edit files for this project",
+    };
+    format!("[Project: {file} · Mode: {rule}]\n{text}")
+}
+
 /// Empty fields are left out of the body.
 pub fn build_body(
     action: &str,
     job_id: &str,
     project: &str,
+    mode: &str,
     agent: &str,
     instruction: &str,
     sent_at: &str,
@@ -349,6 +365,7 @@ pub fn build_body(
     for (key, value) in [
         ("job_id", job_id),
         ("project", project),
+        ("mode", mode),
         ("agent", agent),
         ("instruction", instruction),
     ] {
@@ -365,15 +382,22 @@ pub fn build_message_body(
     entry: &ChatEntry,
     chat_path: &Path,
     sent_at: &str,
+    text: &str,
+    context: Option<(&str, ProjectMode)>,
 ) -> Value {
-    json!({
+    let mut body = json!({
         "action": "message",
         "agent": agent,
         "message_id": entry.id,
-        "text": entry.text,
+        "text": text,
         "chat_path": chat_path.display().to_string(),
         "sent_at": sent_at,
-    })
+    });
+    if let (Some((project, mode)), Some(object)) = (context, body.as_object_mut()) {
+        object.insert("project".into(), json!(project));
+        object.insert("mode".into(), json!(mode.as_str()));
+    }
+    body
 }
 
 /// One try, 8s timeout. Error text never contains the key or the URL.
@@ -415,7 +439,7 @@ pub fn post(url: &str, key: &str, body: &Value) -> Result<(), String> {
 /// Pings first; the connection is saved (and its chat file started) only if
 /// the webhook answers 2xx. Does not require https, `connect` does.
 pub fn register(paths: &Paths, draft: &Draft) -> Result<AgentConnectionInfo, String> {
-    let body = build_body("ping", "", "", &draft.name, "", &now_iso());
+    let body = build_body("ping", "", "", "", &draft.name, "", &now_iso());
     post(&draft.webhook_url, &draft.sender_key, &body)?;
     let _guard = CONFIG_LOCK
         .lock()
@@ -468,7 +492,15 @@ pub fn read_chat(paths: &Paths, id: &str) -> Result<Vec<ChatEntry>, String> {
 
 /// Writes the user entry to the chat md first, then posts the webhook. If
 /// the post fails the entry stays and the error is returned.
-pub fn send_message(paths: &Paths, id: &str, text: &str) -> Result<ChatEntry, String> {
+/// The chat md keeps only the typed text. The mode header is added to the
+/// webhook text. With no project md there is nothing to attach.
+pub fn send_message(
+    paths: &Paths,
+    id: &str,
+    text: &str,
+    project: &str,
+    mode: ProjectMode,
+) -> Result<ChatEntry, String> {
     let text = text.trim();
     if text.is_empty() {
         return Err("Type a message first.".to_string());
@@ -483,7 +515,20 @@ pub fn send_message(paths: &Paths, id: &str, text: &str) -> Result<ChatEntry, St
     };
     let chat_path = paths.chat_path(&config);
     agent_chat::append_entry(&chat_path, &config.name, &entry)?;
-    let body = build_message_body(&config.name, &entry, &chat_path, &sent_at);
+    let project = project.trim();
+    let context = (!project.is_empty()).then_some((project, mode));
+    let outgoing = match context {
+        Some((project, mode)) => with_mode_header(project, mode, &entry.text),
+        None => entry.text.clone(),
+    };
+    let body = build_message_body(
+        &config.name,
+        &entry,
+        &chat_path,
+        &sent_at,
+        &outgoing,
+        context,
+    );
     post(&config.webhook_url, &config.sender_key, &body)
         .map_err(|error| format!("Saved to the chat, but not delivered. {error}"))?;
     Ok(entry)
@@ -494,6 +539,7 @@ pub fn send_job(
     id: &str,
     job_id: &str,
     project: &str,
+    mode: ProjectMode,
     instruction: &str,
 ) -> Result<(), String> {
     let config = find(paths, id)?;
@@ -501,8 +547,9 @@ pub fn send_job(
         "run_job",
         job_id,
         project,
+        mode.as_str(),
         &config.name,
-        instruction,
+        &with_mode_header(project, mode, instruction),
         &now_iso(),
     );
     post(&config.webhook_url, &config.sender_key, &body)
@@ -551,9 +598,12 @@ pub async fn agent_send_message(
     app: AppHandle,
     id: String,
     text: String,
+    project: String,
+    mode: ProjectMode,
 ) -> Result<ChatEntry, String> {
     let event_id = id.clone();
-    let result = blocking(move || send_message(&Paths::from_env(), &id, &text)).await;
+    let result =
+        blocking(move || send_message(&Paths::from_env(), &id, &text, &project, mode)).await;
     // The entry is on disk even when the post failed, so refresh either way.
     agent_chat::emit_changed(&app, &event_id);
     result
@@ -564,9 +614,20 @@ pub async fn agent_send_job(
     id: String,
     job_id: String,
     project: String,
+    mode: ProjectMode,
     instruction: String,
 ) -> Result<(), String> {
-    blocking(move || send_job(&Paths::from_env(), &id, &job_id, &project, &instruction)).await
+    blocking(move || {
+        send_job(
+            &Paths::from_env(),
+            &id,
+            &job_id,
+            &project,
+            mode,
+            &instruction,
+        )
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -803,7 +864,14 @@ mod tests {
             fs::read_to_string(seen_chat).unwrap_or_default()
         });
         save_all(&paths, &[config("c_00000001", "Org", &url, "org.md")]).unwrap();
-        let sent = send_message(&paths, "c_00000001", "  hello\nthere  ").unwrap();
+        let sent = send_message(
+            &paths,
+            "c_00000001",
+            "  hello\nthere  ",
+            "/home/u/notes/plan.md",
+            ProjectMode::Review,
+        )
+        .unwrap();
         let (raw, on_disk_at_post_time) = handle.join().unwrap();
         assert!(on_disk_at_post_time.contains(&sent.id));
         assert!(on_disk_at_post_time.contains("hello\nthere"));
@@ -811,7 +879,15 @@ mod tests {
         assert_eq!(body["action"], "message");
         assert_eq!(body["agent"], "Org");
         assert_eq!(body["message_id"], sent.id.as_str());
-        assert_eq!(body["text"], "hello\nthere");
+        assert_eq!(
+            body["text"],
+            "[Project: plan.md · Mode: review. read and report only, don't create or edit files or code]\nhello\nthere"
+        );
+        assert_eq!(body["mode"], "review");
+        assert_eq!(body["project"], "/home/u/notes/plan.md");
+        assert!(on_disk_at_post_time.contains("hello\nthere"));
+        assert!(!on_disk_at_post_time.contains("[Project:"));
+        assert!(!on_disk_at_post_time.contains("Mode: review"));
         assert_eq!(body["chat_path"], chat.display().to_string());
         assert_eq!(body["sent_at"], sent.at.as_str());
         assert!(raw.contains("secret-key"));
@@ -825,15 +901,15 @@ mod tests {
         let paths = temp_paths("sendfail");
         let (url, handle) = mock_server("500 Internal Server Error");
         save_all(&paths, &[config("c_00000001", "Org", &url, "org.md")]).unwrap();
-        let error = send_message(&paths, "c_00000001", "keep me").unwrap_err();
+        let error = send_message(&paths, "c_00000001", "keep me", "", ProjectMode::Review).unwrap_err();
         handle.join().unwrap();
         assert!(error.contains("not delivered"));
         assert!(!error.contains("secret-key"));
         let kept = read_chat(&paths, "c_00000001").unwrap();
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].text, "keep me");
-        assert!(send_message(&paths, "c_00000001", "   ").is_err());
-        assert!(send_message(&paths, "c_missing", "hi").is_err());
+        assert!(send_message(&paths, "c_00000001", "   ", "", ProjectMode::Review).is_err());
+        assert!(send_message(&paths, "c_missing", "hi", "", ProjectMode::Review).is_err());
         assert_eq!(read_chat(&paths, "c_00000001").unwrap().len(), 1);
         let _ = fs::remove_dir_all(root(&paths));
     }
@@ -841,17 +917,54 @@ mod tests {
     #[test]
     fn send_job_goes_to_the_chosen_connection() {
         let paths = temp_paths("sendjob");
-        assert!(send_job(&paths, "c_1", "j", "p", "i")
+        assert!(send_job(&paths, "c_1", "j", "p", ProjectMode::Review, "i")
             .unwrap_err()
             .contains("isn't connected"));
         let (url, handle) = mock_server("200 OK");
         save_all(&paths, &[config("c_00000001", "Org", &url, "org.md")]).unwrap();
-        send_job(&paths, "c_00000001", "j1", "Proj", "do it").unwrap();
+        send_job(
+            &paths,
+            "c_00000001",
+            "j1",
+            "/x/Proj.md",
+            ProjectMode::Build,
+            "do it",
+        )
+        .unwrap();
         let body = body_of(&handle.join().unwrap().0);
         assert_eq!(body["action"], "run_job");
         assert_eq!(body["agent"], "Org");
         assert_eq!(body["job_id"], "j1");
-        assert_eq!(body["instruction"], "do it");
+        assert_eq!(
+            body["instruction"],
+            "[Project: Proj.md · Mode: build. you may create and edit files for this project]\ndo it"
+        );
+        assert_eq!(body["mode"], "build");
+        assert_eq!(body["project"], "/x/Proj.md");
+        let _ = fs::remove_dir_all(root(&paths));
+    }
+
+    #[test]
+    fn mode_header_is_one_first_line() {
+        assert_eq!(
+            with_mode_header("/a/b/plan.md", ProjectMode::Review, "hi"),
+            "[Project: plan.md · Mode: review. read and report only, don't create or edit files or code]\nhi"
+        );
+        assert_eq!(
+            with_mode_header("plan.md", ProjectMode::Build, "hi"),
+            "[Project: plan.md · Mode: build. you may create and edit files for this project]\nhi"
+        );
+    }
+
+    #[test]
+    fn message_without_a_project_is_sent_plain() {
+        let paths = temp_paths("noproject");
+        let (url, handle) = mock_server("200 OK");
+        save_all(&paths, &[config("c_00000001", "Org", &url, "org.md")]).unwrap();
+        send_message(&paths, "c_00000001", "hey", "  ", ProjectMode::Build).unwrap();
+        let body = body_of(&handle.join().unwrap().0);
+        assert_eq!(body["text"], "hey");
+        assert!(body.get("mode").is_none() && body.get("project").is_none());
         let _ = fs::remove_dir_all(root(&paths));
     }
 
@@ -876,12 +989,13 @@ mod tests {
 
     #[test]
     fn body_omits_empty_fields() {
-        let ping = build_body("ping", "", "", "Org", "", "2026-12-06T00:00:00Z");
+        let ping = build_body("ping", "", "", "", "Org", "", "2026-12-06T00:00:00Z");
         assert_eq!(
             ping,
             json!({"action": "ping", "agent": "Org", "sent_at": "2026-12-06T00:00:00Z"})
         );
-        let job = build_body("run_job", "j1", "P", "Org", "do it", "t");
+        let job = build_body("run_job", "j1", "P", "build", "Org", "do it", "t");
+        assert_eq!(job["mode"], "build");
         assert_eq!(job["job_id"], "j1");
         assert_eq!(job["instruction"], "do it");
     }
@@ -893,6 +1007,7 @@ mod tests {
             "run_job",
             "j1",
             "Proj",
+            "review",
             "Org",
             "do it",
             "2026-12-06T00:00:00Z",

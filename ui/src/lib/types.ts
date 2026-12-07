@@ -324,6 +324,8 @@ export interface Project {
   markdownExportedAt?: string | null;
   /** `_Version:` line. Not shown. */
   markdownVersion?: string | null;
+  /** `_Mode:` line. null or missing = review. */
+  markdownMode?: "review" | "build" | null;
 }
 
 /** Folder of project layers in the switcher — drag layers in, toggle all. */

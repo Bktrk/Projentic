@@ -11,7 +11,9 @@ _Exported: 2026-12-06T22:58:52.202Z_
 _Format: bpmanager-outline v2_
 ```
 
-`# Title` is required. Always write `_Format: bpmanager-outline v2_`. `_Exported:` and `_Version:` are optional; the writer emits them only when set. Optional preamble paragraphs may sit between the header and the first heading.
+`# Title` is required. Always write `_Format: bpmanager-outline v2_`. `_Exported:`, `_Version:` and `_Mode:` are optional; the writer emits them only when set. Optional preamble paragraphs may sit between the header and the first heading.
+
+`_Mode: review_` or `_Mode: build_` says what the project is for. Review: gather, read and report; do not create or edit files or code. Build: you may create and edit files for the project. No line means review. Jobs and messages from the app also start with `[Project: <file>.md · Mode: …]`.
 
 ## Groups and tasks
 

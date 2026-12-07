@@ -112,6 +112,7 @@ export interface OutlineExportPayload {
   preamble?: string;
   /** `_Version:` text. Not shown. */
   versionNote?: string;
+  mode?: "review" | "build";
   groups: Array<{
     id: string;
     name: string;
@@ -582,6 +583,7 @@ export type Store = AppData & {
         | "sourcePath"
         | "markdownExportedAt"
         | "markdownVersion"
+        | "markdownMode"
       >
     >,
   ) => void;
@@ -909,6 +911,9 @@ export const useStore = create<Store>()(
             }
             if (partial.sourcePath !== undefined) {
               next.sourcePath = partial.sourcePath;
+            }
+            if (partial.markdownMode !== undefined) {
+              next.markdownMode = partial.markdownMode;
             }
             return next;
           }),
@@ -2499,6 +2504,7 @@ export const useStore = create<Store>()(
           get().updateProject(projectId, {
             markdownExportedAt: clean.exportedAt || null,
             markdownVersion: clean.versionNote || null,
+            markdownMode: clean.mode ?? null,
           });
           const analysis = get().analyzeOutlineImport(projectId, clean);
           get().applyOutlineImportBase(analysis);
@@ -2698,6 +2704,7 @@ export const useStore = create<Store>()(
           version: 2,
           exportedAt: new Date().toISOString(),
           projectName: project?.name,
+          ...(project?.markdownMode ? { mode: project.markdownMode } : {}),
           settings: projectSettings,
           groups: s.groups
             .filter((g) => g.projectId === projectId)

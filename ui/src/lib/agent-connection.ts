@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { resolveSelectedId } from "@/lib/agent-chat";
+import type { ProjectMode } from "@/lib/agent-mode";
+import { currentSendContext } from "@/lib/agent-send-mode";
 
 /** Mirrors `AgentConnectionInfo` in src-tauri (camelCase). The sender key never comes back. */
 export type AgentConnectionInfo = {
@@ -29,9 +31,12 @@ type Commands = {
   };
   agent_disconnect: { args: { id: string }; result: void };
   agent_chat_read: { args: { id: string }; result: ChatEntry[] };
-  agent_send_message: { args: { id: string; text: string }; result: ChatEntry };
+  agent_send_message: {
+    args: { id: string; text: string; project: string; mode: ProjectMode };
+    result: ChatEntry;
+  };
   agent_send_job: {
-    args: { id: string; jobId: string; project: string; instruction: string };
+    args: { id: string; jobId: string; project: string; mode: ProjectMode; instruction: string };
     result: void;
   };
 };
@@ -137,7 +142,8 @@ export const useAgentConnection = create<AgentConnectionState>((set, get) => ({
   },
   sendMessage: async (id, text) => {
     try {
-      const entry = await call("agent_send_message", { id, text });
+      const { project, mode } = currentSendContext();
+      const entry = await call("agent_send_message", { id, text, project, mode });
       set((s) => {
         const { [id]: _err, ...sendErrors } = s.sendErrors;
         const existing = s.chats[id] ?? [];

@@ -48,6 +48,7 @@ export const PROJECT_DATA_KEYS = [
   "description",
   "markdownExportedAt",
   "markdownVersion",
+  "markdownMode",
 ] as const;
 type ProjectData = Pick<Project, (typeof PROJECT_DATA_KEYS)[number]>;
 

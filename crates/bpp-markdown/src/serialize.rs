@@ -35,6 +35,9 @@ pub fn serialize_outline(outline: &Outline) -> String {
     {
         lines.push(format!("_Version: {version_note}_"));
     }
+    if let Some(mode) = outline.mode {
+        lines.push(format!("_Mode: {}_", mode.as_str()));
+    }
     lines.push(String::new());
     if !outline.preamble.trim().is_empty() {
         lines.push(outline.preamble.trim().to_string());

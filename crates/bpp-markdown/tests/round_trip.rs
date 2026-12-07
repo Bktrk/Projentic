@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use bpp_markdown::{parse_outline, serialize_outline};
 use bpp_model::{
     apply_extras, extract_extras, parse_extras, serialize_extras, Checklist, FlowProgram, FlowStep,
-    KanbanColumn, TaskStatus,
+    KanbanColumn, ProjectMode, TaskStatus,
 };
 
 fn example_directory() -> PathBuf {
@@ -334,4 +334,38 @@ fn due_dates_pins_and_checklists_stay_out_of_the_markdown() {
     assert_eq!(restored.graph_y, Some(80.0));
     assert_eq!(bare.checklists.len(), 1);
     assert_eq!(bare.checklists[0].name, "Stamp");
+}
+
+const MODE_SAMPLE: &str = "# T\n\n_Format: bpmanager-outline v2_\n_Mode: Build_\n\n## G `g_a`\n\n### Task `active` `t_a`\n";
+
+#[test]
+fn mode_line_round_trips() {
+    let parsed = parse_outline(MODE_SAMPLE).unwrap();
+    assert_eq!(parsed.mode, Some(ProjectMode::Build));
+    assert!(parsed.preamble.is_empty());
+    let written = serialize_outline(&parsed);
+    assert!(written.contains("_Format: bpmanager-outline v2_\n_Mode: build_\n"));
+    assert_eq!(parse_outline(&written).unwrap().mode, Some(ProjectMode::Build));
+    let mut review = parsed;
+    review.mode = Some(ProjectMode::Review);
+    let written = serialize_outline(&review);
+    assert!(written.contains("_Mode: review_"));
+    assert_eq!(parse_outline(&written).unwrap().mode, Some(ProjectMode::Review));
+}
+
+#[test]
+fn missing_mode_is_none_and_not_written() {
+    let source = "# T\n\n_Format: bpmanager-outline v2_\n\n## G `g_a`\n\n### Task `active` `t_a`\n";
+    let parsed = parse_outline(source).unwrap();
+    assert_eq!(parsed.mode, None);
+    assert!(!serialize_outline(&parsed).contains("_Mode:"));
+    for path in fs::read_dir(example_directory()).unwrap() {
+        let path = path.unwrap().path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
+            continue;
+        }
+        let outline = parse_outline(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(outline.mode, None, "{}", path.display());
+        assert!(!serialize_outline(&outline).contains("_Mode:"));
+    }
 }

@@ -384,6 +384,7 @@ check(pid, "rename project", "rename project", () => S().renameProject(pid, "Und
   undone: () => ok(mdOf(pid).startsWith("# Undo demo\n"), "md title back"),
 });
 check(pid, "edit project description", "edit project", () => S().updateProject(pid, { description: "about" }));
+check(pid, "set project mode", "edit project", () => S().updateProject(pid, { markdownMode: "build" }));
 
 console.log("not recorded:");
 {

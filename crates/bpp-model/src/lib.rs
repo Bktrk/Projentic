@@ -273,6 +273,32 @@ pub struct NoteExtra {
     pub updated_at: String,
 }
 
+/// What a project is for. `Review` is gather, read and report; `Build` may
+/// create and edit files. A file with no `_Mode:` line means `Review`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectMode {
+    Review,
+    Build,
+}
+
+impl ProjectMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProjectMode::Review => "review",
+            ProjectMode::Build => "build",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "review" => Some(ProjectMode::Review),
+            "build" => Some(ProjectMode::Build),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Outline {
@@ -280,6 +306,9 @@ pub struct Outline {
     pub exported_at: Option<String>,
     /// Text inside `_Version: …_`, when the file has one.
     pub version_note: Option<String>,
+    /// Text inside `_Mode: …_`. `None` when the file has no such line.
+    #[serde(default)]
+    pub mode: Option<ProjectMode>,
     /// Paragraphs between the header and the first group. The original parser
     /// dropped these. We keep them so a save does not erase the intro.
     pub preamble: String,
