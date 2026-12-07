@@ -3,6 +3,7 @@ import { create } from "zustand";
 const OPEN_KEY = "projentic.botsPanel.open";
 const PLACEMENT_KEY = "projentic.botsPanel.placement";
 const BOTTOM_HEIGHT_KEY = "projentic.botsPanel.bottomHeight";
+const POPUP_POS_KEY = "projentic.botsPanel.popupPos";
 
 export type BotsPlacement = "popup" | "bottom" | "right";
 
@@ -33,6 +34,62 @@ export function defaultBottomHeight(windowHeight: number): number {
 export function clampBottomHeight(height: number, windowHeight: number): number {
   const max = Math.max(BOTTOM_MIN_PX, windowHeight * BOTTOM_MAX_FRACTION);
   return Math.round(Math.max(BOTTOM_MIN_PX, Math.min(max, height)));
+}
+
+
+export const POPUP_PAD = 8;
+
+export type PopupPos = { x: number; y: number };
+
+/** Keep the popup fully on screen, with a small margin. If it is larger than the
+ *  viewport, pin it to the pad. */
+export function clampPopupPos(
+  pos: PopupPos,
+  size: { w: number; h: number },
+  viewport: { w: number; h: number },
+  pad = POPUP_PAD,
+): PopupPos {
+  const maxX = Math.max(pad, viewport.w - size.w - pad);
+  const maxY = Math.max(pad, viewport.h - size.h - pad);
+  return {
+    x: Math.round(Math.max(pad, Math.min(maxX, pos.x))),
+    y: Math.round(Math.max(pad, Math.min(maxY, pos.y))),
+  };
+}
+
+/** Centered, then clamped. Used when nothing is stored yet. */
+export function defaultPopupPos(size: { w: number; h: number }, viewport: { w: number; h: number }): PopupPos {
+  return clampPopupPos(
+    { x: (viewport.w - size.w) / 2, y: (viewport.h - size.h) / 2 },
+    size,
+    viewport,
+  );
+}
+
+/** Stored `{x,y}` -> a clamped position. Junk or missing values use the default. */
+export function parseStoredPopupPos(
+  raw: string | null,
+  size: { w: number; h: number },
+  viewport: { w: number; h: number },
+): PopupPos {
+  if (!raw) return defaultPopupPos(size, viewport);
+  try {
+    const v = JSON.parse(raw) as { x?: unknown; y?: unknown };
+    const x = typeof v?.x === "number" && Number.isFinite(v.x) ? v.x : NaN;
+    const y = typeof v?.y === "number" && Number.isFinite(v.y) ? v.y : NaN;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return defaultPopupPos(size, viewport);
+    return clampPopupPos({ x, y }, size, viewport);
+  } catch {
+    return defaultPopupPos(size, viewport);
+  }
+}
+
+export function loadPopupPos(size: { w: number; h: number }, viewport: { w: number; h: number }): PopupPos {
+  return parseStoredPopupPos(read(POPUP_POS_KEY), size, viewport);
+}
+
+export function savePopupPos(pos: PopupPos) {
+  write(POPUP_POS_KEY, JSON.stringify({ x: Math.round(pos.x), y: Math.round(pos.y) }));
 }
 
 /** Stored px -> height for this window; unreadable values give the default. */

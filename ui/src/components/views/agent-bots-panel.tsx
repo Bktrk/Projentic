@@ -18,6 +18,7 @@ import { SESSION_START, buildJobInstruction, newJobId, pickSessionChecklist } fr
 import { useBotDrag } from "@/lib/bot-drag-store";
 import type { SendAs } from "@/lib/agent-mode";
 import { currentSendContext, useSendAs } from "@/lib/agent-send-mode";
+import { useBotsDock } from "@/lib/bots-dock";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { AgentChecklistCreator } from "./agent-checklist-creator";
@@ -343,6 +344,7 @@ export function JobControls({ bot }: { bot: AgentConnectionInfo }) {
         }),
       });
       note(true, `Job ${jobId} sent to ${bot.name}.`);
+      if (useBotsDock.getState().placement === "popup") useBotsDock.getState().closePopup();
     } catch (e) {
       note(false, errorText(e));
     } finally {
@@ -375,17 +377,35 @@ export function JobControls({ bot }: { bot: AgentConnectionInfo }) {
 }
 
 /** Docked bots panel: bot picker, send job, latest message (opens the chat), checklist creator. */
-export function BotsPanel() {
+export function BotsPanel({
+  layout = "stack",
+  onClose,
+  onHeaderPointerDown,
+}: {
+  /** Bottom dock: list + Send job on the left, latest message and checklist on the right. */
+  layout?: "stack" | "split";
+  onClose?: () => void;
+  onHeaderPointerDown?: (e: React.PointerEvent<HTMLDivElement>) => void;
+} = {}) {
   const connections = useAgentConnection((s) => s.connections);
   const bots = connections ?? [];
   const selected = useSelectedBot();
   const [chatOpen, setChatOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
 
+  const header = (
+    <div
+      onPointerDown={onHeaderPointerDown}
+      className={onHeaderPointerDown ? "cursor-grab active:cursor-grabbing" : undefined}
+    >
+      <DetailPanelHeader title="Bots" onClose={onClose} />
+    </div>
+  );
+
   if (!selected) {
     return (
       <>
-        <DetailPanelHeader title="Bots" />
+        {header}
         <DetailPanelBody className="space-y-3">
           {connections ? (
             <>
@@ -400,15 +420,33 @@ export function BotsPanel() {
     );
   }
 
+  const jobs = (
+    <>
+      <BotPicker bots={bots} selected={selected} onConnect={() => setConnectOpen(true)} />
+      <JobControls bot={selected} />
+    </>
+  );
+  const afterJob = (
+    <>
+      <LatestMessage bot={selected} onOpen={() => setChatOpen(true)} />
+      <AgentChecklistCreator />
+    </>
+  );
+
   return (
     <>
-      <DetailPanelHeader title="Bots" />
-      <DetailPanelBody className="space-y-3">
-        <BotPicker bots={bots} selected={selected} onConnect={() => setConnectOpen(true)} />
-        <JobControls bot={selected} />
-        <LatestMessage bot={selected} onOpen={() => setChatOpen(true)} />
-        <AgentChecklistCreator />
-      </DetailPanelBody>
+      {header}
+      {layout === "split" ? (
+        <div className="flex min-h-0 min-w-0 flex-1">
+          <DetailPanelBody className="w-[var(--side-panel-rail,22rem)] shrink-0 space-y-3">{jobs}</DetailPanelBody>
+          <DetailPanelBody className="space-y-3 border-l border-border">{afterJob}</DetailPanelBody>
+        </div>
+      ) : (
+        <DetailPanelBody className="space-y-3">
+          {jobs}
+          {afterJob}
+        </DetailPanelBody>
+      )}
       <ChatDialog bot={selected} open={chatOpen} onOpenChange={setChatOpen} />
       <ConnectBotDialog open={connectOpen} onOpenChange={setConnectOpen} defaultName="" />
     </>

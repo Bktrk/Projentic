@@ -1,10 +1,18 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { DetailPanel } from "@/components/ui/detail-panel";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { isTypingTarget, shouldToggleBotsOnTab } from "@/lib/agent-chat";
 import { startAgentLiveUpdates, useAgentConnection } from "@/lib/agent-connection";
 import { useBotDrag } from "@/lib/bot-drag-store";
-import { clampBottomHeight, isBotsOpen, loadBottomHeight, saveBottomHeight, useBotsDock } from "@/lib/bots-dock";
+import {
+  clampBottomHeight,
+  clampPopupPos,
+  isBotsOpen,
+  loadBottomHeight,
+  loadPopupPos,
+  saveBottomHeight,
+  savePopupPos,
+  useBotsDock,
+} from "@/lib/bots-dock";
 import { graphEaseDt, graphEaseK } from "@/lib/graph-ease";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -15,6 +23,7 @@ import { BotDragLayer } from "./bot-drag-layer";
 const RAIL_WIDTH = "var(--side-panel-rail, 22rem)";
 const RESIZE_EASE_TAU = 0.05;
 const RESIZE_SETTLE_PX = 0.4;
+const POPUP_HEIGHT = "min(80vh, 40rem)";
 
 /** Is the panel showing here? The full-page bots view replaces it in every placement. */
 function useBotsShown(placement: "popup" | "bottom" | "right") {
@@ -25,7 +34,7 @@ function useBotsShown(placement: "popup" | "bottom" | "right") {
 
 /**
  * Right-side dock plus everything the panel needs in any placement: the Tab hotkey,
- * live updates, the drag ghost and drop popup, and the popup dialog itself.
+ * live updates, the drag ghost and drop popup, and the floating popup itself.
  */
 export function BotsDock() {
   const placement = useBotsDock((s) => s.placement);
@@ -52,6 +61,11 @@ export function BotsDock() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (e.key === "Escape" && showPopup && !isTypingTarget(e.target) && !document.querySelector('[role="dialog"]:not([data-bots-popup])')) {
+        e.preventDefault();
+        useBotsDock.getState().closePopup();
+        return;
+      }
       if (
         !shouldToggleBotsOnTab({
           key: e.key,
@@ -73,7 +87,7 @@ export function BotsDock() {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [fullView]);
+  }, [fullView, showPopup]);
 
   return (
     <>
@@ -91,21 +105,154 @@ export function BotsDock() {
           ) : null}
         </div>
       </div>
-      <Dialog open={showPopup} onOpenChange={(o) => !o && useBotsDock.getState().closePopup()}>
-        <DialogContent
-          data-bots-popup
-          aria-describedby={undefined}
-          className="h-[min(80vh,40rem)] grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden p-0"
-        >
-          <DialogTitle className="sr-only">Bots</DialogTitle>
-          <DetailPanel className="md:w-full md:border-l-0">
-            <BotsPanel />
-          </DetailPanel>
-        </DialogContent>
-      </Dialog>
+      {showPopup ? <BotsPopupWindow /> : null}
       <BotDragLayer />
       <BotDropDialog />
     </>
+  );
+}
+
+/**
+ * Non-modal floating bots window. Drag the header; the position eases toward
+ * the pointer each frame and stays on screen. No backdrop, so the graph behind
+ * stays interactive. Position is remembered.
+ */
+function BotsPopupWindow() {
+  const box = useRef<HTMLDivElement>(null);
+  const run = useRef({
+    x: 0,
+    y: 0,
+    tx: 0,
+    ty: 0,
+    last: 0,
+    raf: 0,
+    dragging: false,
+    grabX: 0,
+    grabY: 0,
+    w: 0,
+    h: 0,
+  });
+  const [ready, setReady] = useState(false);
+
+  const apply = () => {
+    const el = box.current;
+    if (!el) return;
+    el.style.left = `${run.current.x}px`;
+    el.style.top = `${run.current.y}px`;
+  };
+
+  const measure = () => {
+    const el = box.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    run.current.w = r.width;
+    run.current.h = r.height;
+  };
+
+  const clamped = (x: number, y: number) =>
+    clampPopupPos({ x, y }, { w: run.current.w, h: run.current.h }, { w: window.innerWidth, h: window.innerHeight });
+
+  const tick = (now: number) => {
+    const s = run.current;
+    const dt = graphEaseDt(now, s.last);
+    s.last = now;
+    const k = graphEaseK(dt, RESIZE_EASE_TAU);
+    s.x += (s.tx - s.x) * k;
+    s.y += (s.ty - s.y) * k;
+    const settled = Math.hypot(s.tx - s.x, s.ty - s.y) < RESIZE_SETTLE_PX;
+    if (settled) {
+      s.x = s.tx;
+      s.y = s.ty;
+    }
+    apply();
+    if (settled && !s.dragging) {
+      s.raf = 0;
+      s.last = 0;
+      savePopupPos({ x: s.x, y: s.y });
+      return;
+    }
+    s.raf = requestAnimationFrame(tick);
+  };
+  const start = () => {
+    if (!run.current.raf) run.current.raf = requestAnimationFrame(tick);
+  };
+
+  useLayoutEffect(() => {
+    measure();
+    const pos = loadPopupPos(
+      { w: run.current.w, h: run.current.h },
+      { w: window.innerWidth, h: window.innerHeight },
+    );
+    run.current.x = run.current.tx = pos.x;
+    run.current.y = run.current.ty = pos.y;
+    apply();
+    setReady(true);
+    return () => {
+      if (run.current.raf) cancelAnimationFrame(run.current.raf);
+      run.current.raf = 0;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onResize = () => {
+      measure();
+      const next = clamped(run.current.tx, run.current.ty);
+      run.current.tx = next.x;
+      run.current.ty = next.y;
+      start();
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const onHeaderPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement | null)?.closest("button")) return;
+    const s = run.current;
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    s.dragging = true;
+    s.grabX = e.clientX - s.x;
+    s.grabY = e.clientY - s.y;
+    const onMove = (ev: globalThis.PointerEvent) => {
+      const next = clamped(ev.clientX - s.grabX, ev.clientY - s.grabY);
+      s.tx = next.x;
+      s.ty = next.y;
+    };
+    const onUp = () => {
+      s.dragging = false;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      start();
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    start();
+  };
+
+  return (
+    <div
+      ref={box}
+      role="dialog"
+      aria-modal="false"
+      aria-label="Bots"
+      data-bots-popup
+      className="fixed z-50 overflow-hidden rounded-xl border border-border shadow-[var(--app-shadow-panel)]"
+      style={{
+        width: RAIL_WIDTH,
+        height: POPUP_HEIGHT,
+        visibility: ready ? "visible" : "hidden",
+      }}
+    >
+      <DetailPanel className="h-full w-full rounded-xl md:w-full md:border-l-0">
+        <BotsPanel
+          onClose={() => useBotsDock.getState().closePopup()}
+          onHeaderPointerDown={onHeaderPointerDown}
+        />
+      </DetailPanel>
+    </div>
   );
 }
 
@@ -190,7 +337,7 @@ export function BotsBottomDock() {
       <div className="border-t border-border" style={{ height }}>
         {placement === "bottom" ? (
           <DetailPanel className="md:w-full md:border-l-0">
-            <BotsPanel />
+            <BotsPanel layout="split" />
           </DetailPanel>
         ) : null}
       </div>
