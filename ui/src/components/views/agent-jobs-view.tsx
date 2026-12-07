@@ -183,7 +183,7 @@ function ResizableToolbar() {
     <div
       ref={bar}
       aria-label="Agent jobs toolbar"
-      className="relative shrink-0 border-t border-border bg-elevated/90 shadow-[var(--app-shadow-panel)]"
+      className="relative shrink-0 border-t border-border bg-elevated/90"
     >
       <div
         ref={probe}
