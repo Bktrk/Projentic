@@ -569,7 +569,7 @@ export type Store = AppData & {
   createProject: (
     name: string,
     description?: string,
-    opts?: { focus?: boolean; layerOn?: boolean },
+    opts?: { focus?: boolean; layerOn?: boolean; mode?: "review" | "build" },
   ) => string;
   renameProject: (id: string, name: string) => void;
   updateProject: (
@@ -853,6 +853,7 @@ export const useStore = create<Store>()(
           layerOn: alone ? true : layerOn,
           layerFolderId: null,
           order,
+          ...(opts?.mode === "build" ? { markdownMode: "build" as const } : {}),
         };
         set((s) => ({
           projects: [

@@ -16,6 +16,7 @@ import {
 } from "@/lib/drag-drop";
 import { useProjectDeletedTasks } from "@/lib/selectors";
 import { Button } from "@/components/ui/button";
+import { PROJECT_MODE_OPTIONS, Segmented } from "@/components/ui/segmented";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -41,11 +42,16 @@ import { toast } from "sonner";
 import { GroupsEditor } from "@/components/groups/groups-editor";
 import { TagsEditor } from "@/components/tags/tags-editor";
 import { AppearanceSettings } from "@/components/settings/appearance-settings";
+import type { ProjectMode } from "@/lib/agent-mode";
 
 export function SettingsView() {
   const settings = useStore((s) => s.settings);
   const updateSettings = useStore((s) => s.updateSettings);
   const projectId = useStore((s) => s.activeProjectId);
+  const projectMode =
+    useStore((s) => s.projects.find((p) => p.id === s.activeProjectId)?.markdownMode) ??
+    "review";
+  const updateProject = useStore((s) => s.updateProject);
   const importSave = useStore((s) => s.importSave);
   const setStoriesView = useStore((s) => s.setStoriesView);
   const permanentlyDeleteTask = useStore((s) => s.permanentlyDeleteTask);
@@ -94,6 +100,29 @@ export function SettingsView() {
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-xl space-y-8 p-4 sm:p-6">
+        {projectId ? (
+          <section className="space-y-3">
+            <h2 className="text-sm font-semibold tracking-tight">Project</h2>
+            <div className="space-y-4 rounded-xl border border-border bg-card p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <Label className="text-sm text-foreground">Project mode</Label>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Review: read and report only. Build: you may create and edit files.
+                  </p>
+                </div>
+                <Segmented<ProjectMode>
+                  value={projectMode}
+                  options={PROJECT_MODE_OPTIONS}
+                  onChange={(m) =>
+                    updateProject(projectId, { markdownMode: m === "build" ? "build" : null })
+                  }
+                />
+              </div>
+            </div>
+          </section>
+        ) : null}
+
         <section className="space-y-3">
           <h2 className="text-sm font-semibold tracking-tight">Apps</h2>
           <a

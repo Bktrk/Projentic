@@ -13,6 +13,8 @@ import {
 import { useStore } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PROJECT_MODE_OPTIONS, Segmented } from "@/components/ui/segmented";
+import type { ProjectMode } from "@/lib/agent-mode";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Switch } from "@/components/ui/switch";
 import { ColorDot } from "@/components/ui/color-dot";
@@ -109,12 +111,16 @@ export function CreateProjectDialog({
 }) {
   const createProject = useStore((s) => s.createProject);
   const [name, setName] = useState("");
+  const [mode, setMode] = useState<ProjectMode>("review");
 
   return (
     <Dialog
       open={open}
       onOpenChange={(o) => {
-        if (!o) setName("");
+        if (!o) {
+          setName("");
+          setMode("review");
+        }
         onOpenChange(o);
       }}
     >
@@ -130,9 +136,10 @@ export function CreateProjectDialog({
           onSubmit={(e) => {
             e.preventDefault();
             if (!name.trim()) return;
-            createProject(name.trim());
+            createProject(name.trim(), "", { mode });
             onOpenChange(false);
             setName("");
+            setMode("review");
           }}
         >
           <Input
@@ -140,6 +147,12 @@ export function CreateProjectDialog({
             placeholder="Project name"
             value={name}
             onChange={(e) => setName(e.target.value)}
+          />
+          <Segmented
+            label="Project mode"
+            value={mode}
+            options={PROJECT_MODE_OPTIONS}
+            onChange={setMode}
           />
           <div className="flex justify-end gap-2">
             <Button

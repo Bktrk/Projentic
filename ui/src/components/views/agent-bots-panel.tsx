@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronDown, Loader2, Plus, SendHorizontal, X } from "lucide-react";
 import { Button, IconButton } from "@/components/ui/button";
+import { PROJECT_MODE_OPTIONS, Segmented } from "@/components/ui/segmented";
 import { DetailPanelBody, DetailPanelHeader } from "@/components/ui/detail-panel";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { deriveBotStatus, latestBotEntry, relativeTime, type BotStatus } from "@/lib/agent-chat";
@@ -13,7 +14,7 @@ import {
   type ChatEntry,
 } from "@/lib/agent-connection";
 import { buildJobInstruction, newJobId, pickSessionChecklist } from "@/lib/agent-job";
-import { effectiveMode, type ProjectMode, type SendAs } from "@/lib/agent-mode";
+import { effectiveMode, type SendAs } from "@/lib/agent-mode";
 import { currentSendContext, useSendAs } from "@/lib/agent-send-mode";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -244,61 +245,15 @@ export function ConnectBotDialog({
   );
 }
 
-function Segmented<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: readonly { value: T; label: string }[];
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-2">
-      <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{label}</span>
-      <div role="radiogroup" aria-label={label} className="inline-flex gap-0.5 rounded-md border border-border p-0.5">
-        {options.map((o) => (
-          <Button
-            key={o.value}
-            type="button"
-            role="radio"
-            aria-checked={o.value === value}
-            size="xs"
-            variant={o.value === value ? "secondary" : "ghost"}
-            onClick={() => onChange(o.value)}
-          >
-            {o.label}
-          </Button>
-        ))}
-      </div>
-    </div>
-  );
-}
+const SEND_AS = [{ value: "project", label: "Project" }, ...PROJECT_MODE_OPTIONS] as const;
 
-const PROJECT_MODES = [
-  { value: "review", label: "Review" },
-  { value: "build", label: "Build" },
-] as const;
-const SEND_AS = [{ value: "project", label: "Project" }, ...PROJECT_MODES] as const;
-
-/** Project mode (saved in the md) and the per-send override (not saved). */
+/** Per-send override (not saved). Project mode is set at create time and in Settings. */
 function ModeControls() {
-  const projectId = useStore((s) => s.activeProjectId);
   const projectMode = useStore((s) => s.projects.find((p) => p.id === s.activeProjectId)?.markdownMode) ?? "review";
-  const updateProject = useStore((s) => s.updateProject);
   const sendAs = useSendAs((s) => s.sendAs);
   const setSendAs = useSendAs((s) => s.setSendAs);
-  if (!projectId) return null;
   return (
     <div className="space-y-1.5">
-      <Segmented<ProjectMode>
-        label="Project mode"
-        value={projectMode}
-        options={PROJECT_MODES}
-        onChange={(m) => updateProject(projectId, { markdownMode: m })}
-      />
       <Segmented<SendAs> label="Send as" value={sendAs} options={SEND_AS} onChange={setSendAs} />
       <p className="text-[10px] text-muted-foreground">Sends go out as {effectiveMode(projectMode, sendAs)}.</p>
     </div>
