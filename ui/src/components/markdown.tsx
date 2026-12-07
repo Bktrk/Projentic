@@ -21,7 +21,7 @@ export const markdownBodyClassName = cn(
   "[&_del]:opacity-80",
 );
 
-async function openMarkdownHref(href: string) {
+export async function openMarkdownHref(href: string) {
   const url = href.trim();
   if (!/^https?:\/\//i.test(url)) return;
   if (typeof window !== "undefined" && isTauri()) {

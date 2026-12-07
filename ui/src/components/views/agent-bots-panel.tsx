@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronDown, Loader2, Plus, X } from "lucide-react";
-import { Markdown } from "@/components/markdown";
+import { ChatMarkdown } from "@/components/chat-markdown";
 import { Button, IconButton } from "@/components/ui/button";
 import { PROJECT_MODE_OPTIONS, Segmented } from "@/components/ui/segmented";
 import { DetailPanelBody, DetailPanelHeader } from "@/components/ui/detail-panel";
@@ -230,11 +230,18 @@ function LatestMessage({ bot, onOpen }: { bot: AgentConnectionInfo; onOpen: () =
   }, []);
 
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onOpen}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
       aria-label={`Open chat with ${bot.name}`}
-      className="block w-full rounded-xl border border-border bg-card px-3 py-2.5 text-left transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+      className="block w-full cursor-pointer rounded-xl border border-border bg-card px-3 py-2.5 text-left transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
     >
       <span className="flex items-baseline justify-between gap-2">
         <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
@@ -245,14 +252,14 @@ function LatestMessage({ bot, onOpen }: { bot: AgentConnectionInfo; onOpen: () =
         ) : null}
       </span>
       {latest ? (
-        <Markdown
+        <ChatMarkdown
           content={latest.text}
           className="mt-1 line-clamp-4 break-words text-inherit [&>:last-child]:mb-0"
         />
       ) : (
         <span className="mt-1 block text-sm text-muted-foreground">No replies yet.</span>
       )}
-    </button>
+    </div>
   );
 }
 

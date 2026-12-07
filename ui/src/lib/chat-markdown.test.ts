@@ -2,6 +2,7 @@ import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Bubble } from "@/components/views/agent-chat-dialogs";
+import { ChatMarkdown } from "@/components/chat-markdown";
 import { Markdown } from "@/components/markdown";
 
 // jiti compiles .tsx with the classic JSX runtime, which reads the global React.
@@ -33,5 +34,23 @@ assert(!link.includes("javascript:"), "unsafe link dropped");
 
 const html = renderToStaticMarkup(createElement(Markdown, { content: "<img src=x onerror=alert(1)>" }));
 assert(!html.includes("<img"), "raw html is escaped");
+
+const catalog = {
+  projectId: "p1",
+  tasks: [{ id: "t_25621933", name: "rust-analyzer/Clippy/rustfmt on save", projectId: "p1" }],
+  groups: [],
+  notes: [],
+  checklists: [],
+};
+const known = renderToStaticMarkup(
+  createElement(ChatMarkdown, {
+    content: "close `t_25621933` and skip t_00000000.",
+    catalog,
+  }),
+);
+assert(known.includes("rust-analyzer/Clippy/rustfmt on save"), "chat message shows the task title");
+assert(known.includes("t_00000000"), "unknown id stays raw");
+assert(!known.includes("t_00000000</") || known.includes("t_00000000"), "unknown id is still visible as text");
+assert(known.includes('title="t_25621933"'), "raw id is the tooltip on the chip");
 
 console.log("chat-markdown tests passed");

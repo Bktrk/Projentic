@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Loader2, SendHorizontal } from "lucide-react";
-import { Markdown } from "@/components/markdown";
+import { ChatMarkdown } from "@/components/chat-markdown";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -107,7 +107,7 @@ export function Bubble({ entry, now }: { entry: ChatEntry; now: number }) {
           mine ? "bg-primary text-primary-foreground" : "border border-border bg-secondary text-secondary-foreground",
         )}
       >
-        <Markdown
+        <ChatMarkdown
           content={entry.text}
           className={cn(
             "text-inherit [&>:last-child]:mb-0",
