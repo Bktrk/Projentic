@@ -39,6 +39,7 @@ type Commands = {
     args: { id: string; jobId: string; project: string; mode: ProjectMode; instruction: string };
     result: void;
   };
+  agent_compress_chat: { args: { id: string }; result: void };
 };
 
 function call<K extends keyof Commands>(
@@ -80,6 +81,8 @@ type AgentConnectionState = {
   chats: Record<string, ChatEntry[]>;
   /** Last send failure per bot id; cleared by the next successful send. */
   sendErrors: Record<string, string>;
+  /** True after a compress post until the next agent-chat-changed for that id. */
+  compressing: Record<string, boolean>;
   /** The id the user picked (may be stale). Use `resolveSelectedId` for the effective one. */
   selectedId: string | null;
   refresh: () => Promise<void>;
@@ -88,12 +91,14 @@ type AgentConnectionState = {
   disconnect: (id: string) => Promise<void>;
   select: (id: string) => void;
   sendMessage: (id: string, text: string) => Promise<ChatEntry>;
+  compressChat: (id: string) => Promise<void>;
 };
 
 export const useAgentConnection = create<AgentConnectionState>((set, get) => ({
   connections: null,
   chats: {},
   sendErrors: {},
+  compressing: {},
   selectedId: readSelected(),
   refresh: async () => {
     let list: AgentConnectionInfo[];
@@ -106,7 +111,8 @@ export const useAgentConnection = create<AgentConnectionState>((set, get) => ({
       const keep = new Set(list.map((c) => c.id));
       const chats = Object.fromEntries(Object.entries(s.chats).filter(([id]) => keep.has(id)));
       const sendErrors = Object.fromEntries(Object.entries(s.sendErrors).filter(([id]) => keep.has(id)));
-      return { connections: list, chats, sendErrors };
+      const compressing = Object.fromEntries(Object.entries(s.compressing).filter(([id]) => keep.has(id)));
+      return { connections: list, chats, sendErrors, compressing };
     });
     await Promise.all(list.map((c) => get().refreshChat(c.id)));
   },
@@ -133,7 +139,8 @@ export const useAgentConnection = create<AgentConnectionState>((set, get) => ({
       const connections = (s.connections ?? []).filter((c) => c.id !== id);
       const { [id]: _chat, ...chats } = s.chats;
       const { [id]: _err, ...sendErrors } = s.sendErrors;
-      return { connections, chats, sendErrors };
+      const { [id]: _comp, ...compressing } = s.compressing;
+      return { connections, chats, sendErrors, compressing };
     });
   },
   select: (id) => {
@@ -159,6 +166,18 @@ export const useAgentConnection = create<AgentConnectionState>((set, get) => ({
       throw e;
     }
   },
+  compressChat: async (id) => {
+    set((s) => ({ compressing: { ...s.compressing, [id]: true } }));
+    try {
+      await call("agent_compress_chat", { id });
+    } catch (e) {
+      set((s) => {
+        const { [id]: _gone, ...compressing } = s.compressing;
+        return { compressing };
+      });
+      throw e;
+    }
+  },
 }));
 
 /** Effective selected bot: the stored pick if it still exists, else the first one. */
@@ -178,7 +197,13 @@ export function startAgentLiveUpdates(): () => void {
   keep(
     listen<{ id: string }>("agent-chat-changed", (event) => {
       const id = event.payload?.id;
-      if (id) void useAgentConnection.getState().refreshChat(id);
+      if (!id) return;
+      useAgentConnection.setState((s) => {
+        if (!s.compressing[id]) return s;
+        const { [id]: _gone, ...compressing } = s.compressing;
+        return { compressing };
+      });
+      void useAgentConnection.getState().refreshChat(id);
     }),
   );
   keep(listen("agent-connections-changed", () => void useAgentConnection.getState().refresh()));

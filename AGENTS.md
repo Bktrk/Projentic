@@ -89,3 +89,4 @@ hi, multi-line is fine
 - Heading: `### <user|bot> · <ISO-8601 UTC> `m_<8+ hex>``. The body runs until the next `### ` line.
 - A body line starting with `### ` is written as `\### ` (each extra leading backslash is doubled).
 - To reply, append one `bot` entry with a fresh id and rewrite the whole file atomically (temp file in the same dir, then rename). Never edit or reorder existing entries.
+- The webhook `compress` action (`{action: "compress", chat_path, connection_id, sent_at, max_words}`) asks the bot to rewrite the whole file atomically as the header plus one `bot` entry (a short summary, at most `max_words`). The app does not write the chat md itself; the existing watcher picks up the rewrite.

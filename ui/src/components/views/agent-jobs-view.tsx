@@ -4,7 +4,7 @@ import { useAgentConnection, useSelectedBot } from "@/lib/agent-connection";
 import { useStore } from "@/lib/store";
 import { AgentChecklistCreator } from "./agent-checklist-creator";
 import { BotList, ConnectBotDialog, JobControls } from "./agent-bots-panel";
-import { ChatThread } from "./agent-chat-dialogs";
+import { ChatThread, CompressChatButton } from "./agent-chat-dialogs";
 import { ConnectAgentPanel } from "./connect-bot-form";
 
 /**
@@ -45,7 +45,9 @@ export function AgentJobsView() {
         </DetailPanelBody>
       </aside>
       <section aria-label={`Chat with ${selected.name}`} className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <DetailPanelHeader title={selected.name} />
+        <DetailPanelHeader title={selected.name}>
+          <CompressChatButton bot={selected} />
+        </DetailPanelHeader>
         <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] gap-3 p-4">
           <ChatThread key={selected.id} bot={selected} />
         </div>

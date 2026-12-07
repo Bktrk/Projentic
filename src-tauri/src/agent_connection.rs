@@ -555,6 +555,32 @@ pub fn send_job(
     post(&config.webhook_url, &config.sender_key, &body)
 }
 
+pub const COMPRESS_MAX_WORDS: u32 = 150;
+
+pub fn build_compress_body(
+    chat_path: &Path,
+    connection_id: &str,
+    sent_at: &str,
+    max_words: u32,
+) -> Value {
+    json!({
+        "action": "compress",
+        "chat_path": chat_path.display().to_string(),
+        "connection_id": connection_id,
+        "sent_at": sent_at,
+        "max_words": max_words,
+    })
+}
+
+/// Asks the bot to rewrite the chat as a short summary. Does not write the
+/// chat md; the bot does that and the existing watcher picks it up.
+pub fn compress_chat(paths: &Paths, id: &str) -> Result<(), String> {
+    let config = find(paths, id)?;
+    let chat_path = paths.chat_path(&config);
+    let body = build_compress_body(&chat_path, &config.id, &now_iso(), COMPRESS_MAX_WORDS);
+    post(&config.webhook_url, &config.sender_key, &body)
+}
+
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
@@ -628,6 +654,11 @@ pub async fn agent_send_job(
         )
     })
     .await
+}
+
+#[tauri::command]
+pub async fn agent_compress_chat(id: String) -> Result<(), String> {
+    blocking(move || compress_chat(&Paths::from_env(), &id)).await
 }
 
 #[cfg(test)]
@@ -1036,5 +1067,40 @@ mod tests {
             assert!(!error.contains("secret-key"));
             assert!(!error.contains(&url));
         }
+    }
+
+    #[test]
+    fn compress_body_has_the_expected_shape() {
+        let body = build_compress_body(
+            Path::new("/tmp/chats/org.md"),
+            "c_00000001",
+            "2026-12-07T04:00:00Z",
+            COMPRESS_MAX_WORDS,
+        );
+        assert_eq!(body["action"], "compress");
+        assert_eq!(body["chat_path"], "/tmp/chats/org.md");
+        assert_eq!(body["connection_id"], "c_00000001");
+        assert_eq!(body["sent_at"], "2026-12-07T04:00:00Z");
+        assert_eq!(body["max_words"], 150);
+        assert!(body["max_words"].is_number());
+        assert_eq!(body.as_object().map(|o| o.len()), Some(5));
+    }
+
+    #[test]
+    fn compress_chat_posts_and_does_not_write_the_file() {
+        let paths = temp_paths("compress");
+        let (url, handle) = mock_server("200 OK");
+        save_all(&paths, &[config("c_00000001", "Org", &url, "org.md")]).unwrap();
+        let chat = paths.chat_path(&config("c_00000001", "Org", &url, "org.md"));
+        assert!(!chat.exists());
+        compress_chat(&paths, "c_00000001").unwrap();
+        let body = body_of(&handle.join().unwrap().0);
+        assert_eq!(body["action"], "compress");
+        assert_eq!(body["connection_id"], "c_00000001");
+        assert_eq!(body["max_words"], 150);
+        assert_eq!(body["chat_path"], chat.display().to_string());
+        assert!(body["sent_at"].as_str().unwrap().ends_with('Z'));
+        assert!(!chat.exists());
+        let _ = fs::remove_dir_all(root(&paths));
     }
 }

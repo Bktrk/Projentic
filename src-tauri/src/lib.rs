@@ -458,7 +458,8 @@ pub fn run() {
             agent_connection::agent_disconnect,
             agent_connection::agent_chat_read,
             agent_connection::agent_send_message,
-            agent_connection::agent_send_job
+            agent_connection::agent_send_job,
+            agent_connection::agent_compress_chat
         ])
         .run(tauri::generate_context!())
         .expect("BPP failed to start");

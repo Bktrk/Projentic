@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Loader2, SendHorizontal } from "lucide-react";
+import { FoldVertical, Loader2, SendHorizontal } from "lucide-react";
 import { ChatMarkdown } from "@/components/chat-markdown";
-import { Button } from "@/components/ui/button";
+import { Button, IconButton } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -180,6 +180,66 @@ function FocusOnMount({ target }: { target: React.RefObject<HTMLTextAreaElement 
   return null;
 }
 
+
+/** Header control for the chat dialog and the full-page thread. */
+export function CompressChatButton({ bot }: { bot: AgentConnectionInfo }) {
+  const entries = useAgentConnection((s) => s.chats[bot.id]) ?? NO_ENTRIES;
+  const compressing = useAgentConnection((s) => !!s.compressing[bot.id]);
+  const compressChat = useAgentConnection((s) => s.compressChat);
+  const [confirm, setConfirm] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const disabled = entries.length < 2 || compressing;
+
+  const run = async () => {
+    setConfirm(false);
+    setError(null);
+    try {
+      await compressChat(bot.id);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  return (
+    <>
+      <div className="flex items-center gap-2">
+        {compressing ? <span className="text-[10px] text-muted-foreground">compressing…</span> : null}
+        {error ? (
+          <span role="alert" className="max-w-[12rem] truncate text-[10px] text-destructive">
+            {error}
+          </span>
+        ) : null}
+        <IconButton
+          type="button"
+          size="icon-sm"
+          title="Compress chat"
+          aria-label="Compress chat"
+          disabled={disabled}
+          onClick={() => setConfirm(true)}
+        >
+          <FoldVertical />
+        </IconButton>
+      </div>
+      <Dialog open={confirm} onOpenChange={setConfirm}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Compress chat?</DialogTitle>
+            <DialogDescription>Replace this chat with a short summary from {bot.name}?</DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setConfirm(false)}>
+              Cancel
+            </Button>
+            <Button type="button" onClick={() => void run()}>
+              Compress
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 /** Larger centered popup: scrollable history and a compact composer. */
 export function ChatDialog({
   bot,
@@ -198,9 +258,12 @@ export function ChatDialog({
       >
         {bot ? (
           <>
-            <DialogHeader>
-              <DialogTitle>{bot.name}</DialogTitle>
-              <DialogDescription>Chat history. Enter sends, Shift+Enter adds a line.</DialogDescription>
+            <DialogHeader className="flex-row items-start justify-between gap-2 pr-8">
+              <div className="min-w-0 space-y-1.5">
+                <DialogTitle>{bot.name}</DialogTitle>
+                <DialogDescription>Chat history. Enter sends, Shift+Enter adds a line.</DialogDescription>
+              </div>
+              <CompressChatButton bot={bot} />
             </DialogHeader>
             <ChatThread bot={bot} autoFocus />
           </>
