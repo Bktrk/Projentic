@@ -90,3 +90,38 @@ hi, multi-line is fine
 - A body line starting with `### ` is written as `\### ` (each extra leading backslash is doubled).
 - To reply, append one `bot` entry with a fresh id and rewrite the whole file atomically (temp file in the same dir, then rename). Never edit or reorder existing entries.
 - The webhook `compress` action (`{action: "compress", chat_path, connection_id, sent_at, max_words}`) asks the bot to rewrite the whole file atomically as the header plus one `bot` entry (a short summary, at most `max_words`). The app does not write the chat md itself; the existing watcher picks up the rewrite.
+
+## Report files (projentic-reports v1)
+
+Each project md can have a log of bug reports and change requests in a sibling file, `<name>.reports.md` (`letsgetrusty.md` → `letsgetrusty.reports.md`, same folder). The app creates it only when a report is first saved. It never writes the project md for this, and saving a report sends nothing to a bot.
+
+```
+# Reports for letsgetrusty
+_Format: projentic-reports v1_
+
+### bug · 2026-12-07T01:40:00Z `r_1a2b3c4d`
+
+Status: open
+Task: Fix the parser (`t_abc123`)
+
+**Parser drops the last task**
+
+Markdown body, any length.
+
+### change · 2026-12-07T01:52:10Z `r_9f8e7d6c`
+
+Status: sent
+
+**Wider task cards**
+
+Body.
+```
+
+- Heading: `### <bug|change> · <ISO-8601 UTC> `r_<8+ hex>``. The body runs until the next `### ` line (a body line starting with `### ` is written as `\### `, like chat files).
+- `Status: open|sent|done`. New reports are `open`; the app sets `sent` when it hands them to a bot. `Task: <title> (`t_…`)` is optional and links the task that was selected when the report was written.
+- The title is the bold line (`**Title**`). Everything after it is the markdown body.
+- Write the file atomically (temp file in the same directory, then rename).
+
+**Process requests.** The Process requests button (Agent jobs page and the bots popup) sends the selected bot a job through the normal send path, so the `[Project: … · Mode: …]` header is attached. The text names the project md and the reports file path and includes the open reports. Then the app marks those reports `Status: sent`, so pressing it twice does not resend them.
+
+After you handle the reports, clear the processed entries from `<name>.reports.md`, leaving only the two header lines (`# Reports for <project>` and `_Format: projentic-reports v1_`). Do that even in review mode: clearing the reports file is the one file edit review mode allows. Do not touch the project md unless the mode allows it. The watcher refreshes the app's list when the file changes, so an emptied file empties the list.

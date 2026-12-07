@@ -10,7 +10,12 @@
 //! active. `active` and `done` keep their original meaning.
 
 mod parse;
+mod reports;
 mod serialize;
 
 pub use parse::{parse_outline, OutlineParseError};
+pub use reports::{
+    parse_reports, serialize_reports, Report, ReportKind, ReportStatus, ReportTask, ReportsDoc,
+    REPORTS_FORMAT_LINE,
+};
 pub use serialize::serialize_outline;

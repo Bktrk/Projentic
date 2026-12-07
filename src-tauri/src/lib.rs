@@ -4,6 +4,7 @@
 mod agent_chat;
 mod agent_connection;
 mod fps;
+mod reports;
 mod workspace;
 
 use std::fs;
@@ -476,6 +477,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        .manage(reports::ReportsWatch::default())
         .setup(|app| {
             let directory = workspace::workspace_directory();
             let _ = fs::create_dir_all(directory.join("projects"));
@@ -520,7 +522,11 @@ pub fn run() {
             agent_connection::agent_chat_read,
             agent_connection::agent_send_message,
             agent_connection::agent_send_job,
-            agent_connection::agent_compress_chat
+            agent_connection::agent_compress_chat,
+            reports::reports_read,
+            reports::reports_add,
+            reports::reports_mark_sent,
+            reports::reports_watch
         ])
         .run(tauri::generate_context!())
         .expect("Projentic failed to start");

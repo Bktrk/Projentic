@@ -2531,6 +2531,7 @@ name = "projentic-markdown"
 version = "0.1.0"
 dependencies = [
  "projentic-model",
+ "serde",
 ]
 
 [[package]]

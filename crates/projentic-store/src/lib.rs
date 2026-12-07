@@ -7,7 +7,9 @@
 //! does not come back as a reload.
 
 mod atomic;
+mod reports;
 mod watch;
 
 pub use atomic::write_atomically;
+pub use reports::{append_report, mark_sent, new_report_id, read_reports, reports_path};
 pub use watch::{DirectoryWatch, OutlineWatch, SettledExtras, SettledOutline, WatchConfig};

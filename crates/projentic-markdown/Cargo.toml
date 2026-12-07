@@ -8,3 +8,4 @@ description = "Parse and serialize the bpmanager-outline v2 markdown dialect."
 
 [dependencies]
 projentic-model = { path = "../projentic-model" }
+serde = { version = "1", features = ["derive"] }
