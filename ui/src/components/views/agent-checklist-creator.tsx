@@ -4,6 +4,7 @@ import { Button, IconButton } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { walkBackFromGoal } from "@/lib/checklists";
+import { useChecklistPrep } from "@/lib/checklist-prep";
 import { useLayerTasks } from "@/lib/selectors";
 import { useStore } from "@/lib/store";
 import type { Task } from "@/lib/types";
@@ -18,6 +19,7 @@ export function AgentChecklistCreator() {
   const selectedTaskIds = useStore((s) => s.selectedTaskIds);
   const projectId = useStore((s) => s.activeProjectId);
   const createCustomChecklist = useStore((s) => s.createCustomChecklist);
+  const prepNonce = useChecklistPrep((s) => s.nonce);
 
   const { chain, walked } = useMemo(() => {
     const byId = new Map(tasks.map((t) => [t.id, t]));
@@ -43,7 +45,7 @@ export function AgentChecklistCreator() {
     setIds(chainKey ? chainKey.split(",") : []);
     if (!nameTouched) setName(walked[0]?.name ?? "Checklist");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chainKey]);
+  }, [chainKey, prepNonce]);
 
   const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
   const steps = ids.map((id) => byId.get(id)).filter((t): t is Task => !!t);

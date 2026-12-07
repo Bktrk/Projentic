@@ -11,6 +11,7 @@ import {
   depthVisualRect,
   rectEdge,
   rectsOverlap,
+  screenNodeRect,
 } from "./graph-geometry";
 
 function fail(msg: string): never {
@@ -77,6 +78,35 @@ function testDepthVisualRectScaled() {
   assertClose(r.cy, 100 - NODE_H / 2 + 2 + r.hh, "scaled cy");
 }
 
+
+function testScreenNodeRectMatchesUnscaledCard() {
+  const origin = { left: 10, top: 20 };
+  const cam = { x: 30, y: 40, k: 2 };
+  const r = screenNodeRect(200, 100, null, cam, origin);
+  assertClose(r.x, 10 + 30 + (200 - NODE_W / 2) * 2, "unscaled x");
+  assertClose(r.y, 20 + 40 + (100 - NODE_H / 2) * 2, "unscaled y");
+  assertClose(r.w, NODE_W * 2, "unscaled w");
+  assertClose(r.h, NODE_H * 2, "unscaled h");
+}
+
+function testScreenNodeRectIncludesDepthScaleAndTy() {
+  const depth = depthTransform(1);
+  const origin = { left: 8, top: 16 };
+  const cam = { x: 4, y: 6, k: 2 };
+  const vis = depthVisualRect(200, 100, depth);
+  const r = screenNodeRect(200, 100, depth, cam, origin);
+  assertClose(r.x, origin.left + cam.x + (vis.cx - vis.hw) * cam.k, "x from visual left");
+  assertClose(r.y, origin.top + cam.y + (vis.cy - vis.hh) * cam.k, "y from visual top");
+  assertClose(r.w, vis.hw * 2 * cam.k, "w is scaled visual width");
+  assertClose(r.h, vis.hh * 2 * cam.k, "h is scaled visual height");
+  assertClose(r.w, NODE_W * depth.scale * cam.k, "w is NODE_W * depth * camera");
+  assertClose(r.h, NODE_H * depth.scale * cam.k, "h is NODE_H * depth * camera");
+  assertClose(r.y, origin.top + cam.y + (100 - NODE_H / 2 + depth.ty) * cam.k, "top includes ty");
+  const flat = screenNodeRect(200, 100, null, cam, origin);
+  assert(r.w < flat.w, "depth shrinks width vs unscaled");
+  assert(r.y > flat.y, "ty pushes the rect down vs unscaled");
+}
+
 function testRectsOverlap() {
   assert(rectsOverlap(0, 0, 10, 10, 5, 5, 10, 10), "overlap");
   assert(!rectsOverlap(0, 0, 10, 10, 20, 20, 5, 5), "miss");
@@ -93,6 +123,8 @@ const tests: [string, () => void][] = [
   ["rectEdge returns the target when from==to", testRectEdgeDegenerate],
   ["depthVisualRect identity depth is the unscaled card AABB", testDepthVisualRectIdentity],
   ["depthVisualRect scales about the top-left translate origin", testDepthVisualRectScaled],
+  ["screenNodeRect is the unscaled card when depth is off", testScreenNodeRectMatchesUnscaledCard],
+  ["screenNodeRect uses the renderer depth scale and ty", testScreenNodeRectIncludesDepthScaleAndTy],
   ["rectsOverlap detects overlap; edge-touch is a miss", testRectsOverlap],
 ];
 

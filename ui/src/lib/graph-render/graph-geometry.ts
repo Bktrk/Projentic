@@ -62,3 +62,26 @@ export function rectsOverlap(
 ) {
   return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
 }
+
+export type ScreenRect = { x: number; y: number; w: number; h: number };
+
+/**
+ * On-screen AABB of a node after the same transform the renderer uses:
+ * `translate(wx - NODE_W/2, wy - NODE_H/2 + ty) scale(sc)`, then the camera
+ * (`screen = origin + pan + world * k`).
+ */
+export function screenNodeRect(
+  wx: number,
+  wy: number,
+  depth: { scale: number; ty: number } | null | undefined,
+  camera: { x: number; y: number; k: number },
+  origin: { left: number; top: number },
+): ScreenRect {
+  const vis = depthVisualRect(wx, wy, depth);
+  return {
+    x: origin.left + camera.x + (vis.cx - vis.hw) * camera.k,
+    y: origin.top + camera.y + (vis.cy - vis.hh) * camera.k,
+    w: vis.hw * 2 * camera.k,
+    h: vis.hh * 2 * camera.k,
+  };
+}

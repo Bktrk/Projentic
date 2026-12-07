@@ -78,6 +78,7 @@ import {
   depthVisualRect,
   rectEdge,
   rectsOverlap,
+  screenNodeRect,
 } from "@/lib/graph-render/graph-geometry";
 import {
   createCanvasRenderer,
@@ -2915,15 +2916,18 @@ export function GraphView({ active = true }: { active?: boolean }) {
       const n = hit?.kind === "node" ? nodeByIdRef.current.get(hit.id) : null;
       if (!n?.task) return null;
       const p = bodiesRef.current.get(n.id) ?? n;
-      const s = scaleRef.current || 1;
+      const depth = depthActiveRef.current
+        ? depthTransform(cardLayersRef.current.get(n.task.id) ?? 0)
+        : null;
       return {
         taskId: n.task.id,
-        rect: {
-          x: box.left + panRef.current.x + (p.x - NODE_W / 2) * s,
-          y: box.top + panRef.current.y + (p.y - NODE_H / 2) * s,
-          w: NODE_W * s,
-          h: NODE_H * s,
-        },
+        rect: screenNodeRect(
+          p.x,
+          p.y,
+          depth,
+          { x: panRef.current.x, y: panRef.current.y, k: scaleRef.current || 1 },
+          { left: box.left, top: box.top },
+        ),
       };
     });
   }, [active, useSvgRenderer]);

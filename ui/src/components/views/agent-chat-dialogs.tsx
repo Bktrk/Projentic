@@ -21,6 +21,7 @@ import { SESSION_START, dropToJob } from "@/lib/agent-job";
 import { effectiveMode } from "@/lib/agent-mode";
 import { useSendAs } from "@/lib/agent-send-mode";
 import { useBotDrag } from "@/lib/bot-drag-store";
+import { useChecklistPrep } from "@/lib/checklist-prep";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
@@ -278,6 +279,7 @@ export function BotDropDialog() {
     if (!bot || !task) return;
     select(bot.id);
     useStore.getState().selectTasks([task.id]);
+    useChecklistPrep.getState().requestRefill();
     close();
   };
 
