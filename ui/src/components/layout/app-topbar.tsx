@@ -11,12 +11,15 @@ export function AppTopbar({
   contextName,
   children,
   overlay = false,
+  actionsOffsetPx = 0,
 }: {
   title?: string | null;
   contextName?: string | null;
   children?: ReactNode;
   /** Float over the view with no bar chrome and no reserved height. */
   overlay?: boolean;
+  /** Shift the trailing buttons left by this many pixels (e.g. an open right rail). */
+  actionsOffsetPx?: number;
 }) {
   const setSidebarOpen = useStore((s) => s.setSidebarOpen);
 
@@ -63,7 +66,13 @@ export function AppTopbar({
         ) : null}
       </div>
       {children ? (
-        <div className={cn("flex items-center gap-2", overlay && "pointer-events-auto")}>
+        <div
+          className={cn(
+            "flex items-center gap-2",
+            overlay && "pointer-events-auto transition-[margin-right] duration-[280ms] ease-out",
+          )}
+          style={overlay ? { marginRight: actionsOffsetPx } : undefined}
+        >
           {children}
         </div>
       ) : null}

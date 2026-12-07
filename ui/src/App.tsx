@@ -6,7 +6,7 @@ import { EmptyProjectsState } from "@/components/layout/project-switcher";
 import { TaskList } from "@/components/tasks/task-list";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { BottomSheet } from "@/components/ui/sheet";
-import { BotsBottomDock, BotsDock } from "@/components/views/agent-bots-dock";
+import { BotsDock } from "@/components/views/agent-bots-dock";
 import { ResizableRails } from "@/components/ui/resizable-rails";
 import { applyThemeColors, isThemeStreaming } from "@/lib/color";
 import { registerLocalServiceWorker, readTextFile } from "@/lib/local-files";
@@ -337,10 +337,10 @@ export function App() {
               onWidthRem: (rem) => updateSettings({ sidebarWidth: rem }),
               children: <Sidebar />,
             }}
+            overlay={<Topbar railOpen={showDetail} />}
             main={
-              <div className="relative isolate flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-                <Topbar />
-                <div className="relative z-0 flex min-h-0 flex-1 overflow-hidden">
+              <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                <div className="flex min-h-0 flex-1 overflow-hidden">
                   <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
                     {noProjects && view !== "settings" ? (
                       <div className="flex min-h-0 flex-1 flex-col overflow-hidden pt-[var(--top-overlay-h)]">
@@ -385,7 +385,6 @@ export function App() {
                     </BottomSheet>
                   )}
                 </div>
-                <BotsBottomDock />
               </div>
             }
             right={{

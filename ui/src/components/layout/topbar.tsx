@@ -1,3 +1,4 @@
+import { useLayoutEffect, useState } from "react";
 import { Bot, Plus } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { useActiveProject, useProjectGroups } from "@/lib/selectors";
@@ -5,7 +6,33 @@ import { Button } from "@/components/ui/button";
 import { AppTopbar } from "@/components/layout/app-topbar";
 import { AgentConnectionLabel } from "@/components/layout/agent-connection-label";
 import { isBotsOpen, useBotsDock } from "@/lib/bots-dock";
-export function Topbar() {
+import { topbarActionsOffsetPx } from "@/lib/topbar-offset";
+
+function useRailActionsOffsetPx(open: boolean): number {
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const measure = () => {
+      const md = window.matchMedia("(min-width: 768px)").matches;
+      const el = document.querySelector("[data-side-panel]");
+      setWidth(md && el ? el.getBoundingClientRect().width : 0);
+    };
+    measure();
+    const el = document.querySelector("[data-side-panel]");
+    const ro = el ? new ResizeObserver(measure) : null;
+    if (el) ro?.observe(el);
+    const mq = window.matchMedia("(min-width: 768px)");
+    mq.addEventListener("change", measure);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro?.disconnect();
+      mq.removeEventListener("change", measure);
+      window.removeEventListener("resize", measure);
+    };
+  }, [open]);
+  return topbarActionsOffsetPx(open, width);
+}
+
+export function Topbar({ railOpen = false }: { railOpen?: boolean }) {
   const view = useStore((s) => s.activeView);
   const project = useActiveProject();
   const projectId = useStore((s) => s.activeProjectId);
@@ -15,16 +42,15 @@ export function Topbar() {
   const groups = useProjectGroups(projectId);
   const botsOpen = useBotsDock(isBotsOpen);
   const toggleBots = useBotsDock((s) => s.toggle);
-  const botsPopup = useBotsDock((s) => s.placement === "popup");
+  const actionsOffsetPx = useRailActionsOffsetPx(railOpen);
 
   return (
-    <AppTopbar overlay title={project?.name}>
+    <AppTopbar overlay title={project?.name} actionsOffsetPx={actionsOffsetPx}>
       <AgentConnectionLabel />
       {view !== "agent-jobs" && (
         <Button
           variant={botsOpen ? "secondary" : "ghost"}
           size="icon-sm"
-          className={botsPopup ? undefined : "hidden md:inline-flex"}
           onClick={toggleBots}
           aria-pressed={botsOpen}
           aria-label="Bots panel"

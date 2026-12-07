@@ -344,7 +344,7 @@ export function JobControls({ bot }: { bot: AgentConnectionInfo }) {
         }),
       });
       note(true, `Job ${jobId} sent to ${bot.name}.`);
-      if (useBotsDock.getState().placement === "popup") useBotsDock.getState().closePopup();
+      useBotsDock.getState().closePopup();
     } catch (e) {
       note(false, errorText(e));
     } finally {
@@ -378,12 +378,9 @@ export function JobControls({ bot }: { bot: AgentConnectionInfo }) {
 
 /** Docked bots panel: bot picker, send job, latest message (opens the chat), checklist creator. */
 export function BotsPanel({
-  layout = "stack",
   onClose,
   onHeaderPointerDown,
 }: {
-  /** Bottom dock: list + Send job on the left, latest message and checklist on the right. */
-  layout?: "stack" | "split";
   onClose?: () => void;
   onHeaderPointerDown?: (e: React.PointerEvent<HTMLDivElement>) => void;
 } = {}) {
@@ -436,17 +433,10 @@ export function BotsPanel({
   return (
     <>
       {header}
-      {layout === "split" ? (
-        <div className="flex min-h-0 min-w-0 flex-1">
-          <DetailPanelBody className="w-[var(--side-panel-rail,22rem)] shrink-0 space-y-3">{jobs}</DetailPanelBody>
-          <DetailPanelBody className="space-y-3 border-l border-border">{afterJob}</DetailPanelBody>
-        </div>
-      ) : (
-        <DetailPanelBody className="space-y-3">
-          {jobs}
-          {afterJob}
-        </DetailPanelBody>
-      )}
+      <DetailPanelBody className="space-y-3">
+        {jobs}
+        {afterJob}
+      </DetailPanelBody>
       <ChatDialog bot={selected} open={chatOpen} onOpenChange={setChatOpen} />
       <ConnectBotDialog open={connectOpen} onOpenChange={setConnectOpen} defaultName="" />
     </>

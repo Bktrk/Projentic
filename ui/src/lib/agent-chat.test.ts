@@ -13,7 +13,6 @@ import {
   type TabContext,
 } from "./agent-chat";
 import type { ChatEntry } from "./agent-connection";
-import { parseStoredOpen } from "./bots-dock";
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -85,12 +84,6 @@ assert(isTypingTarget(el("DIV", { isContentEditable: true })), "contenteditable 
 assert(isTypingTarget(el("DIV", { closest: () => ({}) })), "code editor is typing");
 assert(!isTypingTarget(el("BUTTON")), "button is not typing");
 assert(!isTypingTarget(null), "no target is not typing");
-
-// dock open state: only "1" is open
-assert(parseStoredOpen("1"), "stored 1 is open");
-assert(!parseStoredOpen("0"), "stored 0 is closed");
-assert(!parseStoredOpen(null), "nothing stored is closed");
-assert(!parseStoredOpen("true"), "junk is closed");
 
 // relative time
 const now = Date.parse("2026-12-07T02:00:00Z");
