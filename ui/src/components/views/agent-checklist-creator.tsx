@@ -3,15 +3,15 @@ import { ChevronDown, ChevronUp, ListChecks, X } from "lucide-react";
 import { Button, IconButton } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
-import { isChecklistPickEligible } from "@/lib/checklists";
+import { walkBackFromGoal } from "@/lib/checklists";
 import { useLayerTasks } from "@/lib/selectors";
 import { useStore } from "@/lib/store";
 import type { Task } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 /**
- * Mini checklist creator. Steps come from the shared selection (same eligibility
- * rule as the Create checklist dialog) and Create uses the same store action.
+ * Mini checklist creator. Steps are the existing backward walk (`walkBackFromGoal`, as in the
+ * Checklists view) from each selected task; Create uses the same store action as the dialog.
  */
 export function AgentChecklistCreator() {
   const tasks = useLayerTasks();
@@ -19,24 +19,31 @@ export function AgentChecklistCreator() {
   const projectId = useStore((s) => s.activeProjectId);
   const createCustomChecklist = useStore((s) => s.createCustomChecklist);
 
-  const { eligible, skipped } = useMemo(() => {
+  const { chain, walked } = useMemo(() => {
     const byId = new Map(tasks.map((t) => [t.id, t]));
     const picked = selectedTaskIds.map((id) => byId.get(id)).filter((t): t is Task => !!t);
-    const ok = picked.filter((t) => isChecklistPickEligible(t, tasks));
-    return { eligible: ok, skipped: picked.length - ok.length };
+    const seen = new Set<string>();
+    const out: Task[] = [];
+    for (const goal of picked)
+      for (const t of walkBackFromGoal(goal, tasks)) {
+        if (seen.has(t.id)) continue;
+        seen.add(t.id);
+        out.push(t);
+      }
+    return { chain: out, walked: picked };
   }, [tasks, selectedTaskIds]);
 
-  const eligibleKey = eligible.map((t) => t.id).join(",");
+  const chainKey = chain.map((t) => t.id).join(",");
   const [ids, setIds] = useState<string[]>([]);
   const [name, setName] = useState("Checklist");
   const [nameTouched, setNameTouched] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
-    setIds(eligibleKey ? eligibleKey.split(",") : []);
-    if (!nameTouched) setName(eligible[0]?.name ?? "Checklist");
+    setIds(chainKey ? chainKey.split(",") : []);
+    if (!nameTouched) setName(walked[0]?.name ?? "Checklist");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [eligibleKey]);
+  }, [chainKey]);
 
   const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
   const steps = ids.map((id) => byId.get(id)).filter((t): t is Task => !!t);
@@ -69,9 +76,7 @@ export function AgentChecklistCreator() {
       </div>
       {steps.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          {skipped > 0
-            ? "Selected tasks are locked or not chain roots. Pick unlocked ones."
-            : "Select tasks in the graph or board."}
+          Select tasks in the graph or board.
         </p>
       ) : (
         <>
@@ -117,11 +122,6 @@ export function AgentChecklistCreator() {
               </li>
             ))}
           </ol>
-          {skipped > 0 ? (
-            <p className="text-[11px] text-muted-foreground">
-              {skipped} selected task{skipped > 1 ? "s" : ""} skipped (locked or not a chain root).
-            </p>
-          ) : null}
         </>
       )}
       <Button type="button" size="sm" className="w-full" disabled={!canCreate} onClick={create}>
