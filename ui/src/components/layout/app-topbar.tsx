@@ -25,7 +25,7 @@ export function AppTopbar({
       className={cn(
         "flex items-center gap-2 px-3 py-[var(--header-pad-y)] sm:px-4",
         overlay
-          ? "pointer-events-none absolute inset-x-0 top-0 z-30"
+          ? "pointer-events-none absolute inset-x-0 top-0 z-40"
           : "shrink-0 border-b border-border bg-elevated/90 shadow-[var(--app-shadow-panel)]",
       )}
     >

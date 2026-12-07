@@ -304,9 +304,8 @@ export function App() {
     id === view || seen.has(id) ? (
       <div
         className={cn(
-          "min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+          "min-h-0 min-w-0 flex-1 flex-col overflow-hidden pt-[var(--top-overlay-h)]",
           view === id ? "flex" : "hidden",
-          id !== "graph" && "pt-[var(--top-overlay-h)]",
         )}
       >
         {node}
@@ -339,9 +338,9 @@ export function App() {
               children: <Sidebar />,
             }}
             main={
-              <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              <div className="relative isolate flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                 <Topbar />
-                <div className="flex min-h-0 flex-1 overflow-hidden">
+                <div className="relative z-0 flex min-h-0 flex-1 overflow-hidden">
                   <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
                     {noProjects && view !== "settings" ? (
                       <div className="flex min-h-0 flex-1 flex-col overflow-hidden pt-[var(--top-overlay-h)]">
