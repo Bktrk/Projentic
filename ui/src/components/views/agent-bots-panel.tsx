@@ -1,22 +1,26 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronDown, Plus, SendHorizontal, X } from "lucide-react";
+import { Check, ChevronDown, Loader2, Plus, SendHorizontal, X } from "lucide-react";
 import { Button, IconButton } from "@/components/ui/button";
 import { DetailPanelBody, DetailPanelHeader } from "@/components/ui/detail-panel";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { deriveBotStatus, latestBotEntry, relativeTime, type BotStatus } from "@/lib/agent-chat";
 import {
+  agentSendJob,
   errorText,
   useAgentConnection,
   useSelectedBot,
   type AgentConnectionInfo,
   type ChatEntry,
 } from "@/lib/agent-connection";
+import { buildJobInstruction, newJobId, pickSessionChecklist } from "@/lib/agent-job";
+import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { ChatDialog, SendMessageDialog } from "./agent-chat-dialogs";
 import { ConnectBotForm } from "./connect-bot-form";
 
 const NO_ENTRIES: ChatEntry[] = [];
+/** Checklists created after the page loaded count as "this session". */
+const SESSION_START = new Date(performance.timeOrigin).toISOString();
 
 const STATUS_STYLE: Record<BotStatus, { dot: string; text: string }> = {
   idle: { dot: "bg-muted-foreground/50", text: "text-muted-foreground" },
@@ -248,6 +252,50 @@ export function AgentBotsPanel({ sendOpen, setSendOpen }: BotsPanelDialogs) {
   const selected = useSelectedBot();
   const [chatOpen, setChatOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [jobNote, setJobNote] = useState<{ botId: string; ok: boolean; text: string } | null>(null);
+  const selectedTaskIds = useStore((s) => s.selectedTaskIds);
+  const customChecklists = useStore((s) => s.customChecklists);
+  const activeProjectId = useStore((s) => s.activeProjectId);
+  const checklist = pickSessionChecklist(
+    customChecklists ?? [],
+    activeProjectId ?? "",
+    selectedTaskIds,
+    SESSION_START,
+  );
+  const canSend = !!selected && (selectedTaskIds.length > 0 || !!checklist);
+
+  const sendJob = async () => {
+    if (!selected || sending) return;
+    const note = (ok: boolean, text: string) => setJobNote({ botId: selected.id, ok, text });
+    const { tasks: all, projects } = useStore.getState();
+    const project = projects.find((p) => p.id === activeProjectId);
+    if (!project?.sourcePath) return note(false, "This project has no md file yet, so there is nothing for the bot to read.");
+    const byId = new Map(all.map((t) => [t.id, t]));
+    const picked = selectedTaskIds.map((id) => byId.get(id)).filter((t) => !!t);
+    if (picked.some((t) => t.projectId !== project.id))
+      return note(false, "The selection spans more than one project. Select tasks from the active project.");
+    const items = checklist ? checklist.taskIds.map((id) => byId.get(id)).filter((t) => !!t) : [];
+    const jobId = newJobId();
+    setSending(true);
+    try {
+      await agentSendJob({
+        id: selected.id,
+        jobId,
+        project: project.sourcePath,
+        instruction: buildJobInstruction({
+          mdPath: project.sourcePath,
+          tasks: picked,
+          checklist: checklist ? { id: checklist.id, name: checklist.name, items } : null,
+        }),
+      });
+      note(true, `Job ${jobId} sent to ${selected.name}.`);
+    } catch (e) {
+      note(false, errorText(e));
+    } finally {
+      setSending(false);
+    }
+  };
 
   if (!selected) return null;
 
@@ -261,21 +309,22 @@ export function AgentBotsPanel({ sendOpen, setSendOpen }: BotsPanelDialogs) {
             <SendHorizontal className="h-4 w-4" />
             Send msg
           </Button>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="outline"
-                aria-disabled
-                className="flex-1 cursor-not-allowed opacity-50 active:scale-100"
-                onClick={(e) => e.preventDefault()}
-              >
-                Send job
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Coming soon</TooltipContent>
-          </Tooltip>
+          <Button
+            type="button"
+            variant="outline"
+            className="flex-1"
+            disabled={!canSend || sending}
+            onClick={() => void sendJob()}
+          >
+            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+            Send job
+          </Button>
         </div>
+        {jobNote && jobNote.botId === selected.id ? (
+          <p role={jobNote.ok ? "status" : "alert"} className={cn("text-xs", jobNote.ok ? "text-emerald-500" : "text-destructive")}>
+            {jobNote.text}
+          </p>
+        ) : null}
         <LatestMessage bot={selected} onOpen={() => setChatOpen(true)} />
       </DetailPanelBody>
       <SendMessageDialog bot={selected} open={sendOpen} onOpenChange={setSendOpen} />

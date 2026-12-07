@@ -5,10 +5,13 @@ import { isTypingTarget, shouldOpenSendOnTab } from "@/lib/agent-chat";
 import { startAgentLiveUpdates, useAgentConnection, useSelectedBot } from "@/lib/agent-connection";
 import { graphEaseDt, graphEaseK } from "@/lib/graph-ease";
 import { AgentBotsPanel } from "./agent-bots-panel";
+import { GraphView } from "./graph-view";
+import { KanbanView } from "./kanban-view";
 import { ConnectAgentPanel } from "./connect-bot-form";
 
 const TOOLBAR_HEIGHT_KEY = "projentic.agentJobs.toolbarHeight";
 const TOOLBAR_MAX_FRACTION = 0.5;
+const TOOLBAR_DEFAULT_FRACTION = 0.35;
 const TOOLBAR_EASE_TAU = 0.05;
 const TOOLBAR_SETTLE_PX = 0.4;
 
@@ -67,7 +70,7 @@ function ResizableToolbar() {
     } catch {
       /* storage unavailable */
     }
-    s.current = s.target = clamp(saved || limits().min);
+    s.current = s.target = clamp(saved || window.innerHeight * TOOLBAR_DEFAULT_FRACTION);
     if (bar.current) bar.current.style.height = `${s.current}px`;
     const onResize = () => {
       s.target = clamp(s.target);
@@ -112,6 +115,9 @@ function ResizableToolbar() {
         aria-hidden
         className="pointer-events-none invisible absolute left-0 top-0 h-[calc(2rem+2*var(--header-pad-y))] w-0"
       />
+      <div className="flex h-full min-h-0 flex-col overflow-hidden">
+        <KanbanView />
+      </div>
       <div
         role="separator"
         aria-orientation="horizontal"
@@ -176,7 +182,9 @@ export function AgentJobsView() {
   return (
     <div className="flex min-h-0 flex-1">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="min-h-0 flex-1" />
+        <div className="flex min-h-0 flex-1 flex-col">
+          <GraphView active={active} />
+        </div>
         <ResizableToolbar />
       </div>
       <DetailPanel>
