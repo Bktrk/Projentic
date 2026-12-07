@@ -14,7 +14,7 @@ import {
   type ChatEntry,
 } from "@/lib/agent-connection";
 import { buildJobInstruction, newJobId, pickSessionChecklist } from "@/lib/agent-job";
-import { effectiveMode, type SendAs } from "@/lib/agent-mode";
+import { sendAsLine, type SendAs } from "@/lib/agent-mode";
 import { currentSendContext, useSendAs } from "@/lib/agent-send-mode";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -255,7 +255,7 @@ function ModeControls() {
   return (
     <div className="space-y-1.5">
       <Segmented<SendAs> label="Send as" value={sendAs} options={SEND_AS} onChange={setSendAs} />
-      <p className="text-[10px] text-muted-foreground">Sends go out as {effectiveMode(projectMode, sendAs)}.</p>
+      <p className="text-[10px] text-muted-foreground">{sendAsLine(projectMode, sendAs)}</p>
     </div>
   );
 }
