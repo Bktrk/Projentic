@@ -48,6 +48,9 @@ const NotesView = lazy(() =>
 const GalleryView = lazy(() =>
   import("@/components/views/gallery-view").then((m) => ({ default: m.GalleryView })),
 );
+const AgentJobsView = lazy(() =>
+  import("@/components/views/agent-jobs-view").then((m) => ({ default: m.AgentJobsView })),
+);
 const SettingsView = lazy(() =>
   import("@/components/views/settings-view").then((m) => ({ default: m.SettingsView })),
 );
@@ -309,6 +312,7 @@ export function App() {
     view !== "notes" &&
     view !== "settings" &&
     view !== "gallery" &&
+    view !== "agent-jobs" &&
     view !== "checklists" &&
     ((view !== "calendar" && view !== "deps") || calendarDetailOpen);
 
@@ -351,6 +355,7 @@ export function App() {
                         {pane("calendar", <LazyPane><CalendarView /></LazyPane>)}
                         {pane("notes", <LazyPane><NotesView /></LazyPane>)}
                         {pane("gallery", <LazyPane><GalleryView /></LazyPane>)}
+                        {pane("agent-jobs", <LazyPane><AgentJobsView /></LazyPane>)}
                         {pane("settings", <LazyPane><SettingsView /></LazyPane>)}
                       </>
                     )}

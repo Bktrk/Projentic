@@ -1,4 +1,5 @@
 import {
+  Bot,
   Download,
   Link2,
   CalendarDays,
@@ -32,6 +33,7 @@ const NAV: { id: ViewType; label: string; icon: React.ElementType }[] = [
   { id: "calendar", label: "Calendar", icon: CalendarDays },
   { id: "notes", label: "Notes", icon: NotebookPen },
   { id: "gallery", label: "Gallery", icon: ImageIcon },
+  { id: "agent-jobs", label: "Agent jobs", icon: Bot },
   { id: "settings", label: "Settings", icon: Settings },
 ];
 

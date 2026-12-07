@@ -3,6 +3,7 @@ import { useStore } from "@/lib/store";
 import { useActiveProject, useProjectGroups } from "@/lib/selectors";
 import { Button } from "@/components/ui/button";
 import { AppTopbar } from "@/components/layout/app-topbar";
+import { AgentConnectionLabel } from "@/components/layout/agent-connection-label";
 import type { ViewType } from "@/lib/types";
 
 const TITLES: Record<ViewType, string> = {
@@ -14,6 +15,7 @@ const TITLES: Record<ViewType, string> = {
   calendar: "Calendar",
   notes: "Notes",
   gallery: "Gallery",
+  "agent-jobs": "Agent jobs",
   settings: "Settings",
 };
 
@@ -28,6 +30,7 @@ export function Topbar() {
 
   return (
     <AppTopbar title={TITLES[view] ?? "Outline"} contextName={project?.name}>
+      <AgentConnectionLabel />
       {projectId && view === "notes" && (
         <Button size="sm" onClick={() => createNote(projectId)}>
           <Plus className="h-3.5 w-3.5" />

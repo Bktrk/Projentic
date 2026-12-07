@@ -19,6 +19,7 @@ export type ViewType =
   | "calendar"
   | "notes"
   | "gallery"
+  | "agent-jobs"
   | "settings";
 
 export type StoriesView = "timeline" | "indexes" | "settings";
@@ -84,6 +85,7 @@ export const DEFAULT_NAV_ORDER: ViewType[] = [
   "calendar",
   "notes",
   "gallery",
+  "agent-jobs",
   "settings",
 ];
 

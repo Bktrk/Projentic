@@ -239,6 +239,7 @@ export function SettingsView() {
                   calendar: "Calendar",
                   notes: "Notes",
                   gallery: "Gallery",
+                  "agent-jobs": "Agent jobs",
                   settings: "Settings",
                 };
                 return (
