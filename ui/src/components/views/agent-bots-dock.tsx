@@ -25,6 +25,18 @@ const RESIZE_EASE_TAU = 0.05;
 const RESIZE_SETTLE_PX = 0.4;
 const POPUP_HEIGHT = "min(80vh, 40rem)";
 
+/** Pixels to keep the floating popup below the overlay buttons. */
+function overlayTopPad(): number {
+  if (typeof window === "undefined") return 8;
+  const raw = getComputedStyle(document.documentElement).getPropertyValue("--top-overlay-h").trim();
+  const n = parseFloat(raw);
+  if (!Number.isFinite(n) || n <= 0) return 8;
+  const fs = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const px = raw.endsWith("rem") ? n * fs : n;
+  return Math.max(8, Math.round(px));
+}
+
+
 /** Is the panel showing here? The full-page bots view replaces it in every placement. */
 function useBotsShown(placement: "popup" | "bottom" | "right") {
   const fullView = useStore((s) => s.activeView === "agent-jobs");
@@ -150,7 +162,13 @@ function BotsPopupWindow() {
   };
 
   const clamped = (x: number, y: number) =>
-    clampPopupPos({ x, y }, { w: run.current.w, h: run.current.h }, { w: window.innerWidth, h: window.innerHeight });
+    clampPopupPos(
+      { x, y },
+      { w: run.current.w, h: run.current.h },
+      { w: window.innerWidth, h: window.innerHeight },
+      8,
+      overlayTopPad(),
+    );
 
   const tick = (now: number) => {
     const s = run.current;
@@ -182,6 +200,7 @@ function BotsPopupWindow() {
     const pos = loadPopupPos(
       { w: run.current.w, h: run.current.h },
       { w: window.innerWidth, h: window.innerHeight },
+      overlayTopPad(),
     );
     run.current.x = run.current.tx = pos.x;
     run.current.y = run.current.ty = pos.y;

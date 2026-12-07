@@ -5,21 +5,6 @@ import { Button } from "@/components/ui/button";
 import { AppTopbar } from "@/components/layout/app-topbar";
 import { AgentConnectionLabel } from "@/components/layout/agent-connection-label";
 import { isBotsOpen, useBotsDock } from "@/lib/bots-dock";
-import type { ViewType } from "@/lib/types";
-
-const TITLES: Record<ViewType, string> = {
-  list: "Outline",
-  kanban: "Board",
-  graph: "Graph",
-  deps: "Relationships",
-  checklists: "Checklists",
-  calendar: "Calendar",
-  notes: "Notes",
-  gallery: "Gallery",
-  "agent-jobs": "Agent jobs",
-  settings: "Settings",
-};
-
 export function Topbar() {
   const view = useStore((s) => s.activeView);
   const project = useActiveProject();
@@ -33,7 +18,7 @@ export function Topbar() {
   const botsPopup = useBotsDock((s) => s.placement === "popup");
 
   return (
-    <AppTopbar title={TITLES[view] ?? "Outline"} contextName={project?.name}>
+    <AppTopbar overlay title={project?.name}>
       <AgentConnectionLabel />
       {view !== "agent-jobs" && (
         <Button

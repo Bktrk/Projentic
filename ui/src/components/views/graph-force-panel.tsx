@@ -128,7 +128,7 @@ export const GraphForcePanel = memo(function GraphForcePanel({
   return (
     <GraphFloatingPanel
       title="Forces"
-      initialPos={{ left: 12, top: 12 }}
+      initialPos={{ left: 12, top: 56 }}
       headerRight={
         <Button
           size="sm"

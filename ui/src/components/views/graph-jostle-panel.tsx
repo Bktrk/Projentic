@@ -77,7 +77,7 @@ export const GraphJostlePanel = memo(function GraphJostlePanel({
   return (
     <GraphFloatingPanel
       title="Jostle"
-      initialPos={{ left: 210, top: 12 }}
+      initialPos={{ left: 210, top: 56 }}
       headerRight={
         <Button
           size="sm"

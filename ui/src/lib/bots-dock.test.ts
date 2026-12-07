@@ -68,4 +68,7 @@ assert(parseStoredPopupPos('{"x":120,"y":60}', size, view).x === 120, "stored po
 assert(parseStoredPopupPos('{"x":9000,"y":60}', size, view).x === 1000 - 200 - POPUP_PAD, "stored pos is clamped to this window");
 assert(parseStoredPopupPos('{"x":"1","y":2}', size, view).x === mid.x, "non-numeric stored pos uses the default");
 
+assert(clampPopupPos({ x: 100, y: 0 }, size, view, POPUP_PAD, 48).y === 48, "padTop keeps the window below the top overlay");
+assert(clampPopupPos({ x: 100, y: 80 }, size, view, POPUP_PAD, 48).y === 80, "pos already below padTop is kept");
+
 console.log("bots-dock tests passed");

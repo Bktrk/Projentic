@@ -48,21 +48,28 @@ export function clampPopupPos(
   size: { w: number; h: number },
   viewport: { w: number; h: number },
   pad = POPUP_PAD,
+  padTop = pad,
 ): PopupPos {
   const maxX = Math.max(pad, viewport.w - size.w - pad);
-  const maxY = Math.max(pad, viewport.h - size.h - pad);
+  const maxY = Math.max(padTop, viewport.h - size.h - pad);
   return {
     x: Math.round(Math.max(pad, Math.min(maxX, pos.x))),
-    y: Math.round(Math.max(pad, Math.min(maxY, pos.y))),
+    y: Math.round(Math.max(padTop, Math.min(maxY, pos.y))),
   };
 }
 
 /** Centered, then clamped. Used when nothing is stored yet. */
-export function defaultPopupPos(size: { w: number; h: number }, viewport: { w: number; h: number }): PopupPos {
+export function defaultPopupPos(
+  size: { w: number; h: number },
+  viewport: { w: number; h: number },
+  padTop = POPUP_PAD,
+): PopupPos {
   return clampPopupPos(
     { x: (viewport.w - size.w) / 2, y: (viewport.h - size.h) / 2 },
     size,
     viewport,
+    POPUP_PAD,
+    padTop,
   );
 }
 
@@ -71,21 +78,26 @@ export function parseStoredPopupPos(
   raw: string | null,
   size: { w: number; h: number },
   viewport: { w: number; h: number },
+  padTop = POPUP_PAD,
 ): PopupPos {
-  if (!raw) return defaultPopupPos(size, viewport);
+  if (!raw) return defaultPopupPos(size, viewport, padTop);
   try {
     const v = JSON.parse(raw) as { x?: unknown; y?: unknown };
     const x = typeof v?.x === "number" && Number.isFinite(v.x) ? v.x : NaN;
     const y = typeof v?.y === "number" && Number.isFinite(v.y) ? v.y : NaN;
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return defaultPopupPos(size, viewport);
-    return clampPopupPos({ x, y }, size, viewport);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return defaultPopupPos(size, viewport, padTop);
+    return clampPopupPos({ x, y }, size, viewport, POPUP_PAD, padTop);
   } catch {
-    return defaultPopupPos(size, viewport);
+    return defaultPopupPos(size, viewport, padTop);
   }
 }
 
-export function loadPopupPos(size: { w: number; h: number }, viewport: { w: number; h: number }): PopupPos {
-  return parseStoredPopupPos(read(POPUP_POS_KEY), size, viewport);
+export function loadPopupPos(
+  size: { w: number; h: number },
+  viewport: { w: number; h: number },
+  padTop = POPUP_PAD,
+): PopupPos {
+  return parseStoredPopupPos(read(POPUP_POS_KEY), size, viewport, padTop);
 }
 
 export function savePopupPos(pos: PopupPos) {

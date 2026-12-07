@@ -55,6 +55,7 @@
   --text-view: 0.875rem;
   --text-panel: 0.75rem;
   --header-pad-y: 0.5rem;
+  --top-overlay-h: 3rem;
   --app-shadow-panel: 0 1px 2px rgb(0 0 0 / 6%);
   --app-shadow-sheet: var(--app-shadow-panel);
   --app-elevated-highlight: transparent;
@@ -65,6 +66,7 @@
   --text-view: 1.125rem;
   --text-panel: 0.8125rem;
   --header-pad-y: 0.75rem;
+  --top-overlay-h: 3.5rem;
   --app-elevated-highlight: inset 0 1px 0 rgb(255 255 255 / 6%);
   --app-shadow-panel: var(--app-elevated-highlight), 0 1px 0 rgb(0 0 0 / 4%),
     0 8px 24px rgb(0 0 0 / 6%);

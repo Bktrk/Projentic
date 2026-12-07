@@ -32,7 +32,7 @@ type Props = {
 export function GraphFloatingPanel({
   title,
   headerRight,
-  initialPos = { left: 12, top: 12 },
+  initialPos = { left: 12, top: 56 },
   className,
   bodyClassName,
   children,
@@ -49,15 +49,16 @@ export function GraphFloatingPanel({
   const clampPos = useCallback((left: number, top: number) => {
     const el = rootRef.current;
     const parent = el?.offsetParent as HTMLElement | null;
-    if (!el || !parent) {
-      return { left: Math.max(4, left), top: Math.max(4, top) };
-    }
     const pad = 4;
+    const padTop = 56;
+    if (!el || !parent) {
+      return { left: Math.max(pad, left), top: Math.max(padTop, top) };
+    }
     const maxLeft = Math.max(pad, parent.clientWidth - el.offsetWidth - pad);
-    const maxTop = Math.max(pad, parent.clientHeight - el.offsetHeight - pad);
+    const maxTop = Math.max(padTop, parent.clientHeight - el.offsetHeight - pad);
     return {
       left: clamp(left, pad, maxLeft),
-      top: clamp(top, pad, maxTop),
+      top: clamp(top, padTop, maxTop),
     };
   }, []);
 
