@@ -15,6 +15,7 @@ import {
 import { buildJobInstruction, newJobId, pickSessionChecklist } from "@/lib/agent-job";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { AgentChecklistCreator } from "./agent-checklist-creator";
 import { ChatDialog, SendMessageDialog } from "./agent-chat-dialogs";
 import { ConnectBotForm } from "./connect-bot-form";
 
@@ -326,6 +327,7 @@ export function AgentBotsPanel({ sendOpen, setSendOpen }: BotsPanelDialogs) {
           </p>
         ) : null}
         <LatestMessage bot={selected} onOpen={() => setChatOpen(true)} />
+        <AgentChecklistCreator />
       </DetailPanelBody>
       <SendMessageDialog bot={selected} open={sendOpen} onOpenChange={setSendOpen} />
       <ChatDialog bot={selected} open={chatOpen} onOpenChange={setChatOpen} />
