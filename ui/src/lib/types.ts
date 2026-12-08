@@ -11,6 +11,7 @@ import {
 
 export type TaskStatus = "active" | "completed";
 export type ViewType =
+  | "test"
   | "list"
   | "kanban"
   | "graph"
@@ -77,6 +78,7 @@ export const GROUP_COLORS = [
 ];
 
 export const DEFAULT_NAV_ORDER: ViewType[] = [
+  "test",
   "list",
   "kanban",
   "graph",
@@ -634,7 +636,7 @@ export interface AppData {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  theme: "dark",
+  theme: "light",
   accent: "slate",
   customAccent: null,
   tintStrength: 28,

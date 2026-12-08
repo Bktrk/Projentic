@@ -10,6 +10,7 @@ import {
   Layers,
   LayoutGrid,
   ListChecks,
+  PanelsTopLeft,
   NotebookPen,
   Settings,
 } from "lucide-react";
@@ -34,6 +35,7 @@ import { mergeNavOrder } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const NAV: { id: ViewType; label: string; icon: React.ElementType }[] = [
+  { id: "test", label: "Test", icon: PanelsTopLeft },
   { id: "list", label: "Outline", icon: CheckSquare },
   { id: "kanban", label: "Board", icon: LayoutGrid },
   { id: "graph", label: "Graph", icon: GitBranch },

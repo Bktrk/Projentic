@@ -182,7 +182,7 @@ function TreeRow({
       >
         {Icon ? <Icon className="h-4 w-4 shrink-0 opacity-80" /> : null}
         {color ? <ColorDot color={color} className="h-2.5 w-2.5" /> : null}
-        <MiddleTruncate>{label}</MiddleTruncate>
+        <MiddleTruncate className="min-w-0 flex-1">{label}</MiddleTruncate>
       </button>
       {expandable ? (
         <button
