@@ -200,6 +200,7 @@ html[data-studio] #root {
 html[data-studio] h1,
 html[data-studio] h2,
 html[data-studio] h3,
+html[data-studio] .note-title,
 html[data-studio] .cm-md-h1,
 html[data-studio] .cm-md-h2,
 html[data-studio] .cm-md-h3 {

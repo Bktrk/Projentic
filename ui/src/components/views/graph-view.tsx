@@ -555,6 +555,21 @@ const PIN_UNLOCK_TITLE = "Unlock — let forces move this node";
 const GLASS_CARD_FILL =
   "color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent)";
 
+/** Paper cards stay opaque. Mixing with transparent black turns cream into gray. */
+const PAPER_CARD = "#F4F2ED";
+const PAPER_REGION = "#E7E1D4";
+const PAPER_RULE = "#D2CFC6";
+const PAPER_INK = "#1F2420";
+const PAPER_EDGE = "#8A6840";
+
+function graphCardFill(paper: boolean): string {
+  return paper ? PAPER_CARD : GLASS_CARD_FILL;
+}
+
+function graphRegionFill(paper: boolean): string {
+  return paper ? PAPER_REGION : GLASS_CARD_FILL;
+}
+
 function readUseSvgRenderer(): boolean {
   if (typeof localStorage === "undefined") return false;
   try {
@@ -592,6 +607,8 @@ type SceneBuildInput = {
   layerProjects: { id: string; name: string }[];
   tintByProjectId: Map<string, string>;
   taskProjectMap: Map<string, string>;
+  /** Light studio sheet. Fills stay opaque so they don't gray out. */
+  paper: boolean;
 };
 
 function buildCanvasScene(input: SceneBuildInput): GraphScene {
@@ -619,15 +636,16 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
     const nodeOpacity = onFocusFloor
       ? 1
       : Math.min(faded ? 0.72 : 1, depthOp);
-    const fillCss = faded
-      ? n.projectTint
-        ? `color-mix(in oklab, ${n.projectTint} 12%, ${GLASS_CARD_FILL})`
-        : GLASS_CARD_FILL
-      : n.projectTint
-        ? `color-mix(in oklab, ${n.projectTint} 22%, ${GLASS_CARD_FILL})`
-        : GLASS_CARD_FILL;
-    const strokeCss =
-      nodeSel || input.findId === n.id
+    const cardFill = graphCardFill(input.paper);
+    const tintMix = input.paper ? (faded ? "8%" : "12%") : faded ? "12%" : "22%";
+    const fillCss = !input.paper && n.projectTint
+      ? `color-mix(in oklab, ${n.projectTint} ${tintMix}, ${cardFill})`
+      : cardFill;
+    const strokeCss = input.paper
+      ? nodeSel || input.findId === n.id
+        ? PAPER_EDGE
+        : PAPER_RULE
+      : nodeSel || input.findId === n.id
         ? "var(--app-accent)"
         : onFocusFloor
           ? "color-mix(in oklab, var(--app-accent) 40%, var(--app-border, #2a2e38))"
@@ -644,11 +662,15 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
           : onFocusFloor
             ? 1.4
             : 1.25;
-    const labelCss = faded
-      ? "color-mix(in oklab, var(--app-fg, #e8eaed) 52%, transparent)"
-      : done
-        ? "color-mix(in oklab, var(--app-fg, #e8eaed) 28%, transparent)"
-        : "var(--app-fg, #e8eaed)";
+    const labelCss = input.paper
+      ? done
+        ? "#8A8680"
+        : PAPER_INK
+      : faded
+        ? "color-mix(in oklab, var(--app-fg, #e8eaed) 52%, transparent)"
+        : done
+          ? "color-mix(in oklab, var(--app-fg, #e8eaed) 28%, transparent)"
+          : "var(--app-fg, #e8eaed)";
     nodes.push({
       id: n.id,
       kind: n.kind,
@@ -711,8 +733,12 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
     const baseColor =
       input.edgeStyle.groupColor && a.badgeColor
         ? a.badgeColor
-        : "var(--app-accent)";
-    const outShadeCss = `color-mix(in oklab, ${baseColor} 55%, white)`;
+        : input.paper
+          ? PAPER_EDGE
+          : "var(--app-accent)";
+    const outShadeCss = input.paper
+      ? baseColor
+      : `color-mix(in oklab, ${baseColor} 55%, white)`;
     const inShadeCss = baseColor;
     const fadeEnd = Math.max(0, Math.min(100, input.edgeStyle.fade));
     const baseW = 0.7 + (input.edgeStyle.width / 100) * 3.6;
@@ -722,8 +748,9 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
         : e.kind === "utilize"
           ? baseW * 0.85
           : baseW;
-    const otherStrokeCss =
-      "color-mix(in oklab, var(--app-accent) 28%, transparent)";
+    const otherStrokeCss = input.paper
+      ? "#C4B49A"
+      : "color-mix(in oklab, var(--app-accent) 28%, transparent)";
     const solidStrokeCss = input.hasSel
       ? leaving
         ? outShadeCss
@@ -792,14 +819,16 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
         tint: tint ?? null,
         name: project?.name ?? "Project",
         shape: input.groupPhysics ? "blob" : "rect",
-        fill: resolveColor(GLASS_CARD_FILL),
-        stroke: resolveColor(strokeCss),
-        strokeWidth: 1.5,
-        opacity: 0.85,
+        fill: resolveColor(graphRegionFill(input.paper)),
+        stroke: resolveColor(input.paper ? PAPER_RULE : strokeCss),
+        strokeWidth: input.paper ? 1 : 1.5,
+        opacity: input.paper ? 1 : 0.85,
         rx: 12,
         dotFill: resolveColor(tint ?? "var(--app-accent)"),
         labelFill: resolveColor(
-          "color-mix(in oklab, var(--app-fg, #e8eaed) 72%, transparent)",
+          input.paper
+            ? PAPER_INK
+            : "color-mix(in oklab, var(--app-fg, #e8eaed) 72%, transparent)",
         ),
         labelSize: 11,
         labelWeight: 600,
@@ -2691,6 +2720,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
       layerProjects,
       tintByProjectId,
       taskProjectMap,
+      paper: appearanceTheme === "light",
     });
   }, [
     useSvgRenderer,
@@ -4042,9 +4072,11 @@ export function GraphView({ active = true }: { active?: boolean }) {
               projectRegions.map((r) => {
                 const project = layerProjects.find((p) => p.id === r.projectId);
                 const tint = tintByProjectId.get(r.projectId);
-                const fill =
-                  "color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent)";
-                const stroke = tint ?? "var(--app-border, #2a2e38)";
+                const fill = graphRegionFill(appearanceTheme === "light");
+                const stroke =
+                  appearanceTheme === "light"
+                    ? PAPER_RULE
+                    : (tint ?? "var(--app-border, #2a2e38)");
                 return (
                   <g key={r.projectId} pointerEvents="none">
                     {groupPhysics ? (
@@ -4052,8 +4084,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
                         data-region-frame={r.projectId}
                         fill={fill}
                         stroke={stroke}
-                        strokeWidth={1.5}
-                        opacity={0.85}
+                        strokeWidth={appearanceTheme === "light" ? 1 : 1.5}
+                        opacity={appearanceTheme === "light" ? 1 : 0.85}
                       />
                     ) : (
                       // Geometry comes from paintForceSvg (eased wrap), not React.
@@ -4062,9 +4094,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
                         rx={12}
                         fill={fill}
                         stroke={stroke}
-                        strokeWidth={1.5}
+                        strokeWidth={appearanceTheme === "light" ? 1 : 1.5}
                         vectorEffect="non-scaling-stroke"
-                        opacity={0.85}
+                        opacity={appearanceTheme === "light" ? 1 : 0.85}
                       />
                     )}
                     <circle
@@ -4078,7 +4110,11 @@ export function GraphView({ active = true }: { active?: boolean }) {
                       data-region-label={r.projectId}
                       x={groupPhysics ? r.minX + 24 : undefined}
                       y={groupPhysics ? r.minY + 20 : undefined}
-                      fill="color-mix(in oklab, var(--app-fg, #e8eaed) 72%, transparent)"
+                      fill={
+                        appearanceTheme === "light"
+                          ? PAPER_INK
+                          : "color-mix(in oklab, var(--app-fg, #e8eaed) 72%, transparent)"
+                      }
                       fontSize={11}
                       fontWeight={600}
                     >
@@ -4289,24 +4325,24 @@ export function GraphView({ active = true }: { active?: boolean }) {
                       height={h}
                       rx={10}
                       fill={
-                        faded
-                          ? n.projectTint
-                            ? `color-mix(in oklab, ${n.projectTint} 12%, color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent))`
-                            : "color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent)"
-                          : n.projectTint
-                            ? `color-mix(in oklab, ${n.projectTint} 22%, color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent))`
-                            : "color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent)"
+                        appearanceTheme === "light" || !n.projectTint
+                          ? graphCardFill(appearanceTheme === "light")
+                          : `color-mix(in oklab, ${n.projectTint} ${faded ? "12%" : "22%"}, ${GLASS_CARD_FILL})`
                       }
                       stroke={
-                        nodeSel || findId === n.id
-                          ? "var(--app-accent)"
-                          : onFocusFloor
-                            ? "color-mix(in oklab, var(--app-accent) 40%, var(--app-border, #2a2e38))"
-                            : isSub
-                              ? (n.badgeColor ?? "var(--app-accent)")
-                              : isCenter
-                                ? "color-mix(in oklab, var(--app-accent) 55%, transparent)"
-                                : "var(--app-border, #2a2e38)"
+                        appearanceTheme === "light"
+                          ? nodeSel || findId === n.id
+                            ? PAPER_EDGE
+                            : PAPER_RULE
+                          : nodeSel || findId === n.id
+                            ? "var(--app-accent)"
+                            : onFocusFloor
+                              ? "color-mix(in oklab, var(--app-accent) 40%, var(--app-border, #2a2e38))"
+                              : isSub
+                                ? (n.badgeColor ?? "var(--app-accent)")
+                                : isCenter
+                                  ? "color-mix(in oklab, var(--app-accent) 55%, transparent)"
+                                  : "var(--app-border, #2a2e38)"
                       }
                       strokeWidth={
                         nodeSel || findId === n.id
@@ -4355,11 +4391,15 @@ export function GraphView({ active = true }: { active?: boolean }) {
                       x={26}
                       y={h / 2 + 4}
                       fill={
-                        faded
-                          ? "color-mix(in oklab, var(--app-fg, #e8eaed) 52%, transparent)"
-                          : done
-                            ? "color-mix(in oklab, var(--app-fg, #e8eaed) 28%, transparent)"
-                            : "var(--app-fg, #e8eaed)"
+                        appearanceTheme === "light"
+                          ? done
+                            ? "#8A8680"
+                            : PAPER_INK
+                          : faded
+                            ? "color-mix(in oklab, var(--app-fg, #e8eaed) 52%, transparent)"
+                            : done
+                              ? "color-mix(in oklab, var(--app-fg, #e8eaed) 28%, transparent)"
+                              : "var(--app-fg, #e8eaed)"
                       }
                       fontSize={12}
                       fontWeight={isSub ? 600 : 500}
