@@ -185,18 +185,23 @@ export function applyThemeColors(opts: {
   const strength = Math.max(0, Math.min(100, opts.tintStrength)) / 100;
   const brightness = Math.max(0, Math.min(100, opts.brightness ?? 50));
   const brightT = (brightness - 50) / 50; // -1..1
-  const accent = resolveAccentHex(
-    opts.theme,
-    opts.accent,
-    opts.customAccent,
-  );
+  const studioAttr = root.dataset?.studio;
+  const studio = studioAttr === "paper" || studioAttr === "ink" ? studioAttr : null;
+  const customIsHex = !!(opts.customAccent && parseHex(opts.customAccent));
+  const sandDefault = studio != null && opts.accent === "slate" && !customIsHex;
+  const accent = sandDefault
+    ? "#C9A77A"
+    : resolveAccentHex(opts.theme, opts.accent, opts.customAccent);
   const pigment = tintPigment(
-    resolveTintSourceHex(opts.accent, opts.customAccent),
-    opts.theme,
+    sandDefault ? "#C9A77A" : resolveTintSourceHex(opts.accent, opts.customAccent),
+    studio === "paper" ? "light" : studio === "ink" ? "dark" : opts.theme,
   );
 
   root.style.setProperty("--app-accent", accent);
-  root.style.setProperty("--app-accent-fg", accentForeground(accent));
+  root.style.setProperty(
+    "--app-accent-fg",
+    sandDefault ? "#1B2320" : accentForeground(accent),
+  );
 
   const surfaceKeys = [
     "--app-bg",
@@ -219,6 +224,62 @@ export function applyThemeColors(opts: {
 
   if (strength <= 0.001 && Math.abs(brightT) < 0.001) {
     for (const k of surfaceKeys) root.style.removeProperty(k);
+    return accent;
+  }
+
+  const studioBases =
+    studio === "paper"
+      ? {
+          bg: "#E9E7E2",
+          elevated: "#F4F2ED",
+          card: "#F4F2ED",
+          subtle: "#E2DFD8",
+          border: "#D2CFC6",
+          borderStrong: "#C4C0B6",
+          muted: "#7F867D",
+          light: true,
+        }
+      : studio === "ink"
+        ? {
+            bg: "#1B2320",
+            elevated: "#222B27",
+            card: "#222B27",
+            subtle: "#2A342F",
+            border: "#2E3934",
+            borderStrong: "#3A4741",
+            muted: "#9AA39A",
+            light: false,
+          }
+        : null;
+
+  if (studioBases) {
+    const s = studioBases.light ? strength : strength * 0.75;
+    const wash = studioBases.light ? 0.22 : 0.14;
+    root.style.setProperty("--app-bg", lift(mixHex(studioBases.bg, pigment, s * wash)));
+    root.style.setProperty(
+      "--app-elevated",
+      lift(mixHex(studioBases.elevated, pigment, s * (wash + 0.04))),
+    );
+    root.style.setProperty(
+      "--app-card",
+      lift(mixHex(studioBases.card, pigment, s * wash)),
+    );
+    root.style.setProperty(
+      "--app-subtle",
+      lift(mixHex(studioBases.subtle, pigment, s * (wash + 0.08))),
+    );
+    root.style.setProperty(
+      "--app-border",
+      lift(mixHex(studioBases.border, pigment, s * 0.45)),
+    );
+    root.style.setProperty(
+      "--app-border-strong",
+      lift(mixHex(studioBases.borderStrong, pigment, s * 0.5)),
+    );
+    root.style.setProperty(
+      "--app-muted",
+      lift(mixHex(studioBases.muted, pigment, s * 0.2)),
+    );
     return accent;
   }
 

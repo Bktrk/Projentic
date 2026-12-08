@@ -22,7 +22,7 @@ import {
 } from "@/lib/color";
 
 const ACCENTS: { id: AccentPalette; label: string; swatch: string }[] = [
-  { id: "slate", label: "Slate", swatch: "#8fa3b8" },
+  { id: "slate", label: "Sand", swatch: "#C9A77A" },
   { id: "teal", label: "Teal", swatch: "#6fad9e" },
   { id: "indigo", label: "Indigo", swatch: "#7b8fc4" },
   { id: "rose", label: "Rose", swatch: "#c48a94" },
@@ -332,7 +332,7 @@ export function AppearanceSettings() {
           <div>
             <Label className="text-sm text-foreground">Theme</Label>
             <p className="text-xs text-muted-foreground">
-              Light or dark — saved with the app
+              Ink or paper
             </p>
           </div>
           <Select
@@ -343,8 +343,8 @@ export function AppearanceSettings() {
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="dark">Dark</SelectItem>
-              <SelectItem value="light">Light</SelectItem>
+              <SelectItem value="dark">Ink</SelectItem>
+              <SelectItem value="light">Paper</SelectItem>
             </SelectContent>
           </Select>
         </div>

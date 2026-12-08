@@ -207,6 +207,7 @@ export function StoriesShell() {
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = theme;
+    root.dataset.studio = theme === "light" ? "paper" : "ink";
     root.classList.toggle("dark", theme === "dark");
     root.dataset.accent = customAccent ? "custom" : accent;
     root.dataset.chrome = chromeStyle === "classic" ? "classic" : "sheet";

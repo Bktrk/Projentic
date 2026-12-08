@@ -205,7 +205,7 @@ export function NotesView({ search = "" }: { search?: string }) {
                   : "hover:bg-secondary/50",
               )}
             >
-              <MiddleTruncate className="text-sm font-medium">{n.title}</MiddleTruncate>
+              <MiddleTruncate className="note-title text-sm font-medium">{n.title}</MiddleTruncate>
               <p className="truncate text-[11px] text-muted-foreground">
                 {formatDate(n.updatedAt)}
               </p>
@@ -220,7 +220,7 @@ export function NotesView({ search = "" }: { search?: string }) {
             <Input
               value={note.title}
               onChange={(e) => updateNote(note.id, { title: e.target.value })}
-              className="h-8 min-w-0 flex-1 border-transparent bg-transparent font-semibold focus-visible:border-border focus-visible:bg-card"
+              className="note-title h-8 min-w-0 flex-1 border-transparent bg-transparent font-semibold focus-visible:border-border focus-visible:bg-card"
             />
             <Button
               size="sm"
