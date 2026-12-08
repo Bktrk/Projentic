@@ -138,6 +138,8 @@ function footerBtnClass(active: boolean) {
 export function Sidebar() {
   const view = useStore((s) => s.activeView);
   const setView = useStore((s) => s.setView);
+  const theme = useStore((s) => s.settings.theme);
+  const setTheme = useStore((s) => s.setTheme);
   const projectId = useStore((s) => s.activeProjectId);
   const navOrder = useStore((s) => s.settings.navOrder);
   const setSidebarOpen = useStore((s) => s.setSidebarOpen);
@@ -200,6 +202,36 @@ export function Sidebar() {
       }
       footer={
         <div className="space-y-0.5">
+          <div
+            className="mb-2 grid grid-cols-2 rounded-md border border-border p-0.5"
+            role="group"
+            aria-label="Page color"
+          >
+            {(
+              [
+                ["dark", "Ink"],
+                ["light", "Paper"],
+              ] as const
+            ).map(([id, label]) => {
+              const on = theme === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => setTheme(id)}
+                  className={cn(
+                    "h-7 rounded-[4px] text-xs transition-[background-color,color] duration-300 ease-out",
+                    on
+                      ? "bg-primary font-medium text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
           <button
             type="button"
             onClick={() => {

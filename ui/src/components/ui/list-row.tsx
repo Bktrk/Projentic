@@ -55,7 +55,7 @@ export function ListRowTitle({
   return (
     <span
       className={cn(
-        "task-title min-w-0 text-sm leading-snug",
+        "task-title block min-w-0 flex-1 text-sm leading-snug",
         completed && "line-through decoration-muted-foreground/80",
         locked && !completed && "text-muted-foreground opacity-55",
         className,

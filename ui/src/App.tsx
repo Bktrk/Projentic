@@ -8,7 +8,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { BottomSheet } from "@/components/ui/sheet";
 import { BotsDock } from "@/components/views/agent-bots-dock";
 import { ResizableRails } from "@/components/ui/resizable-rails";
-import { applyThemeColors, clearThemeSurfaceOverrides, isThemeStreaming } from "@/lib/color";
+import { applyThemeColors, isThemeStreaming } from "@/lib/color";
 import { registerLocalServiceWorker, readTextFile } from "@/lib/local-files";
 import { UncompleteWarningDialog } from "@/components/uncomplete-warning-dialog";
 import { OutsideChangeDialog } from "@/components/outside-change-dialog";
@@ -140,7 +140,13 @@ export function App() {
   const [storiesOpen, setStoriesOpen] = useState(
     () => typeof window !== "undefined" && window.location.pathname.startsWith("/stories"),
   );
-  const [pageTone, setPageTone] = useState<"ink" | "paper">("ink");
+  const pageTone = theme === "light" ? "paper" : "ink";
+  if (typeof document !== "undefined") {
+    const root = document.documentElement;
+    root.dataset.studio = pageTone;
+    root.dataset.theme = theme;
+    root.classList.toggle("dark", theme !== "light");
+  }
   useEditOutlineHotkey();
   useSaveHotkey();
   useUndoHotkey();
@@ -185,14 +191,12 @@ export function App() {
 
   useEffect(() => {
     const root = document.documentElement;
-    const studioOn = view === "test";
-    const studioTheme = pageTone === "ink" ? "dark" : "light";
-    root.dataset.theme = studioOn ? studioTheme : theme;
-    root.classList.toggle("dark", studioOn ? pageTone === "ink" : theme === "dark");
+    root.dataset.theme = theme;
+    root.classList.toggle("dark", theme !== "light");
     root.dataset.accent = customAccent ? "custom" : accent;
     root.dataset.chrome = chromeStyle === "classic" ? "classic" : "sheet";
-    if (studioOn) root.dataset.studio = pageTone;
-    else delete root.dataset.studio;
+    root.dataset.studio = pageTone;
+    root.style.backgroundColor = "";
     root.style.setProperty("--side-panel-rail", `${sidePanelWidth}rem`);
     const glass = Math.max(5, Math.min(100, Math.round(glassOpacity)));
     root.style.setProperty("--app-glass", `${glass}%`);
@@ -201,19 +205,15 @@ export function App() {
     const id = requestAnimationFrame(() => {
       if (isThemeStreaming()) return;
       applyThemeColors({
-        theme: studioOn ? studioTheme : theme,
+        theme,
         accent,
         customAccent,
         tintStrength: tintStrength ?? 0,
         brightness: brightness ?? 50,
       });
-      if (studioOn) {
-        clearThemeSurfaceOverrides();
-        root.style.backgroundColor = "";
-      }
     });
     return () => cancelAnimationFrame(id);
-  }, [theme, accent, customAccent, tintStrength, brightness, glassOpacity, chromeStyle, sidePanelWidth, view, pageTone]);
+  }, [theme, accent, customAccent, tintStrength, brightness, glassOpacity, chromeStyle, sidePanelWidth, pageTone]);
 
   useEffect(() => {
     void registerLocalServiceWorker();
@@ -387,7 +387,7 @@ export function App() {
                         {pane("gallery", <LazyPane><GalleryView /></LazyPane>)}
                         {pane("agent-jobs", <LazyPane><AgentJobsView /></LazyPane>)}
                         {pane("settings", <LazyPane><SettingsView /></LazyPane>)}
-                        {pane("test", <LazyPane><TestView mode={pageTone} onMode={setPageTone} /></LazyPane>)}
+                        {pane("test", <LazyPane><TestView /></LazyPane>)}
                       </>
                     )}
                   </main>

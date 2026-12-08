@@ -192,8 +192,50 @@ html[data-studio="paper"][data-theme],
 
 html[data-studio] body,
 html[data-studio] #root {
-  background-color: var(--studio-bg);
-  color: var(--studio-text);
+  background-color: var(--app-bg);
+  color: var(--app-fg);
+}
+
+/* The whole app reads as one sheet. Layout stays; only the surface changes. */
+html[data-studio] h1,
+html[data-studio] h2,
+html[data-studio] h3,
+html[data-studio] .cm-md-h1,
+html[data-studio] .cm-md-h2,
+html[data-studio] .cm-md-h3 {
+  font-family: var(--studio-font-serif);
+  letter-spacing: -0.02em;
+}
+
+html[data-studio] .tabular,
+html[data-studio] time,
+html[data-studio] .cm-md-inline-code,
+html[data-studio] .cm-md-fenced-code {
+  font-family: var(--studio-font-mono);
+}
+
+html[data-studio] .shadow-sm,
+html[data-studio] .shadow,
+html[data-studio] .shadow-md,
+html[data-studio] .shadow-lg,
+html[data-studio] .shadow-xl,
+html[data-studio] .shadow-2xl {
+  box-shadow: none;
+}
+
+html[data-studio] [data-sonner-toast] {
+  background: var(--app-card) !important;
+  color: var(--app-fg) !important;
+  border: 1px solid var(--app-border) !important;
+  border-radius: var(--studio-radius, 6px) !important;
+  box-shadow: none !important;
+  font-family: var(--studio-font-sans) !important;
+}
+
+html[data-studio] [data-state="open"],
+html[data-studio] [data-state="closed"] {
+  animation-duration: 260ms;
+  animation-timing-function: cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 /* —— sheet —— */

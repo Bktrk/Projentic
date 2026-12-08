@@ -46,7 +46,6 @@ import {
   tabsCopy,
   type ChatLine,
   type DirNode,
-  type PageTone,
   type PlateStatus,
 } from "@/mocks/test-tab";
 import { cn } from "@/lib/utils";
@@ -1113,13 +1112,7 @@ function ChatBlock() {
   );
 }
 
-export function TestView({
-  mode,
-  onMode,
-}: {
-  mode: PageTone;
-  onMode: (mode: PageTone) => void;
-}) {
+export function TestView() {
   const pan = useStudioPan();
   const [toasts, setToasts] = useState<{ id: number; text: string; leaving: boolean }[]>([]);
   const toastId = useRef(1);
@@ -1137,7 +1130,7 @@ export function TestView({
 
   return (
     <Tooltip.Provider delayDuration={280}>
-      <div className="studio-frame" data-studio={mode}>
+      <div className="studio-frame">
         <div
           ref={pan.viewportRef}
           className={cn("studio-viewport", pan.grabbing && "is-panning")}
@@ -1177,14 +1170,6 @@ export function TestView({
             <QuietBlock />
             <ChatBlock />
           </div>
-        </div>
-        <div className="studio-mode">
-          <Segmented
-            label={journal.toneLabel}
-            value={mode}
-            options={journal.tones}
-            onChange={onMode}
-          />
         </div>
         <div className="studio-toasts" aria-live="polite">
           {toasts.map((toast) => (
