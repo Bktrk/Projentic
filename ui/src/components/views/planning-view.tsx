@@ -1050,7 +1050,10 @@ export function PlanningView() {
     slot: number;
     ty: number;
     raf: number;
+    ready: boolean;
+    foldTimer: number;
   } | null>(null);
+  const unfoldAfterFlip = useRef(false);
   const foldGen = useRef(0);
   const unfoldTimers = useRef<number[]>([]);
   const flipFrom = useRef<Map<SectionId, number> | null>(null);
@@ -1434,6 +1437,29 @@ export function PlanningView() {
     }
   };
 
+  const translateY = (el: HTMLElement) => {
+    const match = /translate3d\(\s*[^,]+,\s*(-?[\d.]+)px/.exec(el.style.transform);
+    return match ? Number(match[1]) : 0;
+  };
+
+  /** Dragged bar center vs the other bars' midpoints, including the gap they have opened. */
+  const slotFromCenters = () => {
+    const drag = gripDrag.current;
+    if (!drag?.ready) return drag?.origin ?? 0;
+    const self = sectionEls.current[drag.id];
+    if (!self) return drag.slot;
+    const center = self.offsetTop + drag.ty + self.offsetHeight / 2;
+    let slot = 0;
+    for (const id of orderRef.current) {
+      if (id === drag.id) continue;
+      const el = sectionEls.current[id];
+      if (!el) continue;
+      const mid = el.offsetTop + translateY(el) + el.offsetHeight / 2;
+      if (mid < center) slot += 1;
+    }
+    return Math.max(0, Math.min(orderRef.current.length - 1, slot));
+  };
+
   const moveSection = (id: SectionId, dir: -1 | 1) => {
     const index = sectionOrder.indexOf(id);
     const dest = index + dir;
@@ -1463,6 +1489,10 @@ export function PlanningView() {
       for (const el of els) {
         el.style.transition = `transform 280ms ${EASE}`;
         el.style.transform = "translate3d(0, 0, 0)";
+      }
+      if (unfoldAfterFlip.current) {
+        unfoldAfterFlip.current = false;
+        unfoldSections();
       }
     });
   }, [sectionOrder]);
@@ -1499,9 +1529,18 @@ export function PlanningView() {
       slot: origin,
       ty: 0,
       raf: 0,
+      ready: false,
+      foldTimer: 0,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
     foldSections();
+    gripDrag.current.foldTimer = window.setTimeout(() => {
+      const current = gripDrag.current;
+      if (!current || current.pointerId !== e.pointerId) return;
+      const folded = sectionEls.current[current.id];
+      if (folded) current.barH = folded.offsetHeight || current.barH;
+      current.ready = true;
+    }, 220);
     const tick = () => {
       const drag = gripDrag.current;
       if (!drag || drag.pointerId !== e.pointerId) return;
@@ -1513,11 +1552,18 @@ export function PlanningView() {
         node.style.transition = "none";
         node.style.transform = `translate3d(0, ${ty}px, 0)`;
       }
-      const count = orderRef.current.length;
-      const slot = Math.max(
-        0,
-        Math.min(count - 1, drag.origin + Math.round((drag.lastY - drag.startY) / drag.barH)),
-      );
+      if (!drag.ready) {
+        const folded = orderRef.current.every((sid) => {
+          const body = sectionBody(sid);
+          return !body || body.getBoundingClientRect().height < 2;
+        });
+        if (folded) {
+          const foldedEl = sectionEls.current[drag.id];
+          if (foldedEl) drag.barH = foldedEl.offsetHeight || drag.barH;
+          drag.ready = true;
+        }
+      }
+      const slot = drag.ready ? slotFromCenters() : drag.origin;
       if (slot !== drag.slot) {
         drag.slot = slot;
         placeNeighbors(slot);
@@ -1554,6 +1600,7 @@ export function PlanningView() {
     }
     const drag = gripDrag.current;
     if (drag?.raf) cancelAnimationFrame(drag.raf);
+    if (drag?.foldTimer) window.clearTimeout(drag.foldTimer);
     if (!drag || e.pointerId !== drag.pointerId) {
       gripDrag.current = null;
       document.body.style.cursor = "";
@@ -1564,18 +1611,19 @@ export function PlanningView() {
       const top = sectionEls.current[id]?.getBoundingClientRect().top;
       if (top != null) from.set(id, top);
     }
-    const slot = drag.slot;
+    const slot = drag.ready ? slotFromCenters() : drag.slot;
     const origin = drag.origin;
     gripDrag.current = null;
     clearGripStyles();
-    unfoldSections();
     if (slot === origin) {
       setDragSlot(null);
+      unfoldSections();
       return;
     }
     const next = orderRef.current.slice();
     const [item] = next.splice(origin, 1);
     next.splice(slot, 0, item!);
+    unfoldAfterFlip.current = true;
     commitSectionOrder(next, from);
   };
 
