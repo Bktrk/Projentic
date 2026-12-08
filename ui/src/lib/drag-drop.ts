@@ -117,7 +117,12 @@ const dragSubs = new Set<(ids: string[]) => void>();
 const hoverSubs = new Set<(hit: PointerHit | null) => void>();
 let hoverHit: PointerHit | null = null;
 
+function sameHover(a: PointerHit | null, b: PointerHit | null) {
+  return a?.zone === b?.zone && a?.id === b?.id && a?.mode === b?.mode;
+}
+
 function setHover(hit: PointerHit | null) {
+  if (sameHover(hoverHit, hit)) return;
   hoverHit = hit;
   hoverSubs.forEach((fn) => fn(hit));
 }
@@ -135,7 +140,7 @@ export function beginPointerDrag(
 ) {
   if (!ids.length) return;
   dragSession = { ids, kind, x, y, committed };
-  dragSubs.forEach((fn) => fn(ids));
+  if (kind !== "kanban") dragSubs.forEach((fn) => fn(ids));
 }
 
 export function endPointerDrag() {
@@ -216,6 +221,7 @@ function onDocPointerMove(e: PointerEvent) {
     if (hoverHit) setHover(null);
     return;
   }
+  if (dragSession.kind === "kanban") return;
   const exclude = dragSession.ids.length === 1 ? dragSession.ids[0] : undefined;
   setHover(hitPointerDrop(e.clientX, e.clientY, exclude));
 }

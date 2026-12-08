@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -79,6 +80,7 @@ import { Progress } from "@/components/ui/progress";
 import { cn, formatRelative } from "@/lib/utils";
 
 const EASE = "cubic-bezier(0.22, 0.61, 0.36, 1)";
+let cardWasDragged = false;
 const WEEK_MS = 420;
 const HEIGHT_MS = 300;
 
@@ -119,12 +121,11 @@ function cardChecklist(
   return null;
 }
 
-function DayCell({
+const DayCell = memo(function DayCell({
   day,
   tasks,
   groups,
   inMonth,
-  over,
   compact,
   focusedWeek,
   showWeekday,
@@ -135,7 +136,6 @@ function DayCell({
   tasks: Task[];
   groups: TaskGroup[];
   inMonth: boolean;
-  over: boolean;
   compact: boolean;
   focusedWeek: boolean;
   showWeekday: boolean;
@@ -151,11 +151,10 @@ function DayCell({
     <div
       data-drop-day={key}
       className={cn(
-        "flex min-h-[4.5rem] flex-col rounded-lg border bg-card px-1 py-1",
+        "flex min-h-[4.5rem] flex-col rounded-lg border bg-card px-1 py-1 data-[drop-over]:border-primary data-[drop-over]:bg-primary/10 data-[drop-over]:ring-1 data-[drop-over]:ring-primary/30",
         today ? "border-primary" : "border-border",
         !inMonth && "opacity-40",
         focusedWeek && inMonth && !today && "bg-secondary/40",
-        over && "border-primary bg-primary/10 ring-1 ring-primary/30",
       )}
     >
       <div className="mb-1 flex items-baseline justify-between gap-1 px-0.5">
@@ -206,7 +205,7 @@ function DayCell({
       </div>
     </div>
   );
-}
+});
 
 function WeekFilmstrip({
   anchor,
@@ -420,13 +419,11 @@ function PlanningCalendar({
   tasks,
   tasksByDate,
   groups,
-  overDay,
   onFocus,
 }: {
   tasks: Task[];
   tasksByDate: Map<string, Task[]>;
   groups: TaskGroup[];
-  overDay: string | null;
   onFocus: (id: string) => void;
 }) {
   const projectId = useStore((s) => s.activeProjectId);
@@ -485,7 +482,6 @@ function PlanningCalendar({
               tasks={tasksByDate.get(key) ?? []}
               groups={groups}
               inMonth
-              over={overDay === key}
               compact
               focusedWeek={false}
               showWeekday
@@ -595,7 +591,6 @@ function PlanningCalendar({
                 tasks={tasksByDate.get(cursorKey) ?? []}
                 groups={groups}
                 inMonth
-                over={overDay === cursorKey}
                 compact={false}
                 focusedWeek
                 showWeekday
@@ -626,7 +621,6 @@ function PlanningCalendar({
                       tasks={tasksByDate.get(key) ?? []}
                       groups={groups}
                       inMonth={isSameMonth(day, cursor)}
-                      over={overDay === key}
                       compact={false}
                       focusedWeek={weekStart(day).getTime() === anchor.getTime()}
                       showWeekday={false}
@@ -765,6 +759,152 @@ function moveGhost(el: HTMLDivElement | null, meta: GhostMeta | null, x: number,
   if (!el || !meta) return;
   el.style.transform = `translate3d(${x - meta.offsetX}px, ${y - meta.offsetY}px, 0)`;
 }
+
+type BoardSection = { groupId: string; name: string; color: string; tasks: Task[] };
+
+const PlanningCard = memo(function PlanningCard({
+  task,
+  list,
+  taskTags,
+  locked,
+  open,
+  allTasks,
+  onPointerDown,
+  onToggleOpen,
+}: {
+  task: Task;
+  list: CardList | null;
+  taskTags: Array<{ id: string; name: string; color: string }>;
+  locked: boolean;
+  open: boolean;
+  allTasks: Task[];
+  onPointerDown: (e: React.PointerEvent<HTMLDivElement>, task: Task) => void;
+  onToggleOpen: (taskId: string) => void;
+}) {
+  const done = task.status === "completed";
+  const stepDone = list ? list.steps.filter((s) => s.status === "completed").length : 0;
+  const stepTotal = list?.steps.length ?? 0;
+  const pct = stepTotal === 0 ? 0 : Math.round((stepDone / stepTotal) * 100);
+  return (
+    <div
+      data-planning-card={task.id}
+      data-task-id={task.id}
+      onPointerDown={(e) => onPointerDown(e, task)}
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest("[data-checklist]")) return;
+        if (cardWasDragged) return;
+        if (!list) return;
+        onToggleOpen(task.id);
+      }}
+      className={cn(
+        "rounded-lg border border-border bg-[var(--app-elevated)] p-2.5 select-none",
+        locked ? "cursor-grab opacity-80" : "cursor-grab active:cursor-grabbing",
+        open && "border-primary/40",
+      )}
+    >
+      <div className="flex items-start gap-2">
+        {done && <CircleCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" />}
+        {locked && !done && <Lock className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground" />}
+        <p className={cn("text-sm font-medium leading-snug", done && "line-through decoration-muted-foreground/80")}>
+          {task.name}
+        </p>
+      </div>
+      {taskTags.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {taskTags.map((tag) => (
+            <Badge key={tag.id} variant="secondary" className="h-4 px-1.5 text-[10px]" style={{ color: tag.color }}>
+              {tag.name}
+            </Badge>
+          ))}
+        </div>
+      )}
+      {task.dueDate && (
+        <p className="mt-1.5 text-[10px] text-muted-foreground">{formatRelative(task.dueDate)}</p>
+      )}
+      {list && (
+        <div className="mt-2 flex items-center gap-2">
+          <Progress value={pct} className="h-1 flex-1" />
+          <span className="text-[10px] text-muted-foreground tabular">
+            {stepDone}/{stepTotal}
+          </span>
+        </div>
+      )}
+      {list && (
+        <div data-checklist>
+          <InlineSteps list={list} tasks={allTasks} open={open} />
+        </div>
+      )}
+    </div>
+  );
+});
+
+const BoardColumn = memo(function BoardColumn({
+  id,
+  label,
+  sections,
+  openId,
+  listsByTask,
+  tagsByTask,
+  tasks,
+  onPointerDown,
+  onToggleOpen,
+}: {
+  id: KanbanColumnId;
+  label: string;
+  sections: BoardSection[];
+  openId: string | null;
+  listsByTask: Map<string, CardList | null>;
+  tagsByTask: Map<string, Array<{ id: string; name: string; color: string }>>;
+  tasks: Task[];
+  onPointerDown: (e: React.PointerEvent<HTMLDivElement>, task: Task) => void;
+  onToggleOpen: (taskId: string) => void;
+}) {
+  const visibleCount = sections.reduce((n, s) => n + s.tasks.length, 0);
+  return (
+    <div
+      data-drop-col={id}
+      className="flex min-w-[12rem] flex-1 flex-col rounded-xl border border-border bg-card/60 data-[drop-over]:ring-1 data-[drop-over]:ring-primary/40"
+    >
+      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</h3>
+        <span className="text-[10px] text-muted-foreground tabular">{visibleCount}</span>
+      </div>
+      <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-2">
+        {sections.length === 0 && (
+          <p className="px-1 py-4 text-center text-[11px] text-muted-foreground">Nothing here</p>
+        )}
+        {sections.map((section) => (
+          <div key={`${id}-${section.groupId}`} className="space-y-1.5">
+            <div className="flex items-center gap-1.5 px-0.5">
+              <ColorDot color={section.color} />
+              <MiddleTruncate className="min-w-0 flex-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                {section.name}
+              </MiddleTruncate>
+              <span className="text-[10px] text-muted-foreground/70 tabular">{section.tasks.length}</span>
+            </div>
+            <div className="flex flex-col gap-2">
+              {section.tasks.map((task) => (
+                <PlanningCard
+                  key={task.id}
+                  task={task}
+                  list={listsByTask.get(task.id) ?? null}
+                  taskTags={tagsByTask.get(task.id) ?? EMPTY_TAGS}
+                  locked={isLockedTask(task, tasks)}
+                  open={openId === task.id}
+                  allTasks={tasks}
+                  onPointerDown={onPointerDown}
+                  onToggleOpen={onToggleOpen}
+                />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+});
+
+const EMPTY_TAGS: Array<{ id: string; name: string; color: string }> = [];
 
 const SECTION_KEY = "projentic.planning.sections";
 type SectionId = "calendar" | "board" | "checklists";
@@ -917,15 +1057,15 @@ export function PlanningView() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [overCol, setOverCol] = useState<KanbanColumnId | null>(null);
-  const [overDay, setOverDay] = useState<string | null>(null);
-  const [dragIds, setDragIds] = useState<string[]>([]);
-  const [dragGhost, setDragGhost] = useState<{ leadId: string; width: number } | null>(null);
   const ghostElRef = useRef<HTMLDivElement | null>(null);
-  const ghostMetaRef = useRef<GhostMeta | null>(null);
-  const pointerRef = useRef({ x: 0, y: 0 });
+  const hoverElRef = useRef<HTMLElement | null>(null);
+  const hoverRaf = useRef(0);
+  const hoverPoint = useRef({ x: 0, y: 0 });
+  const tasksRef = useRef(tasks);
+  tasksRef.current = tasks;
   const pressRef = useRef<{
     id: string;
+    name: string;
     x: number;
     y: number;
     dragged: boolean;
@@ -933,10 +1073,8 @@ export function PlanningView() {
     offsetX: number;
     offsetY: number;
     width: number;
+    el: HTMLElement;
   } | null>(null);
-  const overColPending = useRef<KanbanColumnId | null | undefined>(undefined);
-  const overDayPending = useRef<string | null | undefined>(undefined);
-  const hoverRaf = useRef(0);
 
   const listsByTask = useMemo(() => {
     const map = new Map<string, CardList | null>();
@@ -1061,6 +1199,38 @@ export function PlanningView() {
     return result;
   }, [tasks, orderedGroups, showLocked, groups]);
 
+  const tagsByTask = useMemo(() => {
+    const map = new Map<string, Array<{ id: string; name: string; color: string }>>();
+    for (const task of tasks) {
+      if (!task.tagIds.length) continue;
+      const row = tags.filter((t) => task.tagIds.includes(t.id));
+      if (row.length) map.set(task.id, row);
+    }
+    return map;
+  }, [tasks, tags]);
+
+  const onCardPointerDown = (e: React.PointerEvent<HTMLDivElement>, task: Task) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("[data-checklist]") || (e.target as HTMLElement).closest("[data-section-grip]")) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    pressRef.current = {
+      id: task.id,
+      name: task.name,
+      x: e.clientX,
+      y: e.clientY,
+      dragged: false,
+      pointerId: e.pointerId,
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+      width: rect.width,
+      el: e.currentTarget,
+    };
+  };
+
+  const toggleCardOpen = (taskId: string) => {
+    setOpenId((id) => (id === taskId ? null : taskId));
+  };
+
   const moveMany = (ids: string[], colId: KanbanColumnId) => {
     for (const id of ids) {
       const task = tasks.find((t) => t.id === id);
@@ -1075,77 +1245,80 @@ export function PlanningView() {
   updateTasksRef.current = updateTasks;
 
   const clearDragUi = () => {
-    setDragIds([]);
-    setOverCol(null);
-    setOverDay(null);
-    setDragGhost(null);
-    ghostMetaRef.current = null;
-    overColPending.current = undefined;
-    overDayPending.current = undefined;
+    if (hoverElRef.current) {
+      delete hoverElRef.current.dataset.dropOver;
+      hoverElRef.current = null;
+    }
+    const press = pressRef.current;
+    if (press?.el) press.el.classList.remove("pointer-events-none", "opacity-40");
+    if (ghostElRef.current) ghostElRef.current.hidden = true;
     if (hoverRaf.current) {
       cancelAnimationFrame(hoverRaf.current);
       hoverRaf.current = 0;
     }
   };
 
-  const scheduleHover = (col: KanbanColumnId | null, day: string | null) => {
-    overColPending.current = col;
-    overDayPending.current = day;
-    if (hoverRaf.current) return;
-    hoverRaf.current = requestAnimationFrame(() => {
-      hoverRaf.current = 0;
-      if (overColPending.current !== undefined) {
-        setOverCol(overColPending.current);
-        overColPending.current = undefined;
-      }
-      if (overDayPending.current !== undefined) {
-        setOverDay(overDayPending.current);
-        overDayPending.current = undefined;
-      }
-    });
+  const paintHover = () => {
+    hoverRaf.current = 0;
+    const hit = hitPointerDrop(hoverPoint.current.x, hoverPoint.current.y);
+    const next = hit && (hit.zone === "day" || hit.zone === "col") ? hit.el : null;
+    if (hoverElRef.current === next) return;
+    if (hoverElRef.current) delete hoverElRef.current.dataset.dropOver;
+    hoverElRef.current = next;
+    if (next) next.dataset.dropOver = "";
   };
 
-  useLayoutEffect(() => {
-    if (!dragGhost) return;
-    moveGhost(ghostElRef.current, ghostMetaRef.current, pointerRef.current.x, pointerRef.current.y);
-  }, [dragGhost]);
+  const showGhost = (name: string, width: number, x: number, y: number, offsetX: number, offsetY: number) => {
+    let el = ghostElRef.current;
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "pointer-events-none fixed left-0 top-0 z-[200]";
+      const card = document.createElement("div");
+      card.className = "rounded-lg border border-primary/35 bg-[var(--app-elevated)] p-2.5 ring-1 ring-primary/25";
+      const label = document.createElement("p");
+      label.className = "text-sm font-medium leading-snug";
+      card.appendChild(label);
+      el.appendChild(card);
+      document.body.appendChild(el);
+      ghostElRef.current = el;
+    }
+    el.hidden = false;
+    el.style.width = `${width}px`;
+    const label = el.querySelector("p");
+    if (label) label.textContent = name;
+    el.style.transform = `translate3d(${x - offsetX}px, ${y - offsetY}px, 0)`;
+  };
 
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
-      pointerRef.current = { x: e.clientX, y: e.clientY };
+      hoverPoint.current = { x: e.clientX, y: e.clientY };
       const press = pressRef.current;
       if (press && !press.dragged && e.pointerId === press.pointerId) {
         if (Math.hypot(e.clientX - press.x, e.clientY - press.y) >= 8) {
           press.dragged = true;
-          ghostMetaRef.current = {
-            offsetX: press.offsetX,
-            offsetY: press.offsetY,
-            width: press.width,
-          };
-          setDragIds([press.id]);
-          setDragGhost({ leadId: press.id, width: press.width });
+          cardWasDragged = true;
+          press.el.classList.add("pointer-events-none", "opacity-40");
+          showGhost(press.name, press.width, e.clientX, e.clientY, press.offsetX, press.offsetY);
           beginPointerDrag([press.id], "kanban", press.x, press.y);
-          moveGhost(ghostElRef.current, ghostMetaRef.current, e.clientX, e.clientY);
         }
       }
-      if (press?.dragged && e.pointerId === press.pointerId) {
-        moveGhost(ghostElRef.current, ghostMetaRef.current, e.clientX, e.clientY);
+      if (press?.dragged && e.pointerId === press.pointerId && ghostElRef.current) {
+        ghostElRef.current.style.transform = `translate3d(${e.clientX - press.offsetX}px, ${e.clientY - press.offsetY}px, 0)`;
       }
-      if (!press?.dragged && !dragIds.length) return;
-      const hit = hitPointerDrop(e.clientX, e.clientY);
-      scheduleHover(
-        hit?.zone === "col" ? (hit.id as KanbanColumnId) : null,
-        hit?.zone === "day" ? hit.id : null,
-      );
+      if (!press?.dragged) return;
+      if (hoverRaf.current) return;
+      hoverRaf.current = requestAnimationFrame(paintHover);
     };
     const onUp = (e: PointerEvent) => {
       const press = pressRef.current;
       if (!press || e.pointerId !== press.pointerId) return;
       if (!press.dragged) {
         pressRef.current = null;
+        cardWasDragged = false;
         return;
       }
       requestAnimationFrame(() => {
+        cardWasDragged = false;
         if (pressRef.current?.pointerId === press.pointerId) pressRef.current = null;
       });
     };
@@ -1156,8 +1329,10 @@ export function PlanningView() {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
+      ghostElRef.current?.remove();
+      ghostElRef.current = null;
     };
-  }, [dragIds.length]);
+  }, []);
 
   useEffect(() => {
     return onPointerDrop(({ ids, hit }) => {
@@ -1446,24 +1621,8 @@ export function PlanningView() {
     );
   }
 
-  const ghostTask = dragGhost ? tasks.find((t) => t.id === dragGhost.leadId) : null;
-
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {ghostTask && dragGhost &&
-        createPortal(
-          <div
-            ref={ghostElRef}
-            className="pointer-events-none fixed left-0 top-0 z-[200] will-change-transform"
-            style={{ width: dragGhost.width }}
-          >
-            <div className="rounded-lg border border-primary/35 bg-[var(--app-elevated)] p-2.5 ring-1 ring-primary/25">
-              <p className="text-sm font-medium leading-snug">{ghostTask.name}</p>
-            </div>
-          </div>,
-          document.body,
-        )}
-
       {projectId && (
         <CreateChecklistDialog
           projectId={projectId}
@@ -1496,7 +1655,6 @@ export function PlanningView() {
             tasks={tasks}
             tasksByDate={tasksByDate}
             groups={groups}
-            overDay={overDay}
             onFocus={focusTask}
           />
           </div>
@@ -1596,142 +1754,20 @@ export function PlanningView() {
             </p>
           </SectionHeader>
           <div data-section-body className="flex h-[32rem] gap-3 overflow-x-auto p-3 sm:p-4">
-          {KANBAN_COLUMNS.map((col) => {
-            const sections = byCol[col.id];
-            const visibleCount = sections.reduce((n, s) => n + s.tasks.length, 0);
-            return (
-              <div
-                key={col.id}
-                data-drop-col={col.id}
-                className={cn(
-                  "flex min-w-[12rem] flex-1 flex-col rounded-xl border border-border bg-card/60",
-                  overCol === col.id && "ring-1 ring-primary/40",
-                )}
-              >
-                <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    {col.label}
-                  </h3>
-                  <span className="text-[10px] text-muted-foreground tabular">{visibleCount}</span>
-                </div>
-                <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-2">
-                  {sections.length === 0 && (
-                    <p className="px-1 py-4 text-center text-[11px] text-muted-foreground">Nothing here</p>
-                  )}
-                  {sections.map((section) => (
-                    <div key={`${col.id}-${section.groupId}`} className="space-y-1.5">
-                      <div className="flex items-center gap-1.5 px-0.5">
-                        <ColorDot color={section.color} />
-                        <MiddleTruncate className="min-w-0 flex-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                          {section.name}
-                        </MiddleTruncate>
-                        <span className="text-[10px] text-muted-foreground/70 tabular">
-                          {section.tasks.length}
-                        </span>
-                      </div>
-                      <div className="flex flex-col gap-2">
-                        {section.tasks.map((task) => {
-                          const list = listsByTask.get(task.id) ?? null;
-                          const done = task.status === "completed";
-                          const locked = isLockedTask(task, tasks);
-                          const open = openId === task.id && !!list;
-                          const taskTags = tags.filter((t) => task.tagIds.includes(t.id));
-                          const stepDone = list
-                            ? list.steps.filter((s) => s.status === "completed").length
-                            : 0;
-                          const stepTotal = list?.steps.length ?? 0;
-                          const pct = stepTotal === 0 ? 0 : Math.round((stepDone / stepTotal) * 100);
-                          return (
-                            <div
-                              key={task.id}
-                              data-planning-card={task.id}
-                              data-task-id={task.id}
-                              onPointerDown={(e) => {
-                                if (e.button !== 0) return;
-                                if ((e.target as HTMLElement).closest("[data-checklist]")) return;
-                                const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                                pressRef.current = {
-                                  id: task.id,
-                                  x: e.clientX,
-                                  y: e.clientY,
-                                  dragged: false,
-                                  pointerId: e.pointerId,
-                                  offsetX: e.clientX - rect.left,
-                                  offsetY: e.clientY - rect.top,
-                                  width: rect.width,
-                                };
-                              }}
-                              onClick={(e) => {
-                                if ((e.target as HTMLElement).closest("[data-checklist]")) return;
-                                if (pressRef.current?.dragged) return;
-                                if (!list) return;
-                                setOpenId((id) => (id === task.id ? null : task.id));
-                              }}
-                              className={cn(
-                                "rounded-lg border border-border bg-[var(--app-elevated)] p-2.5 select-none",
-                                locked ? "cursor-grab opacity-80" : "cursor-grab active:cursor-grabbing",
-                                openId === task.id && list && "border-primary/40",
-                                dragIds.includes(task.id) && "pointer-events-none opacity-40",
-                              )}
-                            >
-                              <div className="flex items-start gap-2">
-                                {done && (
-                                  <CircleCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" />
-                                )}
-                                {locked && !done && (
-                                  <Lock className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground" />
-                                )}
-                                <p
-                                  className={cn(
-                                    "text-sm font-medium leading-snug",
-                                    done && "line-through decoration-muted-foreground/80",
-                                  )}
-                                >
-                                  {task.name}
-                                </p>
-                              </div>
-                              {taskTags.length > 0 && (
-                                <div className="mt-2 flex flex-wrap gap-1">
-                                  {taskTags.map((tag) => (
-                                    <Badge
-                                      key={tag.id}
-                                      variant="secondary"
-                                      className="h-4 px-1.5 text-[10px]"
-                                      style={{ color: tag.color }}
-                                    >
-                                      {tag.name}
-                                    </Badge>
-                                  ))}
-                                </div>
-                              )}
-                              {task.dueDate && (
-                                <p className="mt-1.5 text-[10px] text-muted-foreground">
-                                  {formatRelative(task.dueDate)}
-                                </p>
-                              )}
-                              {list && (
-                                <div className="mt-2 flex items-center gap-2">
-                                  <Progress value={pct} className="h-1 flex-1" />
-                                  <span className="text-[10px] text-muted-foreground tabular">
-                                    {stepDone}/{stepTotal}
-                                  </span>
-                                </div>
-                              )}
-                              {list && (
-                                <div data-checklist>
-                                  <InlineSteps list={list} tasks={tasks} open={open} />
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            );
-          })}
+          {KANBAN_COLUMNS.map((col) => (
+            <BoardColumn
+              key={col.id}
+              id={col.id}
+              label={col.label}
+              sections={byCol[col.id]}
+              openId={openId}
+              listsByTask={listsByTask}
+              tagsByTask={tagsByTask}
+              tasks={tasks}
+              onPointerDown={onCardPointerDown}
+              onToggleOpen={toggleCardOpen}
+            />
+          ))}
           </div>
         </section>
       </div>
