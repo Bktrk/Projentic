@@ -12,6 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import {
   addDays,
+  addMonths,
   addWeeks,
   eachDayOfInterval,
   endOfMonth,
@@ -19,17 +20,22 @@ import {
   format,
   isSameDay,
   isSameMonth,
+  parseISO,
   startOfMonth,
   startOfWeek,
 } from "date-fns";
 import {
+  CalendarRange,
   ChevronLeft,
   ChevronRight,
+  ChevronsRight,
   CircleCheck,
   Eye,
   EyeOff,
+  GripVertical,
   ListChecks,
   Lock,
+  MoreHorizontal,
   Plus,
 } from "lucide-react";
 import { useStore } from "@/lib/store";
@@ -57,8 +63,11 @@ import {
   onPointerDrop,
   subscribePointerDrag,
 } from "@/lib/drag-drop";
+import { CalendarDayDialog, CalendarGenerateDialog } from "@/components/views/calendar-view";
 import { ChecklistCard } from "@/components/views/checklists-view";
 import { CreateChecklistDialog } from "@/components/views/create-checklist-dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Segmented } from "@/components/ui/segmented";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -119,6 +128,7 @@ function DayCell({
   focusedWeek,
   showWeekday,
   onFocus,
+  onOpenDay,
 }: {
   day: Date;
   tasks: Task[];
@@ -129,6 +139,7 @@ function DayCell({
   focusedWeek: boolean;
   showWeekday: boolean;
   onFocus: (id: string) => void;
+  onOpenDay?: (key: string) => void;
 }) {
   const key = format(day, "yyyy-MM-dd");
   const today = isSameDay(day, new Date());
@@ -154,14 +165,20 @@ function DayCell({
         ) : (
           <span />
         )}
-        <span
+        <button
+          type="button"
           className={cn(
             "text-[11px] font-medium tabular",
             today ? "text-primary" : "text-foreground",
           )}
+          aria-label={format(day, "EEEE, MMMM d")}
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenDay?.(key);
+          }}
         >
           {format(day, "d")}
-        </span>
+        </button>
       </div>
       <div className="flex min-h-0 flex-col gap-0.5">
         {shown.map((task) => (
@@ -321,10 +338,27 @@ function WeekFilmstrip({
   };
 
   const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const clip = e.currentTarget;
+    if (clip.hasPointerCapture(e.pointerId)) clip.releasePointerCapture(e.pointerId);
     const p = pointer.current;
     if (!p || e.pointerId !== p.id) return;
     pointer.current = null;
     if (!p.moved) return;
+    // Swallow only the click from this pan, and drop the listener if none arrives.
+    let gone = false;
+    const swallow = (click: MouseEvent) => {
+      if (gone) return;
+      gone = true;
+      click.preventDefault();
+      click.stopPropagation();
+      clip.removeEventListener("click", swallow, true);
+    };
+    clip.addEventListener("click", swallow, true);
+    window.setTimeout(() => {
+      if (gone) return;
+      gone = true;
+      clip.removeEventListener("click", swallow, true);
+    }, 0);
     const w = viewRef.current?.clientWidth ?? 1;
     const dx = dragXRef.current;
     const dir: -1 | 0 | 1 =
@@ -379,30 +413,33 @@ function WeekFilmstrip({
   );
 }
 
+type CalendarSpan = "day" | "week" | "month";
+
 function PlanningCalendar({
+  tasks,
   tasksByDate,
   groups,
   overDay,
   onFocus,
 }: {
+  tasks: Task[];
   tasksByDate: Map<string, Task[]>;
   groups: TaskGroup[];
   overDay: string | null;
   onFocus: (id: string) => void;
 }) {
-  const [anchor, setAnchor] = useState(() => weekStart(new Date()));
-  const [expanded, setExpanded] = useState(false);
-  const [monthX, setMonthX] = useState(0);
-  const [monthEase, setMonthEase] = useState(false);
-  const monthXRef = useRef(0);
-  const setMonthShift = (x: number) => {
-    monthXRef.current = x;
-    setMonthX(x);
-  };
+  const projectId = useStore((s) => s.activeProjectId);
+  const selectedTaskIds = useStore((s) => s.selectedTaskIds);
+  const [cursor, setCursor] = useState(() => new Date());
+  const [span, setSpan] = useState<CalendarSpan>("week");
+  const [openDay, setOpenDay] = useState<string | null>(null);
+  const [generateOpen, setGenerateOpen] = useState(false);
   const innerRef = useRef<HTMLDivElement>(null);
   const [frameH, setFrameH] = useState<number | null>(null);
   const apiRef = useRef<{ nudge: (dir: -1 | 1) => void } | null>(null);
-  const monthPointer = useRef<{ id: number; x: number; moved: boolean } | null>(null);
+
+  const anchor = weekStart(cursor);
+  const cursorKey = format(cursor, "yyyy-MM-dd");
 
   useEffect(() => {
     const el = innerRef.current;
@@ -412,32 +449,27 @@ function PlanningCalendar({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [expanded, anchor]);
+  }, [span, cursorKey]);
 
   const shift = (dir: -1 | 1) => {
-    if (!expanded) {
-      apiRef.current?.nudge(dir);
-      return;
-    }
-    setMonthEase(false);
-    setMonthShift(dir * -32);
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        setAnchor((d) => addWeeks(d, dir));
-        setMonthEase(true);
-        setMonthShift(0);
-      });
-    });
+    setCursor((d) =>
+      span === "day" ? addDays(d, dir) : span === "week" ? addWeeks(d, dir) : addMonths(d, dir),
+    );
   };
 
-  const monthKey = addDays(anchor, 3).getTime();
-  const monthCursor = new Date(monthKey);
+  const latestDue = useMemo(() => {
+    let latest: string | null = null;
+    for (const key of tasksByDate.keys()) {
+      if (!latest || key > latest) latest = key;
+    }
+    return latest;
+  }, [tasksByDate]);
+
   const monthDays = useMemo(() => {
-    const cursor = new Date(monthKey);
     const start = startOfWeek(startOfMonth(cursor), { weekStartsOn: 0 });
     const end = endOfWeek(endOfMonth(cursor), { weekStartsOn: 0 });
     return eachDayOfInterval({ start, end });
-  }, [monthKey]);
+  }, [cursorKey]);
 
   const renderWeek = (start: Date) => {
     const days = eachDayOfInterval({ start, end: addDays(start, 6) });
@@ -457,6 +489,7 @@ function PlanningCalendar({
               focusedWeek={false}
               showWeekday
               onFocus={onFocus}
+              onOpenDay={setOpenDay}
             />
           );
         })}
@@ -464,66 +497,75 @@ function PlanningCalendar({
     );
   };
 
-  const onMonthPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    if ((e.target as HTMLElement).closest("button")) return;
-    monthPointer.current = { id: e.pointerId, x: e.clientX, moved: false };
-  };
-  const onMonthPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const p = monthPointer.current;
-    if (!p || e.pointerId !== p.id) return;
-    const dx = e.clientX - p.x;
-    if (!p.moved && Math.abs(dx) < 8) return;
-    if (!p.moved) {
-      p.moved = true;
-      e.currentTarget.setPointerCapture(e.pointerId);
-    }
-    setMonthEase(false);
-    setMonthShift(Math.max(-96, Math.min(96, dx)));
-  };
-  const onMonthPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const p = monthPointer.current;
-    if (!p || e.pointerId !== p.id) return;
-    monthPointer.current = null;
-    if (!p.moved) return;
-    const dx = monthXRef.current;
-    if (dx <= -48) setAnchor((d) => addWeeks(d, 1));
-    else if (dx >= 48) setAnchor((d) => addWeeks(d, -1));
-    setMonthEase(true);
-    setMonthShift(0);
-  };
+  const period = span === "day" ? "day" : span === "week" ? "week" : "month";
+  const title =
+    span === "day"
+      ? format(cursor, "EEEE, MMM d")
+      : span === "week"
+        ? weekTitle(anchor)
+        : format(cursor, "MMMM yyyy");
 
   return (
-    <section aria-label="Planning calendar" className="shrink-0 border-b border-border">
-      <div className="flex items-center gap-1.5 px-3 pb-2 pt-3 sm:px-4">
+    <div data-planning-span={span} data-planning-cursor={cursorKey}>
+      <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2 sm:px-4" data-no-pan>
         <Button
           variant="outline"
           size="icon-sm"
-          aria-label="Previous week"
+          aria-label={`Previous ${period}`}
+          onPointerDown={(e) => e.stopPropagation()}
           onClick={() => shift(-1)}
         >
           <ChevronLeft className="h-4 w-4" />
         </Button>
-        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold tracking-tight">
-          {expanded ? format(monthCursor, "MMMM yyyy") : weekTitle(anchor)}
-        </h2>
-        <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setAnchor(weekStart(new Date()))}>
-          Today
-        </Button>
+        <h3 className="min-w-0 flex-1 truncate text-sm font-semibold tracking-tight">{title}</h3>
         <Button
-          variant={expanded ? "secondary" : "outline"}
+          variant="outline"
           size="sm"
           className="h-7 text-xs"
-          aria-pressed={expanded}
-          aria-label={expanded ? "Show this week" : "Show the month"}
-          onClick={() => setExpanded((v) => !v)}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => setCursor(new Date())}
         >
-          {expanded ? "Week" : "Month"}
+          Today
+        </Button>
+        <Segmented
+          ariaLabel="Calendar range"
+          value={span}
+          options={[
+            { value: "day", label: "Day" },
+            { value: "week", label: "Week" },
+            { value: "month", label: "Month" },
+          ]}
+          onChange={setSpan}
+        />
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1 text-xs"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => setGenerateOpen(true)}
+        >
+          <CalendarRange className="h-3.5 w-3.5" />
+          Generate
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1 text-xs"
+          disabled={!latestDue}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => {
+            if (!latestDue) return;
+            setCursor(parseISO(latestDue));
+          }}
+        >
+          <ChevronsRight className="h-3.5 w-3.5" />
+          End
         </Button>
         <Button
           variant="outline"
           size="icon-sm"
-          aria-label="Next week"
+          aria-label={`Next ${period}`}
+          onPointerDown={(e) => e.stopPropagation()}
           onClick={() => shift(1)}
         >
           <ChevronRight className="h-4 w-4" />
@@ -536,68 +578,93 @@ function PlanningCalendar({
           transition: `height ${HEIGHT_MS}ms ${EASE}`,
         }}
       >
-        <div ref={innerRef} className="relative">
-          <div
-            className={cn(expanded ? "pointer-events-none absolute inset-x-0 top-0 opacity-0" : "relative opacity-100")}
-            style={{ transition: `opacity 240ms ${EASE}` }}
-            aria-hidden={expanded}
-          >
+        <div ref={innerRef}>
+          {span === "week" && (
             <WeekFilmstrip
               anchor={anchor}
-              onAnchor={setAnchor}
+              onAnchor={setCursor}
               renderWeek={renderWeek}
               apiRef={apiRef}
             />
-          </div>
-          <div
-            className={cn(!expanded ? "pointer-events-none absolute inset-x-0 top-0 opacity-0" : "relative opacity-100")}
-            style={{
-              transform: `translate3d(${monthX}px, 0, 0)`,
-              transitionProperty: "opacity, transform",
-              transitionDuration: monthEase ? "280ms, 320ms" : "280ms, 0ms",
-              transitionTimingFunction: EASE,
-            }}
-            aria-hidden={!expanded}
-            onPointerDown={onMonthPointerDown}
-            onPointerMove={onMonthPointerMove}
-            onPointerUp={onMonthPointerUp}
-            onPointerCancel={onMonthPointerUp}
-          >
-            <div className="mb-1 grid grid-cols-7 gap-1 px-3 sm:px-4">
-              {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
-                <div
-                  key={d}
-                  className="px-1 text-center text-[10px] font-medium uppercase tracking-wide text-muted-foreground"
-                >
-                  {d}
-                </div>
-              ))}
+          )}
+          {span === "day" && (
+            <div className="px-3 pb-3 sm:px-4">
+              <DayCell
+                day={cursor}
+                tasks={tasksByDate.get(cursorKey) ?? []}
+                groups={groups}
+                inMonth
+                over={overDay === cursorKey}
+                compact={false}
+                focusedWeek
+                showWeekday
+                onFocus={onFocus}
+                onOpenDay={setOpenDay}
+              />
             </div>
-            <div className="grid grid-cols-7 gap-1 px-3 pb-3 sm:px-4">
-              {monthDays.map((day) => {
-                const key = format(day, "yyyy-MM-dd");
-                const inWeek =
-                  weekStart(day).getTime() === anchor.getTime();
-                return (
-                  <DayCell
-                    key={key}
-                    day={day}
-                    tasks={tasksByDate.get(key) ?? []}
-                    groups={groups}
-                    inMonth={isSameMonth(day, monthCursor)}
-                    over={overDay === key}
-                    compact={false}
-                    focusedWeek={inWeek}
-                    showWeekday={false}
-                    onFocus={onFocus}
-                  />
-                );
-              })}
+          )}
+          {span === "month" && (
+            <div>
+              <div className="mb-1 grid grid-cols-7 gap-1 px-3 sm:px-4">
+                {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
+                  <div
+                    key={d}
+                    className="px-1 text-center text-[10px] font-medium uppercase tracking-wide text-muted-foreground"
+                  >
+                    {d}
+                  </div>
+                ))}
+              </div>
+              <div className="grid grid-cols-7 gap-1 px-3 pb-3 sm:px-4">
+                {monthDays.map((day) => {
+                  const key = format(day, "yyyy-MM-dd");
+                  return (
+                    <DayCell
+                      key={key}
+                      day={day}
+                      tasks={tasksByDate.get(key) ?? []}
+                      groups={groups}
+                      inMonth={isSameMonth(day, cursor)}
+                      over={overDay === key}
+                      compact={false}
+                      focusedWeek={weekStart(day).getTime() === anchor.getTime()}
+                      showWeekday={false}
+                      onFocus={onFocus}
+                      onOpenDay={setOpenDay}
+                    />
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
-    </section>
+      {projectId && (
+        <CalendarDayDialog
+          dateKey={openDay}
+          open={!!openDay}
+          onOpenChange={(next) => {
+            if (!next) setOpenDay(null);
+          }}
+          tasks={openDay ? (tasksByDate.get(openDay) ?? []) : []}
+          projectId={projectId}
+        />
+      )}
+      <CalendarGenerateDialog
+        open={generateOpen}
+        onOpenChange={setGenerateOpen}
+        tasks={tasks}
+        groups={groups}
+        selectedIds={selectedTaskIds}
+        onApplied={(firstDate) => {
+          try {
+            setCursor(parseISO(firstDate));
+          } catch {
+            /* keep the current date */
+          }
+        }}
+      />
+    </div>
   );
 }
 
@@ -698,6 +765,120 @@ function moveGhost(el: HTMLDivElement | null, meta: GhostMeta | null, x: number,
   el.style.transform = `translate3d(${x - meta.offsetX}px, ${y - meta.offsetY}px, 0)`;
 }
 
+const SECTION_KEY = "projentic.planning.sections";
+type SectionId = "calendar" | "board" | "checklists";
+const DEFAULT_SECTIONS: SectionId[] = ["calendar", "board", "checklists"];
+const SECTION_LABEL: Record<SectionId, string> = {
+  calendar: "Calendar",
+  board: "Board",
+  checklists: "Checklists",
+};
+
+function readSectionOrder(): SectionId[] {
+  if (typeof localStorage === "undefined") return DEFAULT_SECTIONS;
+  try {
+    const raw = localStorage.getItem(SECTION_KEY);
+    if (!raw) return DEFAULT_SECTIONS;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return DEFAULT_SECTIONS;
+    const ids = parsed.filter(
+      (id): id is SectionId => id === "calendar" || id === "board" || id === "checklists",
+    );
+    if (ids.length !== 3 || new Set(ids).size !== 3) return DEFAULT_SECTIONS;
+    return ids;
+  } catch {
+    return DEFAULT_SECTIONS;
+  }
+}
+
+function saveSectionOrder(order: SectionId[]) {
+  try {
+    localStorage.setItem(SECTION_KEY, JSON.stringify(order));
+  } catch {
+    /* this preference stays in the browser */
+  }
+}
+
+function SectionHeader({
+  title,
+  index,
+  count,
+  onMove,
+  onGripDown,
+  onGripMove,
+  onGripUp,
+  children,
+}: {
+  title: string;
+  index: number;
+  count: number;
+  onMove: (dir: -1 | 1) => void;
+  onGripDown: (e: ReactPointerEvent<HTMLButtonElement>) => void;
+  onGripMove: (e: ReactPointerEvent<HTMLButtonElement>) => void;
+  onGripUp: (e: ReactPointerEvent<HTMLButtonElement>) => void;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2 sm:px-4">
+      <button
+        type="button"
+        data-section-grip
+        aria-label={`Move ${title}`}
+        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground/80 hover:bg-secondary hover:text-foreground"
+        onPointerDown={onGripDown}
+        onPointerMove={onGripMove}
+        onPointerUp={onGripUp}
+        onPointerCancel={onGripUp}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowUp") {
+            e.preventDefault();
+            onMove(-1);
+          }
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            onMove(1);
+          }
+        }}
+      >
+        <GripVertical className="h-4 w-4" />
+      </button>
+      <h2 className="text-sm font-semibold tracking-tight">{title}</h2>
+      <div className="ml-auto flex flex-wrap items-center gap-1.5">{children}</div>
+      <Popover>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            className="h-7 w-7"
+            aria-label={`${title} actions`}
+          >
+            <MoreHorizontal className="h-3.5 w-3.5" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="w-40 p-1">
+          <button
+            type="button"
+            disabled={index === 0}
+            className="flex w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-secondary disabled:opacity-40"
+            onClick={() => onMove(-1)}
+          >
+            Move up
+          </button>
+          <button
+            type="button"
+            disabled={index === count - 1}
+            className="flex w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-secondary disabled:opacity-40"
+            onClick={() => onMove(1)}
+          >
+            Move down
+          </button>
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
+}
+
 export function PlanningView() {
   const projectId = useStore((s) => s.activeProjectId);
   const tasks = useLayerTasks();
@@ -712,7 +893,12 @@ export function PlanningView() {
   const selectedTaskId = useStore((s) => s.selectedTaskId);
 
   const [showLocked, setShowLocked] = useState(false);
-  const [showAll, setShowAll] = useState(false);
+  const [sectionOrder, setSectionOrder] = useState<SectionId[]>(readSectionOrder);
+  const [dragSection, setDragSection] = useState<SectionId | null>(null);
+  const [sectionNudge, setSectionNudge] = useState<Partial<Record<SectionId, number>>>({});
+  const sectionEls = useRef<Partial<Record<SectionId, HTMLElement | null>>>({});
+  const gripDrag = useRef<{ id: SectionId; y: number; h: number; pointerId: number } | null>(null);
+  const flipFrom = useRef<Map<SectionId, number> | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -785,24 +971,22 @@ export function PlanningView() {
 
   useEffect(() => {
     if (!checklistFilterTaskId) return;
-    setShowAll(true);
     setFocusId(checklistFilterTaskId);
     useStore.setState({ checklistFilterTaskId: null });
   }, [checklistFilterTaskId]);
 
   useEffect(() => {
     const root = document.documentElement;
-    if (showAll) root.dataset.planningChecklists = "on";
-    else delete root.dataset.planningChecklists;
+    root.dataset.planningChecklists = "on";
     return () => {
       delete root.dataset.planningChecklists;
     };
-  }, [showAll]);
+  }, []);
 
   useEffect(() => {
-    if (!showAll) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || createOpen) return;
+      if (document.querySelector("[role='dialog']")) return;
       const t = e.target as HTMLElement | null;
       if (
         t &&
@@ -819,7 +1003,7 @@ export function PlanningView() {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [showAll, createOpen]);
+  }, [createOpen]);
 
   const orderedGroups = useMemo(
     () => (projectId ? flattenGroupTree(groups, projectId) : []),
@@ -976,10 +1160,125 @@ export function PlanningView() {
     if (!ids.length) clearDragUi();
   }), []);
 
+  const commitSectionOrder = (next: SectionId[]) => {
+    const from = new Map<SectionId, number>();
+    for (const id of sectionOrder) {
+      const top = sectionEls.current[id]?.getBoundingClientRect().top;
+      if (top != null) from.set(id, top);
+    }
+    flipFrom.current = from;
+    setSectionNudge({});
+    setDragSection(null);
+    setSectionOrder(next);
+    saveSectionOrder(next);
+  };
+
+  const moveSection = (id: SectionId, dir: -1 | 1) => {
+    const index = sectionOrder.indexOf(id);
+    const dest = index + dir;
+    if (index < 0 || dest < 0 || dest >= sectionOrder.length) return;
+    const next = sectionOrder.slice();
+    const [item] = next.splice(index, 1);
+    next.splice(dest, 0, item!);
+    commitSectionOrder(next);
+  };
+
+  useLayoutEffect(() => {
+    const from = flipFrom.current;
+    if (!from) return;
+    flipFrom.current = null;
+    const els: HTMLElement[] = [];
+    for (const id of sectionOrder) {
+      const el = sectionEls.current[id];
+      const prev = from.get(id);
+      if (!el || prev == null) continue;
+      const dy = prev - el.getBoundingClientRect().top;
+      if (Math.abs(dy) < 1) continue;
+      el.style.transition = "none";
+      el.style.transform = `translate3d(0, ${dy}px, 0)`;
+      els.push(el);
+    }
+    requestAnimationFrame(() => {
+      for (const el of els) {
+        el.style.transition = `transform 280ms ${EASE}`;
+        el.style.transform = "translate3d(0, 0, 0)";
+      }
+    });
+  }, [sectionOrder]);
+
+  const onGripDown = (id: SectionId, e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const el = sectionEls.current[id];
+    if (!el) return;
+    gripDrag.current = {
+      id,
+      y: e.clientY,
+      h: el.getBoundingClientRect().height,
+      pointerId: e.pointerId,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDragSection(id);
+  };
+
+  const onGripMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const drag = gripDrag.current;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const dy = e.clientY - drag.y;
+    const index = sectionOrder.indexOf(drag.id);
+    const threshold = Math.min(72, Math.max(36, drag.h * 0.25));
+    const steps =
+      dy > threshold
+        ? Math.min(sectionOrder.length - 1 - index, Math.max(1, Math.round(dy / threshold)))
+        : dy < -threshold
+          ? Math.max(-index, Math.min(-1, Math.round(dy / threshold)))
+          : 0;
+    const nextNudge: Partial<Record<SectionId, number>> = { [drag.id]: dy };
+    if (steps !== 0) {
+      const dir = Math.sign(steps);
+      for (let step = dir; Math.abs(step) <= Math.abs(steps); step += dir) {
+        const other = sectionOrder[index + step];
+        if (other) nextNudge[other] = dir > 0 ? -drag.h : drag.h;
+      }
+    }
+    setSectionNudge(nextNudge);
+  };
+
+  const onGripUp = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    const drag = gripDrag.current;
+    gripDrag.current = null;
+    if (!drag || e.pointerId !== drag.pointerId) {
+      setDragSection(null);
+      setSectionNudge({});
+      return;
+    }
+    const dy = e.clientY - drag.y;
+    const index = sectionOrder.indexOf(drag.id);
+    const threshold = Math.min(72, Math.max(36, drag.h * 0.25));
+    const steps =
+      dy > threshold
+        ? Math.min(sectionOrder.length - 1 - index, Math.max(1, Math.round(dy / threshold)))
+        : dy < -threshold
+          ? Math.max(-index, Math.min(-1, Math.round(dy / threshold)))
+          : 0;
+    if (!steps) {
+      setDragSection(null);
+      setSectionNudge({});
+      return;
+    }
+    const next = sectionOrder.slice();
+    const [item] = next.splice(index, 1);
+    next.splice(index + steps, 0, item!);
+    commitSectionOrder(next);
+  };
+
   const focusTask = (id: string) => {
     const task = tasks.find((t) => t.id === id);
     if (task && isLockedTask(task, tasks)) setShowLocked(true);
-    setShowAll(false);
     setOpenId(id);
     requestAnimationFrame(() => {
       document
@@ -1015,69 +1314,84 @@ export function PlanningView() {
           document.body,
         )}
 
-      <PlanningCalendar
-        tasksByDate={tasksByDate}
-        groups={groups}
-        overDay={overDay}
-        onFocus={focusTask}
-      />
-
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 sm:px-4">
-        <Button
-          size="sm"
-          variant={showAll ? "secondary" : "outline"}
-          className="h-7 gap-1.5 text-xs"
-          aria-pressed={showAll}
-          onClick={() => setShowAll((v) => !v)}
-        >
-          <ListChecks className="h-3.5 w-3.5" />
-          Checklists
-        </Button>
-        {showAll ? (
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 gap-1.5 text-xs"
-            onClick={() => setCreateOpen(true)}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            New checklist
-          </Button>
-        ) : (
-          <Button
-            size="sm"
-            variant={showLocked ? "secondary" : "outline"}
-            className="h-7 gap-1.5 text-xs"
-            onClick={() => setShowLocked((v) => !v)}
-          >
-            {showLocked ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-            {showLocked ? "Hide locked" : "Show locked"}
-            {lockedCount > 0 && (
-              <span className="text-muted-foreground tabular">({lockedCount})</span>
-            )}
-          </Button>
-        )}
-        {!showAll && (
-          <p className="text-[11px] text-muted-foreground">
-            Drag a card onto a day to set when it’s due.
-          </p>
-        )}
-      </div>
-
       {projectId && (
         <CreateChecklistDialog
           projectId={projectId}
           open={createOpen}
           onOpenChange={setCreateOpen}
-          onCreated={(id) => {
-            setShowAll(true);
-            setFocusId(id);
-          }}
+          onCreated={(id) => setFocusId(id)}
         />
       )}
 
-      {showAll ? (
-        <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <section
+          data-planning-section="calendar"
+          ref={(node) => {
+            sectionEls.current.calendar = node;
+          }}
+          className="relative border-b border-border"
+          style={{
+            order: sectionOrder.indexOf("calendar"),
+            transform: sectionNudge.calendar
+              ? `translate3d(0, ${sectionNudge.calendar}px, 0)`
+              : undefined,
+            transition: dragSection === "calendar" ? "none" : `transform 280ms ${EASE}`,
+            zIndex: dragSection === "calendar" ? 5 : undefined,
+          }}
+        >
+          <SectionHeader
+            title="Calendar"
+            index={sectionOrder.indexOf("calendar")}
+            count={sectionOrder.length}
+            onMove={(dir) => moveSection("calendar", dir)}
+            onGripDown={(e) => onGripDown("calendar", e)}
+            onGripMove={onGripMove}
+            onGripUp={onGripUp}
+          />
+          <PlanningCalendar
+            tasks={tasks}
+            tasksByDate={tasksByDate}
+            groups={groups}
+            overDay={overDay}
+            onFocus={focusTask}
+          />
+        </section>
+
+        <section
+          data-planning-section="checklists"
+          ref={(node) => {
+            sectionEls.current.checklists = node;
+          }}
+          className="border-b border-border"
+          style={{
+            order: sectionOrder.indexOf("checklists"),
+            transform: sectionNudge.checklists
+              ? `translate3d(0, ${sectionNudge.checklists}px, 0)`
+              : undefined,
+            transition: dragSection === "checklists" ? "none" : `transform 280ms ${EASE}`,
+            zIndex: dragSection === "checklists" ? 5 : undefined,
+          }}
+        >
+          <SectionHeader
+            title="Checklists"
+            index={sectionOrder.indexOf("checklists")}
+            count={sectionOrder.length}
+            onMove={(dir) => moveSection("checklists", dir)}
+            onGripDown={(e) => onGripDown("checklists", e)}
+            onGripMove={onGripMove}
+            onGripUp={onGripUp}
+          >
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1.5 text-xs"
+              onClick={() => setCreateOpen(true)}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              New checklist
+            </Button>
+          </SectionHeader>
+          <div className="max-h-[32rem] overflow-y-auto p-3 sm:p-4">
           <div className="mx-auto grid max-w-3xl gap-3">
             {allLists.length === 0 ? (
               <p className="py-16 text-center text-sm text-muted-foreground">
@@ -1107,9 +1421,50 @@ export function PlanningView() {
               })
             )}
           </div>
-        </div>
-      ) : (
-        <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-3 sm:p-4">
+          </div>
+        </section>
+
+        <section
+          data-planning-section="board"
+          ref={(node) => {
+            sectionEls.current.board = node;
+          }}
+          className="border-b border-border"
+          style={{
+            order: sectionOrder.indexOf("board"),
+            transform: sectionNudge.board
+              ? `translate3d(0, ${sectionNudge.board}px, 0)`
+              : undefined,
+            transition: dragSection === "board" ? "none" : `transform 280ms ${EASE}`,
+            zIndex: dragSection === "board" ? 5 : undefined,
+          }}
+        >
+          <SectionHeader
+            title="Board"
+            index={sectionOrder.indexOf("board")}
+            count={sectionOrder.length}
+            onMove={(dir) => moveSection("board", dir)}
+            onGripDown={(e) => onGripDown("board", e)}
+            onGripMove={onGripMove}
+            onGripUp={onGripUp}
+          >
+            <Button
+              size="sm"
+              variant={showLocked ? "secondary" : "outline"}
+              className="h-7 gap-1.5 text-xs"
+              onClick={() => setShowLocked((v) => !v)}
+            >
+              {showLocked ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+              {showLocked ? "Hide locked" : "Show locked"}
+              {lockedCount > 0 && (
+                <span className="text-muted-foreground tabular">({lockedCount})</span>
+              )}
+            </Button>
+            <p className="text-[11px] text-muted-foreground">
+              Drag a card onto a day to set when it’s due.
+            </p>
+          </SectionHeader>
+          <div className="flex h-[32rem] gap-3 overflow-x-auto p-3 sm:p-4">
           {KANBAN_COLUMNS.map((col) => {
             const sections = byCol[col.id];
             const visibleCount = sections.reduce((n, s) => n + s.tasks.length, 0);
@@ -1246,8 +1601,9 @@ export function PlanningView() {
               </div>
             );
           })}
-        </div>
-      )}
+          </div>
+        </section>
+      </div>
     </div>
   );
 }

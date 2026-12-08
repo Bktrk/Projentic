@@ -83,7 +83,7 @@ function buildDueDateSlots(
   return keys;
 }
 
-function CalendarGenerateDialog({
+export function CalendarGenerateDialog({
   open,
   onOpenChange,
   tasks,
@@ -277,7 +277,7 @@ function CalendarGenerateDialog({
   );
 }
 
-function CalendarDayDialog({
+export function CalendarDayDialog({
   dateKey,
   open,
   onOpenChange,
