@@ -93,7 +93,7 @@ export function TaskRow({
             selectTask(task.id);
           }
         }}
-        className="task-row group"
+        className="task-row group data-[drag-source]:opacity-50 data-[drop-over]:bg-primary/10 data-[drop-over]:ring-1 data-[drop-over]:ring-primary/30 data-[drop-mode=before]:border-t-2 data-[drop-mode=before]:border-primary data-[drop-mode=after]:border-b-2 data-[drop-mode=after]:border-primary"
       >
         {draggable && (
           <DragHandle
@@ -101,6 +101,7 @@ export function TaskRow({
             className="opacity-0 group-hover:opacity-60 max-md:opacity-60"
             onPointerDown={(e) => {
               e.stopPropagation();
+              (e.currentTarget.closest("[data-drop-id]") as HTMLElement | null)?.setAttribute("data-drag-source", "");
               startGripDrag(e, [task.id], "task");
               setDragging(true);
               onDragStart?.(task.id);

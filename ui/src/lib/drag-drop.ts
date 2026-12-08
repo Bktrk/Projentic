@@ -121,9 +121,25 @@ function sameHover(a: PointerHit | null, b: PointerHit | null) {
   return a?.zone === b?.zone && a?.id === b?.id && a?.mode === b?.mode;
 }
 
+let paintedDrop: HTMLElement | null = null;
+
+function paintDrop(hit: PointerHit | null) {
+  const el = hit?.el ?? null;
+  if (paintedDrop && paintedDrop !== el) {
+    delete paintedDrop.dataset.dropOver;
+    delete paintedDrop.dataset.dropMode;
+  }
+  paintedDrop = el;
+  if (!el) return;
+  el.dataset.dropOver = "";
+  if (hit?.mode) el.dataset.dropMode = hit.mode;
+  else delete el.dataset.dropMode;
+}
+
 function setHover(hit: PointerHit | null) {
   if (sameHover(hoverHit, hit)) return;
   hoverHit = hit;
+  paintDrop(hit);
   hoverSubs.forEach((fn) => fn(hit));
 }
 
@@ -146,6 +162,9 @@ export function beginPointerDrag(
 export function endPointerDrag() {
   dragSession = null;
   setHover(null);
+  document.querySelectorAll("[data-drag-source]").forEach((el) => {
+    el.removeAttribute("data-drag-source");
+  });
   dragSubs.forEach((fn) => fn([]));
 }
 

@@ -1,11 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
 import type { Task } from "@/lib/types";
-import {
-  onPointerDrop,
-  subscribePointerDrag,
-  usePointerDropHover,
-  type DropMode,
-} from "@/lib/drag-drop";
+import { onPointerDrop, type DropMode } from "@/lib/drag-drop";
 
 type DropSpot =
   | { kind: "task"; id: string; mode: DropMode }
@@ -30,16 +25,6 @@ export function useOutlineTaskDrag({
   updateTask: (id: string, patch: Partial<Task>) => void;
   enabled?: boolean;
 }) {
-  const hover = usePointerDropHover();
-  const [dragId, setDragId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!enabled) return;
-    return subscribePointerDrag((ids) => {
-      setDragId(ids[0] ?? null);
-    });
-  }, [enabled]);
-
   const placeInGroup = useCallback(
     (
       destGroupId: string,
@@ -110,19 +95,12 @@ export function useOutlineTaskDrag({
     });
   }, [applyDrop, enabled]);
 
-  const taskDropMode = (taskId: string): DropMode | null => {
-    if (!enabled || !dragId) return null;
-    if (hover?.zone === "row" && hover.id === taskId) {
-      return hover.mode ?? null;
-    }
-    return null;
-  };
+  const taskDropMode = (_taskId: string): DropMode | null => null;
 
-  const isGroupDropTarget = (groupId: string) =>
-    enabled && !!dragId && hover?.zone === "group" && hover.id === groupId;
+  const isGroupDropTarget = (_groupId: string) => false;
 
   return {
-    dragId: enabled ? dragId : null,
+    dragId: null,
     taskDropMode,
     isGroupDropTarget,
   };

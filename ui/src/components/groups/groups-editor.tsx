@@ -34,7 +34,6 @@ import {
   gripHandleClassName,
   onPointerDrop,
   startGripDrag,
-  usePointerDropHover,
 } from "@/lib/drag-drop";
 
 interface GroupsEditorProps {
@@ -82,14 +81,7 @@ export function GroupsEditor({
     id: string;
     mode: "into" | "before" | "after";
   } | null>(null);
-  const hover = usePointerDropHover();
-  const shownDrop =
-    dragId && hover && (hover.zone === "row" || hover.zone === "group")
-      ? {
-          id: hover.id,
-          mode: (hover.mode ?? "into") as "into" | "before" | "after",
-        }
-      : dropTarget;
+  const shownDrop = dropTarget;
 
   const flatAll = useMemo(
     () => flattenGroupTree(groups, projectId),
@@ -339,7 +331,7 @@ export function GroupsEditor({
                     dragId === g.id,
                     isDropInto || isDropBefore || isDropAfter,
                     isDropInto ? "into" : isDropBefore ? "before" : isDropAfter ? "after" : null,
-                    "gap-1 px-1 py-1",
+                    "gap-1 px-1 py-1 data-[drag-source]:opacity-50 data-[drop-over]:bg-primary/10 data-[drop-over]:ring-1 data-[drop-over]:ring-primary/30 data-[drop-mode=before]:border-t-2 data-[drop-mode=before]:border-primary data-[drop-mode=after]:border-b-2 data-[drop-mode=after]:border-primary data-[drop-mode=into]:ring-2 data-[drop-mode=into]:ring-primary/40",
                     isAddRoot && "ring-1 ring-primary/40 bg-primary/5",
                   )}
                   style={{ paddingLeft: 4 + g.depth * 14 }}
@@ -347,8 +339,9 @@ export function GroupsEditor({
                   <span
                     draggable
                     onPointerDown={(e) => {
+                      (e.currentTarget.closest("[data-drop-id]") as HTMLElement | null)?.setAttribute("data-drag-source", "");
+                      dragIdRef.current = g.id;
                       startGripDrag(e, [g.id], "group");
-                      setDragId(g.id);
                     }}
                     onDragStart={(e) => {
                       e.dataTransfer.effectAllowed = "move";

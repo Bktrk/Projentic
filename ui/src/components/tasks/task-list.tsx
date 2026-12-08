@@ -273,6 +273,7 @@ export function TaskList({ search = "" }: { search?: string }) {
           className={cn(
             "mb-4 rounded-lg transition-colors",
             isGroupDropTarget(g.id) && "bg-primary/5 ring-1 ring-primary/30",
+            "data-[drop-over]:bg-primary/5 data-[drop-over]:ring-1 data-[drop-over]:ring-primary/30",
           )}
           style={{ marginLeft: g.depth * 12 }}
         >

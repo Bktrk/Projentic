@@ -3,13 +3,10 @@ import { useEffect } from "react";
 import { GripVertical } from "lucide-react";
 import {
   cnDropRow,
-  dropIndicatorClassName,
   dropModeFromEvent,
   gripHandleClassName,
   onPointerDrop,
   startGripDrag,
-  subscribePointerDrag,
-  usePointerDropHover,
   type DropMode,
   type DropTarget,
 } from "@/lib/drag-drop";
@@ -46,27 +43,14 @@ export function SortableRow({
   contentClassName?: string;
   disabled?: boolean;
 }) {
-  const hover = usePointerDropHover();
-  const pointerHit = hover?.zone === "row" && hover.id === id;
   const isSource = dragId === id;
-  const isTarget = pointerHit || dropTarget?.id === id;
-  const mode = pointerHit
-    ? (hover?.mode ?? null)
-    : isTarget
-      ? dropTarget!.mode
-      : null;
+  const isTarget = dropTarget?.id === id;
+  const mode = isTarget ? dropTarget!.mode : null;
 
   const clear = () => {
     onDragId(null);
     onDropTarget(null);
   };
-
-  useEffect(() => {
-    return subscribePointerDrag((ids) => {
-      if (ids[0] === id) onDragId(id);
-      else if (dragId === id) onDragId(null);
-    });
-  }, [id, dragId, onDragId]);
 
   useEffect(() => {
     return onPointerDrop(({ ids, hit }) => {
@@ -80,13 +64,16 @@ export function SortableRow({
 
   return (
     <li className={cn("list-none", className)}>
-      {isTarget && mode === "before" && (
-        <div className={cn(dropIndicatorClassName(), "mb-0.5")} />
-      )}
       <div
         data-drop-id={id}
         data-drop-into={allowInto ? "1" : undefined}
-        className={cnDropRow(isSource, !!isTarget, mode, contentClassName)}
+        className={cnDropRow(
+          isSource,
+          !!isTarget,
+          mode,
+          "data-[drag-source]:opacity-50 data-[drop-over]:bg-primary/10 data-[drop-over]:ring-1 data-[drop-over]:ring-primary/30 data-[drop-mode=before]:border-t-2 data-[drop-mode=before]:border-primary data-[drop-mode=after]:border-b-2 data-[drop-mode=after]:border-primary data-[drop-mode=into]:ring-2 data-[drop-mode=into]:ring-primary/50",
+          contentClassName,
+        )}
         onDragOver={(e) => {
           if (disabled) return;
           const types = Array.from(e.dataTransfer.types);
@@ -133,8 +120,8 @@ export function SortableRow({
             draggable
             onPointerDown={(e) => {
               if (disabled) return;
+              e.currentTarget.closest("[data-drop-id]")?.setAttribute("data-drag-source", "");
               startGripDrag(e, [id], "row");
-              onDragId(id);
             }}
             onDragStart={(e) => {
               e.dataTransfer.effectAllowed = "move";
@@ -153,12 +140,6 @@ export function SortableRow({
         )}
         {children}
       </div>
-      {isTarget && mode === "after" && (
-        <div className={cn(dropIndicatorClassName(), "mt-0.5")} />
-      )}
-      {isTarget && mode === "into" && (
-        <div className="sr-only">Drop into</div>
-      )}
     </li>
   );
 }
