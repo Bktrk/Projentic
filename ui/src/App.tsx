@@ -25,6 +25,7 @@ import {
   syncWatchedFilePaths,
 } from "@/lib/watched-file";
 import { allowAppDataWrites } from "@/lib/desktop-storage";
+import { openRequestedView, seedBrowserWorkspace } from "@/mocks/demo-project";
 import { onWorkspaceSettled, workspaceSnapshot } from "./api";
 import { StoriesShell } from "@/components/stories/stories-shell";
 import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from "react";
@@ -224,6 +225,13 @@ export function App() {
     const seed = async () => {
       if (useStore.getState().projects.length > 0) {
         allowAppDataWrites(true);
+        openRequestedView();
+        return;
+      }
+      if (seedBrowserWorkspace()) {
+        openRequestedView();
+        allowAppDataWrites(true);
+        useStore.setState((state) => ({ sidebarOpen: state.sidebarOpen }));
         return;
       }
       allowAppDataWrites(false);
@@ -255,6 +263,7 @@ export function App() {
         console.error(error);
       } finally {
         if (!cancel) {
+          openRequestedView();
           allowAppDataWrites(true);
           useStore.setState((state) => ({ sidebarOpen: state.sidebarOpen }));
         }
