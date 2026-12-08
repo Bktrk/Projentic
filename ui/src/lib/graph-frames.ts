@@ -6,12 +6,14 @@
  * every frame and never feeds back into the physics. Projects keep apart via
  * `separateProjects`, which runs after the force tick and nudges whole projects.
  */
-import { GRAPH_EASE_TAU, graphEaseK } from "./graph-ease";
+import { GRAPH_EASE_TAU, graphEaseDt, graphEaseK } from "./graph-ease";
 
 export const FRAME_PAD = 48;
 export const FRAME_LABEL_H = 24;
 /** Empty space kept between two project frames by `separateProjects`. */
 export const FRAME_GAP = 32;
+/** Edge-to-edge margin when project frames pack in layer order. */
+export const PACK_GAP = 48;
 /** Share of the remaining overlap resolved per tick (eased, never a snap). */
 export const FRAME_SEPARATE_RATE = 0.2;
 /** Stop easing a frame once every edge is within this many world px. */
@@ -115,6 +117,218 @@ export type SeparationScratch = { acc: Map<string, SepAcc>; list: SepAcc[] };
 
 export function createSeparationScratch(): SeparationScratch {
   return { acc: new Map(), list: [] };
+}
+
+export type PackBox = FrameBox & { id: string };
+
+export type PackShift = {
+  x: number;
+  y: number;
+  tx: number;
+  ty: number;
+  seen: boolean;
+};
+
+/** Reused across frames so packing does not allocate in the sim loop. */
+export type PackState = {
+  shifts: Map<string, PackShift>;
+  originX: number;
+  originY: number;
+  lastMs: number;
+  boxes: PackBox[];
+  acc: Map<string, FrameBox & { n: number }>;
+  live: Set<string>;
+};
+
+export function resetPackState(state: PackState): void {
+  state.shifts.clear();
+  state.lastMs = 0;
+  state.boxes.length = 0;
+  state.live.clear();
+}
+
+export function createPackState(): PackState {
+  return {
+    shifts: new Map(),
+    originX: 0,
+    originY: 0,
+    lastMs: 0,
+    boxes: [],
+    acc: new Map(),
+    live: new Set(),
+  };
+}
+
+/**
+ * Frame boxes for `order`, skipping projects with no positioned members.
+ * Order is the stable layer order; unknown projects are omitted.
+ */
+export function boxesInOrder(
+  points: Iterable<{ id: string; x: number; y: number }>,
+  projectOf: { get(id: string): string | undefined },
+  order: readonly string[],
+  hw: number,
+  hh: number,
+  pad = FRAME_PAD,
+  labelH = FRAME_LABEL_H,
+): PackBox[] {
+  const acc = new Map<string, FrameBox & { n: number }>();
+  for (const p of points) {
+    const pid = projectOf.get(p.id);
+    if (!pid) continue;
+    let a = acc.get(pid);
+    if (!a) {
+      a = { minX: p.x, minY: p.y, maxX: p.x, maxY: p.y, n: 0 };
+      acc.set(pid, a);
+    }
+    a.n += 1;
+    if (p.x < a.minX) a.minX = p.x;
+    if (p.x > a.maxX) a.maxX = p.x;
+    if (p.y < a.minY) a.minY = p.y;
+    if (p.y > a.maxY) a.maxY = p.y;
+  }
+  const out: PackBox[] = [];
+  for (let i = 0; i < order.length; i++) {
+    const id = order[i];
+    const a = acc.get(id);
+    if (!a?.n) continue;
+    out.push({
+      id,
+      minX: a.minX - hw - pad,
+      maxX: a.maxX + hw + pad,
+      minY: a.minY - hh - pad - labelH,
+      maxY: a.maxY + hh + pad,
+    });
+  }
+  return out;
+}
+
+/**
+ * Shifts that stack `boxes` top-to-bottom, left edges on `originX`,
+ * tops starting at `originY`, with `gap` between frame edges.
+ */
+export function columnPackTargets(
+  boxes: readonly PackBox[],
+  originX: number,
+  originY: number,
+  gap = PACK_GAP,
+): Map<string, { x: number; y: number }> {
+  const out = new Map<string, { x: number; y: number }>();
+  let y = originY;
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    out.set(b.id, { x: originX - b.minX, y: y - b.minY });
+    y += b.maxY - b.minY + gap;
+  }
+  return out;
+}
+
+/**
+ * Ease each on-layer project toward a packed column. The shift is one
+ * translation for the whole project, so nodes keep their layout inside the box.
+ * The first arrangement anchors the column; later resizes and toggles slide.
+ * Returns the largest remaining shift (world px).
+ */
+export function stepProjectPack(
+  state: PackState,
+  points: Iterable<{ id: string; x: number; y: number }>,
+  projectOf: { get(id: string): string | undefined },
+  order: readonly string[],
+  hw: number,
+  hh: number,
+  nowMs: number,
+  gap = PACK_GAP,
+): number {
+  const { shifts, acc, boxes } = state;
+  for (const a of acc.values()) {
+    a.n = 0;
+    a.minX = Infinity;
+    a.minY = Infinity;
+    a.maxX = -Infinity;
+    a.maxY = -Infinity;
+  }
+  for (const p of points) {
+    const pid = projectOf.get(p.id);
+    if (!pid) continue;
+    let a = acc.get(pid);
+    if (!a) {
+      a = {
+        minX: Infinity,
+        minY: Infinity,
+        maxX: -Infinity,
+        maxY: -Infinity,
+        n: 0,
+      };
+      acc.set(pid, a);
+    }
+    a.n += 1;
+    if (p.x < a.minX) a.minX = p.x;
+    if (p.x > a.maxX) a.maxX = p.x;
+    if (p.y < a.minY) a.minY = p.y;
+    if (p.y > a.maxY) a.maxY = p.y;
+  }
+  boxes.length = 0;
+  for (let i = 0; i < order.length; i++) {
+    const id = order[i];
+    const a = acc.get(id);
+    if (!a?.n) continue;
+    boxes.push({
+      id,
+      minX: a.minX - hw - FRAME_PAD,
+      maxX: a.maxX + hw + FRAME_PAD,
+      minY: a.minY - hh - FRAME_PAD - FRAME_LABEL_H,
+      maxY: a.maxY + hh + FRAME_PAD,
+    });
+  }
+  if (!boxes.length) return 0;
+
+  let carry = false;
+  for (let i = 0; i < boxes.length; i++) {
+    if (shifts.get(boxes[i].id)?.seen) {
+      carry = true;
+      break;
+    }
+  }
+  if (!carry) {
+    state.originX = boxes[0].minX;
+    state.originY = boxes[0].minY;
+  }
+
+  const dt = graphEaseDt(nowMs, state.lastMs);
+  state.lastMs = nowMs;
+  const k = graphEaseK(dt);
+  const live = state.live;
+  live.clear();
+  let cursorY = state.originY;
+  let maxLeft = 0;
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    live.add(b.id);
+    const tx = state.originX - b.minX;
+    const ty = cursorY - b.minY;
+    cursorY += b.maxY - b.minY + gap;
+    let s = shifts.get(b.id);
+    if (!s) {
+      s = { x: 0, y: 0, tx, ty, seen: false };
+      shifts.set(b.id, s);
+    }
+    s.tx = tx;
+    s.ty = ty;
+    s.seen = true;
+    s.x += (s.tx - s.x) * k;
+    s.y += (s.ty - s.y) * k;
+    const left = Math.max(Math.abs(s.tx - s.x), Math.abs(s.ty - s.y));
+    if (left < FRAME_SETTLE_EPS) {
+      s.x = s.tx;
+      s.y = s.ty;
+    } else if (left > maxLeft) {
+      maxLeft = left;
+    }
+  }
+  for (const id of shifts.keys()) {
+    if (!live.has(id)) shifts.delete(id);
+  }
+  return maxLeft;
 }
 
 type Body = { id: string; x: number; y: number };

@@ -63,13 +63,19 @@ import {
   panZoomAboutPoint,
 } from "@/lib/graph-ease";
 import {
+  boxesInOrder,
+  columnPackTargets,
+  createPackState,
   createSeparationScratch,
   easeFrame,
+  resetPackState,
   seedDriftByProject,
   separateProjects,
+  stepProjectPack,
   syncBodies,
   updateFrameTargets,
   type EasedFrame,
+  type PackState,
 } from "@/lib/graph-frames";
 import {
   NODE_H,
@@ -452,6 +458,28 @@ function setPaintEdgesPlain(cache: PaintCache, plain: boolean) {
       if (marker) line.setAttribute("marker-end", marker);
     }
   }
+}
+
+/** Fit the camera to the packed column, not the gapped layout the nodes still occupy. */
+function packedFitNodes(
+  nodes: DrawNode[],
+  projects: { id: string }[],
+): { x: number; y: number }[] {
+  if (projects.length < 2) return nodes;
+  const projectOf = new Map<string, string>();
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    const pid = n.task?.projectId ?? n.group?.projectId;
+    if (pid) projectOf.set(n.id, pid);
+  }
+  const order = projects.map((p) => p.id);
+  const boxes = boxesInOrder(nodes, projectOf, order, NODE_W / 2, NODE_H / 2);
+  if (boxes.length < 2) return nodes;
+  const shifts = columnPackTargets(boxes, boxes[0].minX, boxes[0].minY);
+  return nodes.map((n) => {
+    const s = shifts.get(projectOf.get(n.id) ?? "");
+    return { x: n.x + (s?.x ?? 0), y: n.y + (s?.y ?? 0) };
+  });
 }
 
 function nodesWorldBounds(nodes: { x: number; y: number }[], pad: number) {
@@ -1133,6 +1161,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
     startY: number;
     origX: number;
     origY: number;
+    startShiftX: number;
+    startShiftY: number;
     moved: boolean;
     wasPinned: boolean;
     targetX: number;
@@ -1181,6 +1211,54 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const scratchRef = useRef(createForceScratch());
   const svgRef = useRef<SVGSVGElement | null>(null);
   const sepScratchRef = useRef(createSeparationScratch());
+  const packRef = useRef<PackState>(createPackState());
+  const visualRef = useRef(new Map<string, ForceBody>());
+  const packProjectOfRef = useRef(new Map<string, string>());
+  const packOrderRef = useRef<string[]>([]);
+  const syncPackProjectOf = () => {
+    const m = packProjectOfRef.current;
+    m.clear();
+    for (const [id, pid] of taskProjectMapRef.current) m.set(id, pid);
+    const subs = sceneSubgroupsRef.current;
+    for (let i = 0; i < subs.length; i++) {
+      m.set(`g:${subs[i].id}`, subs[i].projectId);
+    }
+    const projects = layerProjectsRef.current;
+    const order = packOrderRef.current;
+    order.length = 0;
+    for (let i = 0; i < projects.length; i++) order.push(projects[i].id);
+  };
+  const shiftOf = (id: string) => {
+    if (!layeredAllModeRef.current) return { x: 0, y: 0 };
+    const pid = packProjectOfRef.current.get(id);
+    const s = pid ? packRef.current.shifts.get(pid) : undefined;
+    return s ? { x: s.x, y: s.y } : { x: 0, y: 0 };
+  };
+  const paintPositions = () => {
+    const bodies = bodiesRef.current;
+    if (!layeredAllModeRef.current) return bodies;
+    syncPackProjectOf();
+    const shifts = packRef.current.shifts;
+    if (shifts.size === 0) return bodies;
+    const out = visualRef.current;
+    const projectOf = packProjectOfRef.current;
+    for (const id of out.keys()) if (!bodies.has(id)) out.delete(id);
+    for (const b of bodies.values()) {
+      const s = shifts.get(projectOf.get(b.id) ?? "");
+      const x = b.x + (s?.x ?? 0);
+      const y = b.y + (s?.y ?? 0);
+      const prev = out.get(b.id);
+      if (prev) {
+        prev.x = x;
+        prev.y = y;
+      } else {
+        out.set(b.id, { id: b.id, x, y, vx: 0, vy: 0 });
+      }
+    }
+    return out;
+  };
+  const packApiRef = useRef({ syncPackProjectOf, shiftOf, paintPositions });
+  packApiRef.current = { syncPackProjectOf, shiftOf, paintPositions };
   const svgFramesRef = useRef<SvgRectFrames>({
     projectOf: new Map(),
     frames: new Map(),
@@ -1684,8 +1762,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (!isForce) {
       simRunningRef.current = false;
       setSimRunning(false);
-      bodiesRef.current.clear();
-      pinnedRef.current.clear();
+    bodiesRef.current.clear();
+    pinnedRef.current.clear();
+    resetPackState(packRef.current);
+      resetPackState(packRef.current);
       const drawn = new Map<string, { x: number; y: number }>();
       for (const id of ids) drawn.set(id, placedOf(id));
       algoPosRef.current = seed;
@@ -1702,6 +1782,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (sceneSpaceRef.current !== sceneSpace) {
       bodies.clear();
       pinned.clear();
+      resetPackState(packRef.current);
       sceneSpaceRef.current = sceneSpace;
     }
 
@@ -1827,7 +1908,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const paintNow = useCallback(() => {
     if (!useSvgRenderer) {
       rendererRef.current?.setPositions(
-        positionsForPaint(bodiesRef.current, nodesRef.current),
+        positionsForPaint(packApiRef.current.paintPositions(), nodesRef.current),
       );
       return;
     }
@@ -1843,7 +1924,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     }
     const framesMoving = paintForceSvg(
       paintCacheRef.current,
-      bodiesRef.current,
+      packApiRef.current.paintPositions(),
       depthOfForPaint(),
       layeredAllModeRef.current && groupPhysicsRef.current
         ? {
@@ -1888,7 +1969,12 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const last = dragEaseLastTRef.current;
     const dt = graphEaseDt(now, last);
     dragEaseLastTRef.current = now;
-    const settled = easeToward(body, { x: drag.targetX, y: drag.targetY }, dt);
+    const off = packApiRef.current.shiftOf(drag.id);
+    const settled = easeToward(
+      body,
+      { x: drag.targetX - off.x, y: drag.targetY - off.y },
+      dt,
+    );
     body.vx = 0;
     body.vy = 0;
     return settled;
@@ -1982,6 +2068,19 @@ export function GraphView({ active = true }: { active?: boolean }) {
         simRafRef.current = requestAnimationFrame(loop);
         return;
       }
+      let packLeft = 0;
+      if (layeredAllModeRef.current) {
+        packApiRef.current.syncPackProjectOf();
+        packLeft = stepProjectPack(
+          packRef.current,
+          bodiesRef.current.values(),
+          packProjectOfRef.current,
+          packOrderRef.current,
+          NODE_W / 2,
+          NODE_H / 2,
+          now,
+        );
+      }
       const drag = dragNode.current;
       if (drag?.moved) {
         const settled = applyDragEase(now);
@@ -2043,6 +2142,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
         }
         noteGraphSimTick();
       }
+      if (packLeft > energy) energy = packLeft;
       paintNow();
       // Ease the last bit of motion so the velocity cutoff isn't a hard stop.
       if (!dragNode.current && energy < FORCE_SLEEP_ENERGY * 2.5) {
@@ -2858,7 +2958,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
   useEffect(() => {
     if (size.w < 2 || size.h < 2 || !visibleNodes.length) return;
     if (didFitZoom.current) return;
-    const b = nodesWorldBounds(visibleNodes, 80);
+    const b = nodesWorldBounds(packedFitNodes(visibleNodes, layerProjects), 80);
     const bw = Math.max(1, b.maxX - b.minX);
     const bh = Math.max(1, b.maxY - b.minY);
     const midX = (b.minX + b.maxX) / 2;
@@ -2877,7 +2977,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
       panTargetRef.current = { x: panRef.current.x, y: panRef.current.y };
     }
     flushCamera();
-  }, [size.w, size.h, visibleNodes.length, flushCamera, visibleNodes]);
+  }, [size.w, size.h, visibleNodes.length, flushCamera, visibleNodes, layerProjects]);
 
   const hopGroup = useCallback(
     (dir: -1 | 1) => {
@@ -2946,14 +3046,15 @@ export function GraphView({ active = true }: { active?: boolean }) {
       const n = hit?.kind === "node" ? nodeByIdRef.current.get(hit.id) : null;
       if (!n?.task) return null;
       const p = bodiesRef.current.get(n.id) ?? n;
+      const off = packApiRef.current.shiftOf(n.id);
       const depth = depthActiveRef.current
         ? depthTransform(cardLayersRef.current.get(n.task.id) ?? 0)
         : null;
       return {
         taskId: n.task.id,
         rect: screenNodeRect(
-          p.x,
-          p.y,
+          p.x + off.x,
+          p.y + off.y,
           depth,
           { x: panRef.current.x, y: panRef.current.y, k: scaleRef.current || 1 },
           { left: box.left, top: box.top },
@@ -2975,10 +3076,11 @@ export function GraphView({ active = true }: { active?: boolean }) {
       for (const n of nodesRef.current) {
         if (!n.task) continue;
         const p = bodiesRef.current.get(n.id) ?? n;
+        const off = packApiRef.current.shiftOf(n.id);
         if (
           rectsOverlap(
-            p.x - NODE_W / 2,
-            p.y - NODE_H / 2,
+            p.x + off.x - NODE_W / 2,
+            p.y + off.y - NODE_H / 2,
             NODE_W,
             NODE_H,
             x,
@@ -3114,8 +3216,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
       drag.moved = true;
     }
     if (!drag.moved) return;
-    drag.targetX = drag.origX + dx;
-    drag.targetY = drag.origY + dy;
+    drag.targetX = drag.origX + drag.startShiftX + dx;
+    drag.targetY = drag.origY + drag.startShiftY + dy;
     wakeSim();
     ensureDragEaseRaf();
   };
@@ -3126,8 +3228,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const s = scaleRef.current || 1;
     const dx = (e.clientX - drag.startX) / s;
     const dy = (e.clientY - drag.startY) / s;
-    const x = drag.origX + dx;
-    const y = drag.origY + dy;
+    const x = drag.origX + drag.startShiftX + dx;
+    const y = drag.origY + drag.startShiftY + dy;
     const id = drag.id;
     const moved = drag.moved || Math.hypot(dx, dy) > 2;
     const persistPin = (px: number, py: number) => {
@@ -3317,16 +3419,20 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const body = bodiesRef.current.get(n.id);
     const ox = body?.x ?? n.x;
     const oy = body?.y ?? n.y;
+    packApiRef.current.syncPackProjectOf();
+    const off = packApiRef.current.shiftOf(n.id);
     dragNode.current = {
       id: n.id,
       startX: e.clientX,
       startY: e.clientY,
       origX: ox,
       origY: oy,
+      startShiftX: off.x,
+      startShiftY: off.y,
       moved: false,
       wasPinned: pinnedRef.current.has(n.id),
-      targetX: ox,
-      targetY: oy,
+      targetX: ox + off.x,
+      targetY: oy + off.y,
       released: false,
     };
     pinnedRef.current.add(n.id);

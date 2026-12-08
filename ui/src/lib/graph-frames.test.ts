@@ -5,12 +5,15 @@ import {
   FRAME_GAP,
   FRAME_LABEL_H,
   FRAME_PAD,
+  PACK_GAP,
   createEasedFrame,
+  createPackState,
   createSeparationScratch,
   easeFrame,
   frameTarget,
   separateProjects,
   seedDriftByProject,
+  stepProjectPack,
   syncBodies,
   updateFrameTargets,
   type FrameBox,
@@ -253,7 +256,125 @@ function testUpdateFrameTargets() {
   assertClose(frames.get("A")!.target.minX, ref.minX, "stable on a second pass");
 }
 
+function farPair() {
+  const bodies = [
+    body("a1", 0, 0),
+    body("a2", 200, 40),
+    body("b1", 40, 900),
+    body("b2", 240, 980),
+  ];
+  const projectOf = new Map([
+    ["a1", "A"],
+    ["a2", "A"],
+    ["b1", "B"],
+    ["b2", "B"],
+  ]);
+  return { bodies, projectOf };
+}
+
+function visualBox(bodies: B[], ids: string[], shift: { x: number; y: number }) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const b of bodies) {
+    if (!ids.includes(b.id)) continue;
+    minX = Math.min(minX, b.x + shift.x);
+    maxX = Math.max(maxX, b.x + shift.x);
+    minY = Math.min(minY, b.y + shift.y);
+    maxY = Math.max(maxY, b.y + shift.y);
+  }
+  return {
+    minX: minX - HW - FRAME_PAD,
+    maxX: maxX + HW + FRAME_PAD,
+    minY: minY - HH - FRAME_PAD - FRAME_LABEL_H,
+    maxY: maxY + HH + FRAME_PAD,
+  };
+}
+
+function testPackClosesGap() {
+  const { bodies, projectOf } = farPair();
+  const rel = bodies[1].x - bodies[0].x;
+  const relY = bodies[1].y - bodies[0].y;
+  const s = createPackState();
+  const order = ["A", "B"];
+  let now = 0;
+  let first = 0;
+  for (let t = 0; t < 90; t++) {
+    now += 1000 / 60;
+    const left = stepProjectPack(s, bodies, projectOf, order, HW, HH, now);
+    if (t === 0) first = left;
+    if (left < 0.5 && t > 2) break;
+  }
+  assert(first > 100, `first step eases, it does not snap (left ${first})`);
+  const A = visualBox(bodies, ["a1", "a2"], s.shifts.get("A")!);
+  const B = visualBox(bodies, ["b1", "b2"], s.shifts.get("B")!);
+  assertClose(B.minY - A.maxY, PACK_GAP, "frames pack with one margin", 1);
+  assertClose(B.minX, A.minX, "left edges align", 1);
+  assertClose(bodies[1].x - bodies[0].x, rel, "layout inside the box holds");
+  assertClose(bodies[1].y - bodies[0].y, relY, "layout inside the box holds");
+  assert(A.minY < B.minY, "layer order is top to bottom");
+}
+
+function testPackSlidesWhenBoxGrows() {
+  const { bodies, projectOf } = farPair();
+  const s = createPackState();
+  const order = ["A", "B"];
+  let now = 0;
+  for (let t = 0; t < 90; t++) {
+    now += 1000 / 60;
+    stepProjectPack(s, bodies, projectOf, order, HW, HH, now);
+  }
+  const before = s.shifts.get("B")!.y;
+  bodies[1].y += 300;
+  let moved = 0;
+  for (let t = 0; t < 90; t++) {
+    now += 1000 / 60;
+    const left = stepProjectPack(s, bodies, projectOf, order, HW, HH, now);
+    if (t === 0) {
+      const full = s.shifts.get("B")!.ty - before;
+      moved = s.shifts.get("B")!.y - before;
+      assert(full > 200, "the slot moves by the growth");
+      assert(moved > 20 && moved < full - 20, `resize eases the next box (step ${moved} of ${full})`);
+    }
+    if (left < 0.5 && t > 2) break;
+  }
+  const A = visualBox(bodies, ["a1", "a2"], s.shifts.get("A")!);
+  const B = visualBox(bodies, ["b1", "b2"], s.shifts.get("B")!);
+  assertClose(B.minY - A.maxY, PACK_GAP, "gap holds after a resize", 1);
+}
+
+function testPackSlidesWhenProjectLeaves() {
+  const { bodies, projectOf } = farPair();
+  const s = createPackState();
+  let now = 0;
+  for (let t = 0; t < 90; t++) {
+    now += 1000 / 60;
+    stepProjectPack(s, bodies, projectOf, ["A", "B"], HW, HH, now);
+  }
+  const kept = bodies.filter((b) => projectOf.get(b.id) === "B");
+  const yBefore = s.shifts.get("B")!.y;
+  let now2 = now;
+  for (let t = 0; t < 90; t++) {
+    now2 += 1000 / 60;
+    const left = stepProjectPack(s, kept, projectOf, ["B"], HW, HH, now2);
+    if (t === 0) {
+      const full = Math.abs(s.shifts.get("B")!.ty - yBefore);
+      const stepped = Math.abs(s.shifts.get("B")!.y - yBefore);
+      assert(full > 40, "the column closes up");
+      assert(stepped > 10 && stepped < full - 10, "turning a project off eases the rest");
+    }
+    if (left < 0.5 && t > 2) break;
+  }
+  const B = visualBox(kept, ["b1", "b2"], s.shifts.get("B")!);
+  assertClose(B.minY, s.originY, "remaining box slides up to the column", 1);
+  assert(!s.shifts.has("A"), "the hidden project drops out");
+}
+
 testFrameTarget();
+testPackClosesGap();
+testPackSlidesWhenBoxGrows();
+testPackSlidesWhenProjectLeaves();
 testUpdateFrameTargets();
 testSeedDrift();
 testEaseConverges();
