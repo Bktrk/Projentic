@@ -8,7 +8,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { BottomSheet } from "@/components/ui/sheet";
 import { BotsDock } from "@/components/views/agent-bots-dock";
 import { ResizableRails } from "@/components/ui/resizable-rails";
-import { applyThemeColors, isThemeStreaming } from "@/lib/color";
+import { applyThemeColors, clearThemeSurfaceOverrides, isThemeStreaming } from "@/lib/color";
 import { registerLocalServiceWorker, readTextFile } from "@/lib/local-files";
 import { UncompleteWarningDialog } from "@/components/uncomplete-warning-dialog";
 import { OutsideChangeDialog } from "@/components/outside-change-dialog";
@@ -57,6 +57,9 @@ const SettingsView = lazy(() =>
 );
 const ChecklistsView = lazy(() =>
   import("@/components/views/checklists-view").then((m) => ({ default: m.ChecklistsView })),
+);
+const TestView = lazy(() =>
+  import("@/components/views/test-view").then((m) => ({ default: m.TestView })),
 );
 const TaskDetail = lazy(() =>
   import("@/components/tasks/task-detail").then((m) => ({ default: m.TaskDetail })),
@@ -136,6 +139,7 @@ export function App() {
   const [storiesOpen, setStoriesOpen] = useState(
     () => typeof window !== "undefined" && window.location.pathname.startsWith("/stories"),
   );
+  const [pageTone, setPageTone] = useState<"ink" | "paper">("ink");
   useEditOutlineHotkey();
   useSaveHotkey();
   useUndoHotkey();
@@ -180,10 +184,14 @@ export function App() {
 
   useEffect(() => {
     const root = document.documentElement;
-    root.dataset.theme = theme;
-    root.classList.toggle("dark", theme === "dark");
+    const studioOn = view === "test";
+    const studioTheme = pageTone === "ink" ? "dark" : "light";
+    root.dataset.theme = studioOn ? studioTheme : theme;
+    root.classList.toggle("dark", studioOn ? pageTone === "ink" : theme === "dark");
     root.dataset.accent = customAccent ? "custom" : accent;
     root.dataset.chrome = chromeStyle === "classic" ? "classic" : "sheet";
+    if (studioOn) root.dataset.studio = pageTone;
+    else delete root.dataset.studio;
     root.style.setProperty("--side-panel-rail", `${sidePanelWidth}rem`);
     const glass = Math.max(5, Math.min(100, Math.round(glassOpacity)));
     root.style.setProperty("--app-glass", `${glass}%`);
@@ -192,15 +200,19 @@ export function App() {
     const id = requestAnimationFrame(() => {
       if (isThemeStreaming()) return;
       applyThemeColors({
-        theme,
+        theme: studioOn ? studioTheme : theme,
         accent,
         customAccent,
         tintStrength: tintStrength ?? 0,
         brightness: brightness ?? 50,
       });
+      if (studioOn) {
+        clearThemeSurfaceOverrides();
+        root.style.backgroundColor = "";
+      }
     });
     return () => cancelAnimationFrame(id);
-  }, [theme, accent, customAccent, tintStrength, brightness, glassOpacity, chromeStyle, sidePanelWidth]);
+  }, [theme, accent, customAccent, tintStrength, brightness, glassOpacity, chromeStyle, sidePanelWidth, view, pageTone]);
 
   useEffect(() => {
     void registerLocalServiceWorker();
@@ -320,6 +332,7 @@ export function App() {
     view !== "gallery" &&
     view !== "agent-jobs" &&
     view !== "checklists" &&
+    view !== "test" &&
     ((view !== "calendar" && view !== "deps") || calendarDetailOpen);
 
   return (
@@ -342,7 +355,7 @@ export function App() {
               <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                 <div className="flex min-h-0 flex-1 overflow-hidden">
                   <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-                    {noProjects && view !== "settings" ? (
+                    {noProjects && view !== "settings" && view !== "test" ? (
                       <div className="flex min-h-0 flex-1 flex-col overflow-hidden pt-[var(--top-overlay-h)]">
                         <EmptyProjectsState />
                       </div>
@@ -365,6 +378,7 @@ export function App() {
                         {pane("gallery", <LazyPane><GalleryView /></LazyPane>)}
                         {pane("agent-jobs", <LazyPane><AgentJobsView /></LazyPane>)}
                         {pane("settings", <LazyPane><SettingsView /></LazyPane>)}
+                        {pane("test", <LazyPane><TestView mode={pageTone} onMode={setPageTone} /></LazyPane>)}
                       </>
                     )}
                   </main>

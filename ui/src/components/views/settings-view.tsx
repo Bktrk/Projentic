@@ -270,6 +270,7 @@ export function SettingsView() {
                   gallery: "Gallery",
                   "agent-jobs": "Agent jobs",
                   settings: "Settings",
+                  test: "Test",
                 };
                 return (
                   <SortableRow

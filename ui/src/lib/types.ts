@@ -20,7 +20,8 @@ export type ViewType =
   | "notes"
   | "gallery"
   | "agent-jobs"
-  | "settings";
+  | "settings"
+  | "test";
 
 export type StoriesView = "timeline" | "indexes" | "settings";
 
@@ -87,6 +88,7 @@ export const DEFAULT_NAV_ORDER: ViewType[] = [
   "gallery",
   "agent-jobs",
   "settings",
+  "test",
 ];
 
 export function mergeNavOrder(order?: ViewType[] | null): ViewType[] {

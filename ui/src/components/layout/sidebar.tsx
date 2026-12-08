@@ -10,6 +10,7 @@ import {
   Layers,
   LayoutGrid,
   ListChecks,
+  BookOpen,
   NotebookPen,
   Settings,
 } from "lucide-react";
@@ -44,6 +45,7 @@ const NAV: { id: ViewType; label: string; icon: React.ElementType }[] = [
   { id: "gallery", label: "Gallery", icon: ImageIcon },
   { id: "agent-jobs", label: "Agent jobs", icon: Bot },
   { id: "settings", label: "Settings", icon: Settings },
+  { id: "test", label: "Test", icon: BookOpen },
 ];
 
 function mapGraphTreeItems(nodes: SidebarTreeNode[]): SidebarTreeItem[] {
