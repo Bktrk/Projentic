@@ -456,8 +456,14 @@ export function useEditOutlineHotkey() {
         return;
       }
 
-      // Checklists owns Esc → Create checklist
+      // Checklists owns Esc → Create checklist, including when that panel is in front on Planning.
       if (!canOpenRef.current || viewRef.current === "checklists") return;
+      if (
+        viewRef.current === "planning" &&
+        document.querySelector("[data-planning-focus='checklists']")
+      ) {
+        return;
+      }
 
       const t = e.target as HTMLElement | null;
       if (

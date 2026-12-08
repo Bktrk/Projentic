@@ -15,14 +15,19 @@ import { isBrowserShell } from "@/mocks/browser-shell";
 
 const VIEW_ALIASES: Record<string, ViewType> = {
   outline: "list",
-  board: "kanban",
+  planning: "planning",
+  board: "planning",
+  kanban: "planning",
+  checklists: "planning",
+  checklist: "planning",
+  calendar: "planning",
   relationships: "deps",
   relationship: "deps",
   "agent jobs": "agent-jobs",
   agents: "agent-jobs",
 };
 
-/** `?view=graph` (or a nav label such as Board) selects that view after load. */
+/** `?view=planning` (or a nav label such as Board) selects that view after load. */
 export function openRequestedView() {
   if (typeof window === "undefined") return;
   const raw = new URLSearchParams(window.location.search).get("view");
