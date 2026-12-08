@@ -30,8 +30,8 @@ import { onWorkspaceSettled, workspaceSnapshot } from "./api";
 import { StoriesShell } from "@/components/stories/stories-shell";
 import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from "react";
 
-const KanbanView = lazy(() =>
-  import("@/components/views/kanban-view").then((m) => ({ default: m.KanbanView })),
+const PlanningView = lazy(() =>
+  import("@/components/views/planning-view").then((m) => ({ default: m.PlanningView })),
 );
 const GraphView = lazy(() =>
   import("@/components/views/graph-view").then((m) => ({
@@ -40,9 +40,6 @@ const GraphView = lazy(() =>
 );
 const DepsView = lazy(() =>
   import("@/components/views/deps-view").then((m) => ({ default: m.DepsView })),
-);
-const CalendarView = lazy(() =>
-  import("@/components/views/calendar-view").then((m) => ({ default: m.CalendarView })),
 );
 const NotesView = lazy(() =>
   import("@/components/views/notes-view").then((m) => ({ default: m.NotesView })),
@@ -55,9 +52,6 @@ const AgentJobsView = lazy(() =>
 );
 const SettingsView = lazy(() =>
   import("@/components/views/settings-view").then((m) => ({ default: m.SettingsView })),
-);
-const ChecklistsView = lazy(() =>
-  import("@/components/views/checklists-view").then((m) => ({ default: m.ChecklistsView })),
 );
 const TestView = lazy(() =>
   import("@/components/views/test-view").then((m) => ({ default: m.TestView })),
@@ -371,7 +365,7 @@ export function App() {
                     ) : (
                       <>
                         {pane("list", <TaskList />)}
-                        {pane("kanban", <LazyPane><KanbanView /></LazyPane>)}
+                        {pane("planning", <LazyPane><PlanningView /></LazyPane>)}
                         {pane(
                           "graph",
                           graphReady ? (
@@ -381,8 +375,6 @@ export function App() {
                           ) : null,
                         )}
                         {pane("deps", <LazyPane><DepsView /></LazyPane>)}
-                        {pane("checklists", <LazyPane><ChecklistsView /></LazyPane>)}
-                        {pane("calendar", <LazyPane><CalendarView /></LazyPane>)}
                         {pane("notes", <LazyPane><NotesView /></LazyPane>)}
                         {pane("gallery", <LazyPane><GalleryView /></LazyPane>)}
                         {pane("agent-jobs", <LazyPane><AgentJobsView /></LazyPane>)}

@@ -12,6 +12,7 @@ import {
 export type TaskStatus = "active" | "completed";
 export type ViewType =
   | "list"
+  | "planning"
   | "kanban"
   | "graph"
   | "deps"
@@ -79,11 +80,9 @@ export const GROUP_COLORS = [
 
 export const DEFAULT_NAV_ORDER: ViewType[] = [
   "list",
-  "kanban",
+  "planning",
   "graph",
   "deps",
-  "checklists",
-  "calendar",
   "notes",
   "gallery",
   "agent-jobs",
@@ -91,13 +90,46 @@ export const DEFAULT_NAV_ORDER: ViewType[] = [
   "test",
 ];
 
-export function mergeNavOrder(order?: ViewType[] | null): ViewType[] {
+/** Board, Checklists, and Calendar now open as Planning. */
+export function coerceNavView(
+  view: string | null | undefined,
+  fallback: ViewType = "list",
+): ViewType {
+  if (
+    view === "planning" ||
+    view === "kanban" ||
+    view === "checklists" ||
+    view === "calendar"
+  ) {
+    return "planning";
+  }
+  if (view && (DEFAULT_NAV_ORDER as readonly string[]).includes(view)) {
+    return view as ViewType;
+  }
+  return fallback;
+}
+
+export function mergeNavOrder(order?: readonly string[] | null): ViewType[] {
   const seen = new Set<ViewType>();
   const out: ViewType[] = [];
+  let planningPlaced = false;
+  const placePlanning = () => {
+    if (planningPlaced || seen.has("planning")) {
+      planningPlaced = true;
+      return;
+    }
+    planningPlaced = true;
+    seen.add("planning");
+    out.push("planning");
+  };
   for (const id of order ?? []) {
-    if (!DEFAULT_NAV_ORDER.includes(id) || seen.has(id)) continue;
-    seen.add(id);
-    out.push(id);
+    if (id === "kanban" || id === "checklists" || id === "calendar") {
+      placePlanning();
+      continue;
+    }
+    if (!DEFAULT_NAV_ORDER.includes(id as ViewType) || seen.has(id as ViewType)) continue;
+    seen.add(id as ViewType);
+    out.push(id as ViewType);
   }
   for (const id of DEFAULT_NAV_ORDER) {
     if (seen.has(id)) continue;
@@ -855,9 +887,10 @@ export function normalizeProjectSettings(
     ...fallback,
     ...appearance,
     privacyNoticeDismissed: fallback.privacyNoticeDismissed,
-    defaultView: DEFAULT_NAV_ORDER.includes(raw?.defaultView as ViewType)
-      ? (raw!.defaultView as ViewType)
-      : fallback.defaultView,
+    defaultView: coerceNavView(
+      typeof raw?.defaultView === "string" ? raw.defaultView : null,
+      fallback.defaultView,
+    ),
     navOrder: mergeNavOrder(raw?.navOrder ?? fallback.navOrder),
     graphLayout:
       raw?.graphLayout === "placed" || raw?.graphLayout === "force"

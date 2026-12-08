@@ -1,0 +1,1253 @@
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
+  type TransitionEvent as ReactTransitionEvent,
+} from "react";
+import { createPortal } from "react-dom";
+import {
+  addDays,
+  addWeeks,
+  eachDayOfInterval,
+  endOfMonth,
+  endOfWeek,
+  format,
+  isSameDay,
+  isSameMonth,
+  startOfMonth,
+  startOfWeek,
+} from "date-fns";
+import {
+  ChevronLeft,
+  ChevronRight,
+  CircleCheck,
+  Eye,
+  EyeOff,
+  ListChecks,
+  Lock,
+  Plus,
+} from "lucide-react";
+import { useStore } from "@/lib/store";
+import { useLayerGroups, useLayerTasks } from "@/lib/selectors";
+import {
+  KANBAN_COLUMNS,
+  groupColor,
+  type CustomChecklist,
+  type KanbanColumnId,
+  type Task,
+  type TaskGroup,
+} from "@/lib/types";
+import { flattenGroupTree } from "@/lib/group-tree";
+import { canCompleteTask, isBlockedByDeps, isLockedTask } from "@/lib/deps";
+import {
+  buildChecklistForGoal,
+  customChecklistToGoal,
+  goalsWithOpenIns,
+  walkBackFromGoal,
+  type GoalChecklist,
+} from "@/lib/checklists";
+import {
+  beginPointerDrag,
+  hitPointerDrop,
+  onPointerDrop,
+  subscribePointerDrag,
+} from "@/lib/drag-drop";
+import { ChecklistCard } from "@/components/views/checklists-view";
+import { CreateChecklistDialog } from "@/components/views/create-checklist-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { ColorDot } from "@/components/ui/color-dot";
+import { EmptyState } from "@/components/ui/empty-state";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import { Progress } from "@/components/ui/progress";
+import { cn, formatRelative } from "@/lib/utils";
+
+const EASE = "cubic-bezier(0.22, 0.61, 0.36, 1)";
+const WEEK_MS = 420;
+const HEIGHT_MS = 300;
+
+type CardList = {
+  id: string;
+  title: string | null;
+  steps: Task[];
+};
+
+function weekStart(date: Date): Date {
+  return startOfWeek(date, { weekStartsOn: 0 });
+}
+
+function weekTitle(start: Date): string {
+  const end = addDays(start, 6);
+  if (start.getMonth() === end.getMonth()) {
+    return `${format(start, "MMM d")} – ${format(end, "d")}`;
+  }
+  return `${format(start, "MMM d")} – ${format(end, "MMM d")}`;
+}
+
+function cardChecklist(
+  task: Task,
+  tasks: Task[],
+  customs: CustomChecklist[],
+): CardList | null {
+  const owned = customs.find(
+    (c) => c.projectId === task.projectId && c.taskIds[c.taskIds.length - 1] === task.id,
+  );
+  if (owned) {
+    const goal = customChecklistToGoal(owned, tasks);
+    if (goal && goal.steps.length > 1) {
+      return { id: goal.id, title: owned.name, steps: goal.steps };
+    }
+  }
+  const steps = walkBackFromGoal(task, tasks);
+  if (steps.length > 1) return { id: task.id, title: null, steps };
+  return null;
+}
+
+function DayCell({
+  day,
+  tasks,
+  groups,
+  inMonth,
+  over,
+  compact,
+  focusedWeek,
+  showWeekday,
+  onFocus,
+}: {
+  day: Date;
+  tasks: Task[];
+  groups: TaskGroup[];
+  inMonth: boolean;
+  over: boolean;
+  compact: boolean;
+  focusedWeek: boolean;
+  showWeekday: boolean;
+  onFocus: (id: string) => void;
+}) {
+  const key = format(day, "yyyy-MM-dd");
+  const today = isSameDay(day, new Date());
+  const limit = compact ? 2 : 3;
+  const shown = tasks.slice(0, limit);
+  const extra = tasks.length - shown.length;
+  return (
+    <div
+      data-drop-day={key}
+      className={cn(
+        "flex min-h-[4.5rem] flex-col rounded-lg border bg-card px-1 py-1",
+        today ? "border-primary" : "border-border",
+        !inMonth && "opacity-40",
+        focusedWeek && inMonth && !today && "bg-secondary/40",
+        over && "border-primary bg-primary/10 ring-1 ring-primary/30",
+      )}
+    >
+      <div className="mb-1 flex items-baseline justify-between gap-1 px-0.5">
+        {showWeekday ? (
+          <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+            {format(day, "EEE")}
+          </span>
+        ) : (
+          <span />
+        )}
+        <span
+          className={cn(
+            "text-[11px] font-medium tabular",
+            today ? "text-primary" : "text-foreground",
+          )}
+        >
+          {format(day, "d")}
+        </span>
+      </div>
+      <div className="flex min-h-0 flex-col gap-0.5">
+        {shown.map((task) => (
+          <button
+            key={task.id}
+            type="button"
+            data-chip
+            onClick={(e) => {
+              e.stopPropagation();
+              onFocus(task.id);
+            }}
+            className={cn(
+              "flex w-full min-w-0 items-center gap-1 rounded-md bg-secondary px-1 py-0.5 text-left text-[10px] leading-tight text-foreground",
+              task.status === "completed" && "opacity-70 line-through",
+            )}
+          >
+            <ColorDot color={groupColor(task.groupId, groups)} className="h-1.5 w-1.5" />
+            <span className="truncate">{task.name}</span>
+          </button>
+        ))}
+        {extra > 0 && (
+          <p className="px-1 text-[10px] text-muted-foreground">+{extra} more</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function WeekFilmstrip({
+  anchor,
+  onAnchor,
+  renderWeek,
+  apiRef,
+}: {
+  anchor: Date;
+  onAnchor: (next: Date) => void;
+  renderWeek: (start: Date) => ReactNode;
+  apiRef: RefObject<{ nudge: (dir: -1 | 1) => void } | null>;
+}) {
+  const viewRef = useRef<HTMLDivElement>(null);
+  const [viewW, setViewW] = useState(0);
+  const [dragX, setDragX] = useState(0);
+  const [easing, setEasing] = useState(false);
+  const dragXRef = useRef(0);
+  const pendingDir = useRef<-1 | 0 | 1>(0);
+  const skipAnchorReset = useRef(false);
+  const anchorRef = useRef(anchor);
+  const onAnchorRef = useRef(onAnchor);
+  anchorRef.current = anchor;
+  onAnchorRef.current = onAnchor;
+  const pointer = useRef<{
+    id: number;
+    x: number;
+    lastX: number;
+    lastT: number;
+    vx: number;
+    moved: boolean;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    const el = viewRef.current;
+    if (!el) return;
+    const apply = () => setViewW(el.clientWidth);
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (skipAnchorReset.current) {
+      skipAnchorReset.current = false;
+      return;
+    }
+    pendingDir.current = 0;
+    dragXRef.current = 0;
+    setEasing(false);
+    setDragX(0);
+  }, [anchor]);
+
+  const commit = (dir: -1 | 1) => {
+    if (pendingDir.current !== dir) return;
+    pendingDir.current = 0;
+    skipAnchorReset.current = true;
+    onAnchorRef.current(addWeeks(anchorRef.current, dir));
+    dragXRef.current = 0;
+    setEasing(false);
+    setDragX(0);
+  };
+
+  useEffect(() => {
+    if (!easing || !pendingDir.current) return;
+    const dir = pendingDir.current;
+    const t = window.setTimeout(() => {
+      if (pendingDir.current !== dir) return;
+      commit(dir);
+    }, WEEK_MS + 80);
+    return () => window.clearTimeout(t);
+  }, [easing, dragX]);
+
+  const nudge = (dir: -1 | 1) => {
+    if (pendingDir.current) return;
+    const w = viewRef.current?.clientWidth ?? viewW;
+    if (w < 8) {
+      onAnchorRef.current(addWeeks(anchorRef.current, dir));
+      return;
+    }
+    pendingDir.current = dir;
+    const x = dir === 1 ? -w : w;
+    dragXRef.current = x;
+    setEasing(true);
+    setDragX(x);
+  };
+
+  useEffect(() => {
+    apiRef.current = { nudge };
+  });
+
+  const onTransitionEnd = (e: ReactTransitionEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget || e.propertyName !== "transform") return;
+    const dir = pendingDir.current;
+    if (!dir) return;
+    commit(dir);
+  };
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || pendingDir.current) return;
+    if ((e.target as HTMLElement).closest("button")) return;
+    pointer.current = {
+      id: e.pointerId,
+      x: e.clientX,
+      lastX: e.clientX,
+      lastT: e.timeStamp,
+      vx: 0,
+      moved: false,
+    };
+  };
+
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const p = pointer.current;
+    if (!p || e.pointerId !== p.id) return;
+    const dx = e.clientX - p.x;
+    const dt = e.timeStamp - p.lastT;
+    if (dt > 0) p.vx = (e.clientX - p.lastX) / dt;
+    p.lastX = e.clientX;
+    p.lastT = e.timeStamp;
+    if (!p.moved && Math.abs(dx) < 8) return;
+    if (!p.moved) {
+      p.moved = true;
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+    const w = viewRef.current?.clientWidth ?? 1;
+    const clamped = Math.max(-w, Math.min(w, dx));
+    dragXRef.current = clamped;
+    setEasing(false);
+    setDragX(clamped);
+  };
+
+  const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const p = pointer.current;
+    if (!p || e.pointerId !== p.id) return;
+    pointer.current = null;
+    if (!p.moved) return;
+    const w = viewRef.current?.clientWidth ?? 1;
+    const dx = dragXRef.current;
+    const dir: -1 | 0 | 1 =
+      dx < -w * 0.18 || p.vx < -0.55 ? 1 : dx > w * 0.18 || p.vx > 0.55 ? -1 : 0;
+    if (!dir) {
+      dragXRef.current = 0;
+      setEasing(true);
+      setDragX(0);
+      return;
+    }
+    pendingDir.current = dir;
+    const x = dir === 1 ? -w : w;
+    dragXRef.current = x;
+    setEasing(true);
+    setDragX(x);
+  };
+
+  const weeks = [addWeeks(anchor, -1), anchor, addWeeks(anchor, 1)];
+  const width = viewW || undefined;
+
+  return (
+    <div
+      ref={viewRef}
+      className="cursor-grab overflow-hidden active:cursor-grabbing"
+      style={{ touchAction: "pan-y" }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+    >
+      <div
+        className="flex"
+        onTransitionEnd={onTransitionEnd}
+        style={{
+          width: width ? width * 3 : "300%",
+          transform: `translate3d(${(width ? -width : 0) + dragX}px, 0, 0)`,
+          transition: easing ? `transform ${WEEK_MS}ms ${EASE}` : "none",
+          visibility: width ? "visible" : "hidden",
+        }}
+      >
+        {weeks.map((start) => (
+          <div
+            key={format(start, "yyyy-MM-dd")}
+            className="shrink-0"
+            style={{ width: width ?? "33.333%" }}
+          >
+            {renderWeek(start)}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PlanningCalendar({
+  tasksByDate,
+  groups,
+  overDay,
+  onFocus,
+}: {
+  tasksByDate: Map<string, Task[]>;
+  groups: TaskGroup[];
+  overDay: string | null;
+  onFocus: (id: string) => void;
+}) {
+  const [anchor, setAnchor] = useState(() => weekStart(new Date()));
+  const [expanded, setExpanded] = useState(false);
+  const [monthX, setMonthX] = useState(0);
+  const [monthEase, setMonthEase] = useState(false);
+  const monthXRef = useRef(0);
+  const setMonthShift = (x: number) => {
+    monthXRef.current = x;
+    setMonthX(x);
+  };
+  const innerRef = useRef<HTMLDivElement>(null);
+  const [frameH, setFrameH] = useState<number | null>(null);
+  const apiRef = useRef<{ nudge: (dir: -1 | 1) => void } | null>(null);
+  const monthPointer = useRef<{ id: number; x: number; moved: boolean } | null>(null);
+
+  useEffect(() => {
+    const el = innerRef.current;
+    if (!el) return;
+    const measure = () => setFrameH(el.offsetHeight);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [expanded, anchor]);
+
+  const shift = (dir: -1 | 1) => {
+    if (!expanded) {
+      apiRef.current?.nudge(dir);
+      return;
+    }
+    setMonthEase(false);
+    setMonthShift(dir * -32);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        setAnchor((d) => addWeeks(d, dir));
+        setMonthEase(true);
+        setMonthShift(0);
+      });
+    });
+  };
+
+  const monthKey = addDays(anchor, 3).getTime();
+  const monthCursor = new Date(monthKey);
+  const monthDays = useMemo(() => {
+    const cursor = new Date(monthKey);
+    const start = startOfWeek(startOfMonth(cursor), { weekStartsOn: 0 });
+    const end = endOfWeek(endOfMonth(cursor), { weekStartsOn: 0 });
+    return eachDayOfInterval({ start, end });
+  }, [monthKey]);
+
+  const renderWeek = (start: Date) => {
+    const days = eachDayOfInterval({ start, end: addDays(start, 6) });
+    return (
+      <div className="grid grid-cols-7 gap-1 px-3 pb-3 sm:px-4">
+        {days.map((day) => {
+          const key = format(day, "yyyy-MM-dd");
+          return (
+            <DayCell
+              key={key}
+              day={day}
+              tasks={tasksByDate.get(key) ?? []}
+              groups={groups}
+              inMonth
+              over={overDay === key}
+              compact
+              focusedWeek={false}
+              showWeekday
+              onFocus={onFocus}
+            />
+          );
+        })}
+      </div>
+    );
+  };
+
+  const onMonthPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("button")) return;
+    monthPointer.current = { id: e.pointerId, x: e.clientX, moved: false };
+  };
+  const onMonthPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const p = monthPointer.current;
+    if (!p || e.pointerId !== p.id) return;
+    const dx = e.clientX - p.x;
+    if (!p.moved && Math.abs(dx) < 8) return;
+    if (!p.moved) {
+      p.moved = true;
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+    setMonthEase(false);
+    setMonthShift(Math.max(-96, Math.min(96, dx)));
+  };
+  const onMonthPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const p = monthPointer.current;
+    if (!p || e.pointerId !== p.id) return;
+    monthPointer.current = null;
+    if (!p.moved) return;
+    const dx = monthXRef.current;
+    if (dx <= -48) setAnchor((d) => addWeeks(d, 1));
+    else if (dx >= 48) setAnchor((d) => addWeeks(d, -1));
+    setMonthEase(true);
+    setMonthShift(0);
+  };
+
+  return (
+    <section aria-label="Planning calendar" className="shrink-0 border-b border-border">
+      <div className="flex items-center gap-1.5 px-3 pb-2 pt-3 sm:px-4">
+        <Button
+          variant="outline"
+          size="icon-sm"
+          aria-label="Previous week"
+          onClick={() => shift(-1)}
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </Button>
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold tracking-tight">
+          {expanded ? format(monthCursor, "MMMM yyyy") : weekTitle(anchor)}
+        </h2>
+        <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setAnchor(weekStart(new Date()))}>
+          Today
+        </Button>
+        <Button
+          variant={expanded ? "secondary" : "outline"}
+          size="sm"
+          className="h-7 text-xs"
+          aria-pressed={expanded}
+          aria-label={expanded ? "Show this week" : "Show the month"}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded ? "Week" : "Month"}
+        </Button>
+        <Button
+          variant="outline"
+          size="icon-sm"
+          aria-label="Next week"
+          onClick={() => shift(1)}
+        >
+          <ChevronRight className="h-4 w-4" />
+        </Button>
+      </div>
+      <div
+        className="overflow-hidden"
+        style={{
+          height: frameH ?? undefined,
+          transition: `height ${HEIGHT_MS}ms ${EASE}`,
+        }}
+      >
+        <div ref={innerRef} className="relative">
+          <div
+            className={cn(expanded ? "pointer-events-none absolute inset-x-0 top-0 opacity-0" : "relative opacity-100")}
+            style={{ transition: `opacity 240ms ${EASE}` }}
+            aria-hidden={expanded}
+          >
+            <WeekFilmstrip
+              anchor={anchor}
+              onAnchor={setAnchor}
+              renderWeek={renderWeek}
+              apiRef={apiRef}
+            />
+          </div>
+          <div
+            className={cn(!expanded ? "pointer-events-none absolute inset-x-0 top-0 opacity-0" : "relative opacity-100")}
+            style={{
+              transform: `translate3d(${monthX}px, 0, 0)`,
+              transitionProperty: "opacity, transform",
+              transitionDuration: monthEase ? "280ms, 320ms" : "280ms, 0ms",
+              transitionTimingFunction: EASE,
+            }}
+            aria-hidden={!expanded}
+            onPointerDown={onMonthPointerDown}
+            onPointerMove={onMonthPointerMove}
+            onPointerUp={onMonthPointerUp}
+            onPointerCancel={onMonthPointerUp}
+          >
+            <div className="mb-1 grid grid-cols-7 gap-1 px-3 sm:px-4">
+              {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
+                <div
+                  key={d}
+                  className="px-1 text-center text-[10px] font-medium uppercase tracking-wide text-muted-foreground"
+                >
+                  {d}
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7 gap-1 px-3 pb-3 sm:px-4">
+              {monthDays.map((day) => {
+                const key = format(day, "yyyy-MM-dd");
+                const inWeek =
+                  weekStart(day).getTime() === anchor.getTime();
+                return (
+                  <DayCell
+                    key={key}
+                    day={day}
+                    tasks={tasksByDate.get(key) ?? []}
+                    groups={groups}
+                    inMonth={isSameMonth(day, monthCursor)}
+                    over={overDay === key}
+                    compact={false}
+                    focusedWeek={inWeek}
+                    showWeekday={false}
+                    onFocus={onFocus}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function InlineSteps({
+  list,
+  tasks,
+  open,
+}: {
+  list: CardList;
+  tasks: Task[];
+  open: boolean;
+}) {
+  const setTaskStatus = useStore((s) => s.setTaskStatus);
+  return (
+    <div
+      className="grid"
+      style={{
+        gridTemplateRows: open ? "1fr" : "0fr",
+        transition: `grid-template-rows ${HEIGHT_MS}ms ${EASE}`,
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="overflow-hidden">
+        {list.title && (
+          <p className="px-0.5 pt-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+            {list.title}
+          </p>
+        )}
+        <ol className="space-y-0.5 pb-0.5 pt-1.5">
+          {list.steps.map((step, index) => {
+            const done = step.status === "completed";
+            const locked = isBlockedByDeps(step, tasks);
+            const canToggleOn = canCompleteTask(step, tasks);
+            const isGoal = step.id === list.steps[list.steps.length - 1]?.id && list.steps.length > 1;
+            return (
+              <li key={`${list.id}-${step.id}-${index}`} className="flex items-start gap-2 rounded-md px-0.5 py-1">
+                <Checkbox
+                  checked={done}
+                  disabled={!done && !canToggleOn}
+                  className="mt-0.5"
+                  aria-label={done ? `Mark ${step.name} not done` : `Mark ${step.name} done`}
+                  onCheckedChange={(v) => {
+                    if (v === true) {
+                      if (!canToggleOn) return;
+                      setTaskStatus(step.id, "completed");
+                    } else {
+                      setTaskStatus(step.id, "active");
+                    }
+                  }}
+                />
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 text-xs leading-snug",
+                    done && "text-muted-foreground line-through",
+                    locked && !done && "text-muted-foreground",
+                  )}
+                >
+                  {step.name}
+                  {isGoal && (
+                    <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">goal</span>
+                  )}
+                  {locked && !done && (
+                    <span className="ml-1.5 inline-flex items-center gap-0.5 text-[10px] text-amber-700 dark:text-amber-300">
+                      <Lock className="h-2.5 w-2.5" />
+                      Locked
+                    </span>
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+    </div>
+  );
+}
+
+type GhostMeta = { offsetX: number; offsetY: number; width: number };
+
+function ChecklistAnchor({
+  focused,
+  children,
+}: {
+  focused: boolean;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focused) return;
+    ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [focused]);
+  return <div ref={ref}>{children}</div>;
+}
+
+function moveGhost(el: HTMLDivElement | null, meta: GhostMeta | null, x: number, y: number) {
+  if (!el || !meta) return;
+  el.style.transform = `translate3d(${x - meta.offsetX}px, ${y - meta.offsetY}px, 0)`;
+}
+
+export function PlanningView() {
+  const projectId = useStore((s) => s.activeProjectId);
+  const tasks = useLayerTasks();
+  const groups = useLayerGroups();
+  const tags = useStore((s) => s.tags);
+  const customChecklists = useStore((s) => s.customChecklists);
+  const moveTaskKanban = useStore((s) => s.moveTaskKanban);
+  const updateTasks = useStore((s) => s.updateTasks);
+  const setTaskStatus = useStore((s) => s.setTaskStatus);
+  const selectTask = useStore((s) => s.selectTask);
+  const checklistFilterTaskId = useStore((s) => s.checklistFilterTaskId);
+  const selectedTaskId = useStore((s) => s.selectedTaskId);
+
+  const [showLocked, setShowLocked] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [overCol, setOverCol] = useState<KanbanColumnId | null>(null);
+  const [overDay, setOverDay] = useState<string | null>(null);
+  const [dragIds, setDragIds] = useState<string[]>([]);
+  const [dragGhost, setDragGhost] = useState<{ leadId: string; width: number } | null>(null);
+  const ghostElRef = useRef<HTMLDivElement | null>(null);
+  const ghostMetaRef = useRef<GhostMeta | null>(null);
+  const pointerRef = useRef({ x: 0, y: 0 });
+  const pressRef = useRef<{
+    id: string;
+    x: number;
+    y: number;
+    dragged: boolean;
+    pointerId: number;
+    offsetX: number;
+    offsetY: number;
+    width: number;
+  } | null>(null);
+  const overColPending = useRef<KanbanColumnId | null | undefined>(undefined);
+  const overDayPending = useRef<string | null | undefined>(undefined);
+  const hoverRaf = useRef(0);
+
+  const listsByTask = useMemo(() => {
+    const map = new Map<string, CardList | null>();
+    const customs = customChecklists ?? [];
+    for (const task of tasks) map.set(task.id, cardChecklist(task, tasks, customs));
+    return map;
+  }, [tasks, customChecklists]);
+
+  const tasksByDate = useMemo(() => {
+    const map = new Map<string, Task[]>();
+    for (const task of tasks) {
+      if (!task.dueDate) continue;
+      const key = task.dueDate.slice(0, 10);
+      const list = map.get(key);
+      if (list) list.push(task);
+      else map.set(key, [task]);
+    }
+    return map;
+  }, [tasks]);
+
+  const projectIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const task of tasks) ids.add(task.projectId);
+    if (projectId) ids.add(projectId);
+    return ids;
+  }, [tasks, projectId]);
+
+  const allLists = useMemo(() => {
+    const customs = (customChecklists ?? []).filter((c) => projectIds.has(c.projectId));
+    const custom = customs
+      .map((c) => customChecklistToGoal(c, tasks))
+      .filter((g): g is GoalChecklist => !!g);
+    const customGoals = new Set(custom.map((g) => g.goal.id));
+    const scoped = tasks.filter((t) => projectIds.has(t.projectId));
+    const auto = goalsWithOpenIns(scoped)
+      .filter((g) => !customGoals.has(g.id))
+      .map((g) => buildChecklistForGoal(g, tasks));
+    let lists = [...custom, ...auto];
+    if (focusId && !lists.some((l) => l.goal.id === focusId || l.id === focusId || l.steps.some((s) => s.id === focusId))) {
+      const task = tasks.find((t) => t.id === focusId);
+      if (task) {
+        lists = [{ id: task.id, goal: task, steps: walkBackFromGoal(task, tasks) }, ...lists];
+      }
+    }
+    return lists;
+  }, [customChecklists, tasks, projectIds, focusId]);
+
+  useEffect(() => {
+    if (!checklistFilterTaskId) return;
+    setShowAll(true);
+    setFocusId(checklistFilterTaskId);
+    useStore.setState({ checklistFilterTaskId: null });
+  }, [checklistFilterTaskId]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (showAll) root.dataset.planningChecklists = "on";
+    else delete root.dataset.planningChecklists;
+    return () => {
+      delete root.dataset.planningChecklists;
+    };
+  }, [showAll]);
+
+  useEffect(() => {
+    if (!showAll) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || createOpen) return;
+      const t = e.target as HTMLElement | null;
+      if (
+        t &&
+        (t.tagName === "INPUT" ||
+          t.tagName === "TEXTAREA" ||
+          t.tagName === "SELECT" ||
+          t.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      setCreateOpen(true);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [showAll, createOpen]);
+
+  const orderedGroups = useMemo(
+    () => (projectId ? flattenGroupTree(groups, projectId) : []),
+    [groups, projectId],
+  );
+
+  const lockedCount = useMemo(
+    () => tasks.filter((t) => isLockedTask(t, tasks)).length,
+    [tasks],
+  );
+
+  const byCol = useMemo(() => {
+    const result: Record<KanbanColumnId, Array<{ groupId: string; name: string; color: string; tasks: Task[] }>> = {
+      todo: [],
+      in_progress: [],
+      done: [],
+    };
+    for (const col of KANBAN_COLUMNS) {
+      const colTasks = tasks.filter((t) => t.kanbanColumn === col.id);
+      const push = (groupId: string, name: string, color: string, rows: Task[]) => {
+        let gt = rows;
+        if (!showLocked) gt = gt.filter((t) => !isLockedTask(t, tasks));
+        else {
+          gt = [...gt].sort((a, b) => {
+            const la = isLockedTask(a, tasks) ? 1 : 0;
+            const lb = isLockedTask(b, tasks) ? 1 : 0;
+            if (la !== lb) return la - lb;
+            return a.order - b.order;
+          });
+        }
+        if (!showLocked) gt = [...gt].sort((a, b) => a.order - b.order);
+        if (gt.length) result[col.id].push({ groupId, name, color, tasks: gt });
+      };
+      for (const g of orderedGroups) {
+        push(g.id, g.name, groupColor(g.id, groups), colTasks.filter((t) => t.groupId === g.id));
+      }
+      const known = new Set(orderedGroups.map((g) => g.id));
+      push("__orphan__", "No task group", "var(--app-muted)", colTasks.filter((t) => !known.has(t.groupId)));
+    }
+    return result;
+  }, [tasks, orderedGroups, showLocked, groups]);
+
+  const moveMany = (ids: string[], colId: KanbanColumnId) => {
+    for (const id of ids) {
+      const task = tasks.find((t) => t.id === id);
+      if (!task) continue;
+      if (colId !== task.kanbanColumn && isLockedTask(task, tasks)) continue;
+      moveTaskKanban(id, colId);
+    }
+  };
+  const moveManyRef = useRef(moveMany);
+  moveManyRef.current = moveMany;
+  const updateTasksRef = useRef(updateTasks);
+  updateTasksRef.current = updateTasks;
+
+  const clearDragUi = () => {
+    setDragIds([]);
+    setOverCol(null);
+    setOverDay(null);
+    setDragGhost(null);
+    ghostMetaRef.current = null;
+    overColPending.current = undefined;
+    overDayPending.current = undefined;
+    if (hoverRaf.current) {
+      cancelAnimationFrame(hoverRaf.current);
+      hoverRaf.current = 0;
+    }
+  };
+
+  const scheduleHover = (col: KanbanColumnId | null, day: string | null) => {
+    overColPending.current = col;
+    overDayPending.current = day;
+    if (hoverRaf.current) return;
+    hoverRaf.current = requestAnimationFrame(() => {
+      hoverRaf.current = 0;
+      if (overColPending.current !== undefined) {
+        setOverCol(overColPending.current);
+        overColPending.current = undefined;
+      }
+      if (overDayPending.current !== undefined) {
+        setOverDay(overDayPending.current);
+        overDayPending.current = undefined;
+      }
+    });
+  };
+
+  useLayoutEffect(() => {
+    if (!dragGhost) return;
+    moveGhost(ghostElRef.current, ghostMetaRef.current, pointerRef.current.x, pointerRef.current.y);
+  }, [dragGhost]);
+
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      pointerRef.current = { x: e.clientX, y: e.clientY };
+      const press = pressRef.current;
+      if (press && !press.dragged && e.pointerId === press.pointerId) {
+        if (Math.hypot(e.clientX - press.x, e.clientY - press.y) >= 8) {
+          press.dragged = true;
+          ghostMetaRef.current = {
+            offsetX: press.offsetX,
+            offsetY: press.offsetY,
+            width: press.width,
+          };
+          setDragIds([press.id]);
+          setDragGhost({ leadId: press.id, width: press.width });
+          beginPointerDrag([press.id], "kanban", press.x, press.y);
+          moveGhost(ghostElRef.current, ghostMetaRef.current, e.clientX, e.clientY);
+        }
+      }
+      if (press?.dragged && e.pointerId === press.pointerId) {
+        moveGhost(ghostElRef.current, ghostMetaRef.current, e.clientX, e.clientY);
+      }
+      if (!press?.dragged && !dragIds.length) return;
+      const hit = hitPointerDrop(e.clientX, e.clientY);
+      scheduleHover(
+        hit?.zone === "col" ? (hit.id as KanbanColumnId) : null,
+        hit?.zone === "day" ? hit.id : null,
+      );
+    };
+    const onUp = (e: PointerEvent) => {
+      const press = pressRef.current;
+      if (!press || e.pointerId !== press.pointerId) return;
+      if (!press.dragged) {
+        pressRef.current = null;
+        return;
+      }
+      requestAnimationFrame(() => {
+        if (pressRef.current?.pointerId === press.pointerId) pressRef.current = null;
+      });
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, [dragIds.length]);
+
+  useEffect(() => {
+    return onPointerDrop(({ ids, hit }) => {
+      if (!ids.length || !hit) {
+        clearDragUi();
+        return;
+      }
+      if (hit.zone === "day") updateTasksRef.current(ids, { dueDate: hit.id });
+      else if (hit.zone === "col") moveManyRef.current(ids, hit.id as KanbanColumnId);
+      clearDragUi();
+    });
+  }, []);
+
+  useEffect(() => subscribePointerDrag((ids) => {
+    if (!ids.length) clearDragUi();
+  }), []);
+
+  const focusTask = (id: string) => {
+    const task = tasks.find((t) => t.id === id);
+    if (task && isLockedTask(task, tasks)) setShowLocked(true);
+    setShowAll(false);
+    setOpenId(id);
+    requestAnimationFrame(() => {
+      document
+        .querySelector(`[data-planning-card="${CSS.escape(id)}"]`)
+        ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+  };
+
+  if (!projectId) {
+    return (
+      <EmptyState
+        title="No project selected"
+        description="Choose a project from the sidebar."
+      />
+    );
+  }
+
+  const ghostTask = dragGhost ? tasks.find((t) => t.id === dragGhost.leadId) : null;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {ghostTask && dragGhost &&
+        createPortal(
+          <div
+            ref={ghostElRef}
+            className="pointer-events-none fixed left-0 top-0 z-[200] will-change-transform"
+            style={{ width: dragGhost.width }}
+          >
+            <div className="rounded-lg border border-primary/35 bg-[var(--app-elevated)] p-2.5 ring-1 ring-primary/25">
+              <p className="text-sm font-medium leading-snug">{ghostTask.name}</p>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      <PlanningCalendar
+        tasksByDate={tasksByDate}
+        groups={groups}
+        overDay={overDay}
+        onFocus={focusTask}
+      />
+
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 sm:px-4">
+        <Button
+          size="sm"
+          variant={showAll ? "secondary" : "outline"}
+          className="h-7 gap-1.5 text-xs"
+          aria-pressed={showAll}
+          onClick={() => setShowAll((v) => !v)}
+        >
+          <ListChecks className="h-3.5 w-3.5" />
+          Checklists
+        </Button>
+        {showAll ? (
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 gap-1.5 text-xs"
+            onClick={() => setCreateOpen(true)}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New checklist
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            variant={showLocked ? "secondary" : "outline"}
+            className="h-7 gap-1.5 text-xs"
+            onClick={() => setShowLocked((v) => !v)}
+          >
+            {showLocked ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+            {showLocked ? "Hide locked" : "Show locked"}
+            {lockedCount > 0 && (
+              <span className="text-muted-foreground tabular">({lockedCount})</span>
+            )}
+          </Button>
+        )}
+        {!showAll && (
+          <p className="text-[11px] text-muted-foreground">
+            Drag a card onto a day to set when it’s due.
+          </p>
+        )}
+      </div>
+
+      {projectId && (
+        <CreateChecklistDialog
+          projectId={projectId}
+          open={createOpen}
+          onOpenChange={setCreateOpen}
+          onCreated={(id) => {
+            setShowAll(true);
+            setFocusId(id);
+          }}
+        />
+      )}
+
+      {showAll ? (
+        <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
+          <div className="mx-auto grid max-w-3xl gap-3">
+            {allLists.length === 0 ? (
+              <p className="py-16 text-center text-sm text-muted-foreground">
+                No checklists yet. Create one to track a run of tasks.
+              </p>
+            ) : (
+              allLists.map((list) => {
+                const focused =
+                  focusId === list.id ||
+                  focusId === list.goal.id ||
+                  list.steps.some((s) => s.id === focusId);
+                return (
+                  <ChecklistAnchor key={list.id} focused={focused}>
+                    <ChecklistCard
+                      list={list}
+                      allTasks={tasks}
+                      projectGroups={groups}
+                      focused={focused}
+                      focusTaskId={selectedTaskId}
+                      onOpenTask={(id) => selectTask(id)}
+                      onToggle={(id, complete) =>
+                        setTaskStatus(id, complete ? "completed" : "active")
+                      }
+                    />
+                  </ChecklistAnchor>
+                );
+              })
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-3 sm:p-4">
+          {KANBAN_COLUMNS.map((col) => {
+            const sections = byCol[col.id];
+            const visibleCount = sections.reduce((n, s) => n + s.tasks.length, 0);
+            return (
+              <div
+                key={col.id}
+                data-drop-col={col.id}
+                className={cn(
+                  "flex min-w-[12rem] flex-1 flex-col rounded-xl border border-border bg-card/60",
+                  overCol === col.id && "ring-1 ring-primary/40",
+                )}
+              >
+                <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    {col.label}
+                  </h3>
+                  <span className="text-[10px] text-muted-foreground tabular">{visibleCount}</span>
+                </div>
+                <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-2">
+                  {sections.length === 0 && (
+                    <p className="px-1 py-4 text-center text-[11px] text-muted-foreground">Nothing here</p>
+                  )}
+                  {sections.map((section) => (
+                    <div key={`${col.id}-${section.groupId}`} className="space-y-1.5">
+                      <div className="flex items-center gap-1.5 px-0.5">
+                        <ColorDot color={section.color} />
+                        <MiddleTruncate className="min-w-0 flex-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                          {section.name}
+                        </MiddleTruncate>
+                        <span className="text-[10px] text-muted-foreground/70 tabular">
+                          {section.tasks.length}
+                        </span>
+                      </div>
+                      <div className="flex flex-col gap-2">
+                        {section.tasks.map((task) => {
+                          const list = listsByTask.get(task.id) ?? null;
+                          const done = task.status === "completed";
+                          const locked = isLockedTask(task, tasks);
+                          const open = openId === task.id && !!list;
+                          const taskTags = tags.filter((t) => task.tagIds.includes(t.id));
+                          const stepDone = list
+                            ? list.steps.filter((s) => s.status === "completed").length
+                            : 0;
+                          const stepTotal = list?.steps.length ?? 0;
+                          const pct = stepTotal === 0 ? 0 : Math.round((stepDone / stepTotal) * 100);
+                          return (
+                            <div
+                              key={task.id}
+                              data-planning-card={task.id}
+                              data-task-id={task.id}
+                              onPointerDown={(e) => {
+                                if (e.button !== 0) return;
+                                if ((e.target as HTMLElement).closest("[data-checklist]")) return;
+                                const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                                pressRef.current = {
+                                  id: task.id,
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  dragged: false,
+                                  pointerId: e.pointerId,
+                                  offsetX: e.clientX - rect.left,
+                                  offsetY: e.clientY - rect.top,
+                                  width: rect.width,
+                                };
+                              }}
+                              onClick={(e) => {
+                                if ((e.target as HTMLElement).closest("[data-checklist]")) return;
+                                if (pressRef.current?.dragged) return;
+                                if (!list) return;
+                                setOpenId((id) => (id === task.id ? null : task.id));
+                              }}
+                              className={cn(
+                                "rounded-lg border border-border bg-[var(--app-elevated)] p-2.5 select-none",
+                                locked ? "cursor-grab opacity-80" : "cursor-grab active:cursor-grabbing",
+                                openId === task.id && list && "border-primary/40",
+                                dragIds.includes(task.id) && "pointer-events-none opacity-40",
+                              )}
+                            >
+                              <div className="flex items-start gap-2">
+                                {done && (
+                                  <CircleCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" />
+                                )}
+                                {locked && !done && (
+                                  <Lock className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground" />
+                                )}
+                                <p
+                                  className={cn(
+                                    "text-sm font-medium leading-snug",
+                                    done && "line-through decoration-muted-foreground/80",
+                                  )}
+                                >
+                                  {task.name}
+                                </p>
+                              </div>
+                              {taskTags.length > 0 && (
+                                <div className="mt-2 flex flex-wrap gap-1">
+                                  {taskTags.map((tag) => (
+                                    <Badge
+                                      key={tag.id}
+                                      variant="secondary"
+                                      className="h-4 px-1.5 text-[10px]"
+                                      style={{ color: tag.color }}
+                                    >
+                                      {tag.name}
+                                    </Badge>
+                                  ))}
+                                </div>
+                              )}
+                              {task.dueDate && (
+                                <p className="mt-1.5 text-[10px] text-muted-foreground">
+                                  {formatRelative(task.dueDate)}
+                                </p>
+                              )}
+                              {list && (
+                                <div className="mt-2 flex items-center gap-2">
+                                  <Progress value={pct} className="h-1 flex-1" />
+                                  <span className="text-[10px] text-muted-foreground tabular">
+                                    {stepDone}/{stepTotal}
+                                  </span>
+                                </div>
+                              )}
+                              {list && (
+                                <div data-checklist>
+                                  <InlineSteps list={list} tasks={tasks} open={open} />
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

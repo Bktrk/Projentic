@@ -21,7 +21,7 @@ import { CreateChecklistDialog } from "@/components/views/create-checklist-dialo
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import type { Task } from "@/lib/types";
 
-function ChecklistCard({
+export function ChecklistCard({
   list,
   allTasks,
   projectGroups,

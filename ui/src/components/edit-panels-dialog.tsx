@@ -456,8 +456,14 @@ export function useEditOutlineHotkey() {
         return;
       }
 
-      // Checklists owns Esc → Create checklist
+      // Checklists owns Esc → Create checklist. Planning does too while that list is open.
       if (!canOpenRef.current || viewRef.current === "checklists") return;
+      if (
+        viewRef.current === "planning" &&
+        document.documentElement.dataset.planningChecklists === "on"
+      ) {
+        return;
+      }
 
       const t = e.target as HTMLElement | null;
       if (
