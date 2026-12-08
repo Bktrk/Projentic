@@ -2,15 +2,16 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 
 import { CalendarView } from "@/components/views/calendar-view";
 import { ChecklistsView } from "@/components/views/checklists-view";
 import { KanbanView } from "@/components/views/kanban-view";
-import { Segmented } from "@/components/ui/segmented";
 import {
   PLANNING_PANELS,
   StripController,
   planningCanScrollHorizontally,
   planningPanelIndex,
   planningPanBlocked,
+  stripLayout,
   stripWheelDelta,
   type PlanningPanelId,
+  type StripLayout,
 } from "@/lib/planning-strip";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -56,7 +57,7 @@ export function PlanningView() {
   const [focus, setFocus] = useState(() =>
     typeof window === "undefined" ? 0 : planningPanelIndex(window.location.search),
   );
-  const [panelWidth, setPanelWidth] = useState(0);
+  const [layout, setLayout] = useState<StripLayout | null>(null);
   const focusRef = useRef(focus);
   focusRef.current = focus;
   const checklistFilterTaskId = useStore((s) => s.checklistFilterTaskId);
@@ -87,7 +88,15 @@ export function PlanningView() {
       const width = clip.clientWidth;
       if (width < 8) return;
       engine.setViewWidth(width);
-      setPanelWidth((prev) => (prev === width ? prev : width));
+      const next = stripLayout(width);
+      setLayout((prev) =>
+        prev &&
+        prev.viewWidth === next.viewWidth &&
+        prev.panelWidth === next.panelWidth &&
+        prev.lead === next.lead
+          ? prev
+          : next,
+      );
     };
 
     syncWidth();
@@ -172,15 +181,26 @@ export function PlanningView() {
       data-planning-focus={focusId}
     >
       <div className="flex shrink-0 items-center px-4 pb-2 pt-1" data-no-pan>
-        <Segmented
-          ariaLabel="Planning"
-          value={focusId}
-          options={PLANNING_PANELS.map((panel) => ({ value: panel.id, label: panel.label }))}
-          onChange={(id) => {
-            const index = PLANNING_PANELS.findIndex((panel) => panel.id === id);
-            if (index >= 0) center(index);
-          }}
-        />
+        <div role="group" aria-label="Planning" className="flex items-center gap-1.5">
+          {PLANNING_PANELS.map((panel, index) => {
+            const on = focus === index;
+            return (
+              <button
+                key={panel.id}
+                type="button"
+                aria-label={panel.label}
+                aria-current={on ? "true" : undefined}
+                onClick={() => center(index)}
+                className={cn(
+                  "h-2 w-7 rounded-[2px] border transition-colors duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]",
+                  on
+                    ? "border-[var(--studio-accent)] bg-[var(--studio-accent)]"
+                    : "border-border bg-transparent hover:border-[var(--studio-accent-text)]",
+                )}
+              />
+            );
+          })}
+        </div>
       </div>
 
       <div
@@ -224,28 +244,54 @@ export function PlanningView() {
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
       >
-        <div ref={trackRef} className="flex h-full w-max">
-          {PLANNING_PANELS.map((panel, index) => (
-            <section
-              key={panel.id}
-              data-planning-panel={panel.id}
-              className="flex h-full min-h-0 shrink-0 flex-col overflow-hidden bg-background [&:not(:last-child)]:border-r [&:not(:last-child)]:border-border"
-              style={panelWidth > 0 ? { width: panelWidth, flexBasis: panelWidth } : undefined}
-            >
-              <PanelHeading
-                label={panel.label}
-                active={focus === index}
-                onCenter={() => center(index)}
-              />
-              <div className="flex min-h-0 min-w-0 flex-1 cursor-auto flex-col overflow-hidden">
-                {panelWidth > 0 && panel.id === "board" ? <KanbanView /> : null}
-                {panelWidth > 0 && panel.id === "checklists" ? (
-                  <ChecklistsView embedded createOnEscape={focus === 1} />
-                ) : null}
-                {panelWidth > 0 && panel.id === "calendar" ? <CalendarView /> : null}
-              </div>
-            </section>
-          ))}
+        <div
+          ref={trackRef}
+          className="flex h-full w-max items-stretch"
+          style={
+            layout
+              ? { paddingLeft: layout.lead, paddingRight: layout.lead, gap: layout.gap }
+              : undefined
+          }
+        >
+          {PLANNING_PANELS.map((panel, index) => {
+            const focused = focus === index;
+            return (
+              <section
+                key={panel.id}
+                data-planning-panel={panel.id}
+                className={cn(
+                  "relative flex h-full min-h-0 shrink-0 flex-col overflow-hidden rounded-[var(--studio-radius,6px)] border border-border bg-background transition-opacity duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]",
+                  !focused && "opacity-[0.72]",
+                )}
+                style={
+                  layout
+                    ? { width: layout.panelWidth, flexBasis: layout.panelWidth }
+                    : undefined
+                }
+              >
+                <PanelHeading
+                  label={panel.label}
+                  active={focused}
+                  onCenter={() => center(index)}
+                />
+                <div className="flex min-h-0 min-w-0 flex-1 cursor-auto flex-col overflow-hidden">
+                  {layout && panel.id === "board" ? <KanbanView /> : null}
+                  {layout && panel.id === "checklists" ? (
+                    <ChecklistsView embedded createOnEscape={focused} />
+                  ) : null}
+                  {layout && panel.id === "calendar" ? <CalendarView /> : null}
+                </div>
+                {!focused && (
+                  <button
+                    type="button"
+                    aria-label={`Show ${panel.label}`}
+                    className="absolute inset-0 z-20 cursor-pointer bg-background/20"
+                    onClick={() => center(index)}
+                  />
+                )}
+              </section>
+            );
+          })}
         </div>
       </div>
     </div>

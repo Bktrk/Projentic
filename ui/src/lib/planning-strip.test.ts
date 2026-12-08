@@ -4,6 +4,7 @@ import {
   planningPanelIndex,
   stripCenterOffset,
   stripFocusIndex,
+  stripLayout,
   stripMaxOffset,
   stripWheelDelta,
   studioEase,
@@ -13,19 +14,24 @@ function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`FAIL: ${msg}`);
 }
 
-const width = 800;
-assert(stripMaxOffset(width) === 1600, "two steps of travel");
+const width = 1000;
+const layout = stripLayout(width);
+assert(layout.panelWidth < width, "a panel is narrower than the clip");
+assert(layout.panelWidth >= width * 0.55 && layout.panelWidth <= width * 0.65, "panel is about sixty percent");
+assert(layout.lead + layout.stride < width, "the next panel peeks at rest");
+assert(layout.lead >= 0, "the first panel stays inside the clip");
+assert(stripMaxOffset(width) === layout.max, "max matches the layout");
 assert(stripMaxOffset(0) === 0, "empty clip does not travel");
-assert(clampStripOffset(-400, 1600) === 0, "hard pan cannot pass the first panel");
-assert(clampStripOffset(9000, 1600) === 1600, "hard pan stops on the last panel");
-assert(clampStripOffset(Number.NaN, 1600) === 0, "bad offset rests at the start");
-assert(stripCenterOffset(0, width) === 0, "first panel centers flush left");
-assert(stripCenterOffset(1, width) === 800, "middle panel centers in the clip");
-assert(stripCenterOffset(2, width) === 1600, "last panel centers flush right");
+assert(clampStripOffset(-400, layout.max) === 0, "hard pan cannot pass the first panel");
+assert(clampStripOffset(9000, layout.max) === layout.max, "hard pan stops on the last panel");
+assert(clampStripOffset(Number.NaN, layout.max) === 0, "bad offset rests at the start");
+assert(stripCenterOffset(0, width) === 0, "first panel rests at the start");
+assert(stripCenterOffset(1, width) === layout.stride, "middle panel centers on its stride");
+assert(stripCenterOffset(2, width) === layout.max, "last panel centers at the end");
 assert(stripFocusIndex(0, width) === 0, "start shows the board");
-assert(stripFocusIndex(400, width) === 0, "tie stays with the panel already in view");
-assert(stripFocusIndex(401, width) === 1, "checklists takes over once it covers more");
-assert(stripFocusIndex(1600, width) === 2, "end shows the calendar");
+assert(stripFocusIndex(layout.stride, width) === 1, "centered checklists are in view");
+assert(stripFocusIndex(layout.max, width) === 2, "end shows the calendar");
+assert(stripFocusIndex(layout.stride / 2, width) === 0, "tie stays with the panel already in view");
 
 assert(planningPanelIndex("?view=planning") === 0, "planning opens on the board");
 assert(planningPanelIndex("?view=board") === 0, "board names the first panel");

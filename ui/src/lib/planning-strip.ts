@@ -1,4 +1,11 @@
-/** Horizontal Planning strip: three full-width panels, free pan, no snap. */
+/** Horizontal Planning strip: three narrower panels, free pan, no snap. */
+
+/** Share of the clip each panel takes, so a neighbor can peek. */
+export const STRIP_PANEL_RATIO = 0.6;
+/** Floor so the board's columns still fit. */
+export const STRIP_PANEL_MIN_PX = 32 * 16;
+/** Space between panels. */
+export const STRIP_GAP_PX = 16;
 
 export const PLANNING_PANELS = [
   { id: "board", label: "Board" },
@@ -23,10 +30,37 @@ export function planningPanelIndex(search: string): number {
   return index === undefined ? 0 : index;
 }
 
-/** Furthest the strip can travel. Zero keeps the first panel flush with the clip. */
+export type StripLayout = {
+  viewWidth: number;
+  panelWidth: number;
+  gap: number;
+  /** Inset so a centered panel leaves a peek, and never crosses the clip. */
+  lead: number;
+  stride: number;
+  max: number;
+};
+
+/** Panel width: about 60% of the clip, never the whole clip when there is room to peek. */
+export function stripPanelWidth(viewWidth: number): number {
+  if (!(viewWidth > 0)) return 0;
+  const preferred = Math.round(viewWidth * STRIP_PANEL_RATIO);
+  const min = Math.min(STRIP_PANEL_MIN_PX, viewWidth);
+  const room = viewWidth > 96 ? viewWidth - 56 : viewWidth;
+  return Math.max(min, Math.min(preferred, room));
+}
+
+export function stripLayout(viewWidth: number, panelCount = PLANNING_PANELS.length): StripLayout {
+  const panelWidth = stripPanelWidth(viewWidth);
+  const gap = viewWidth > 0 && panelCount > 1 ? STRIP_GAP_PX : 0;
+  const lead = Math.max(0, (viewWidth - panelWidth) / 2);
+  const stride = panelWidth + gap;
+  const max = panelWidth > 0 && panelCount > 1 ? (panelCount - 1) * stride : 0;
+  return { viewWidth, panelWidth, gap, lead, stride, max };
+}
+
+/** Furthest the strip can travel. Zero keeps the first panel inside the clip. */
 export function stripMaxOffset(viewWidth: number, panelCount = PLANNING_PANELS.length): number {
-  if (!(viewWidth > 0) || panelCount <= 1) return 0;
-  return (panelCount - 1) * viewWidth;
+  return stripLayout(viewWidth, panelCount).max;
 }
 
 /** Hard stop at both ends. A negative offset would slide the first panel off the left edge. */
@@ -36,25 +70,26 @@ export function clampStripOffset(x: number, max: number): number {
   return Math.min(hi, Math.max(0, x));
 }
 
-/** Offset that centers panel `index`, clamped so the first panel never leaves the clip. */
+/** Offset that centers panel `index`. The first panel stays inside the clip. */
 export function stripCenterOffset(index: number, viewWidth: number, panelCount = PLANNING_PANELS.length): number {
-  const max = stripMaxOffset(viewWidth, panelCount);
-  if (!(viewWidth > 0)) return 0;
+  const layout = stripLayout(viewWidth, panelCount);
+  if (!(layout.panelWidth > 0)) return 0;
   const i = Math.min(panelCount - 1, Math.max(0, index));
-  return clampStripOffset(i * viewWidth, max);
+  return clampStripOffset(i * layout.stride, layout.max);
 }
 
 /** Panel covering the most of the clip. Ties stay with the earlier panel. */
 export function stripFocusIndex(x: number, viewWidth: number, panelCount = PLANNING_PANELS.length): number {
-  if (!(viewWidth > 0)) return 0;
-  const offset = clampStripOffset(x, stripMaxOffset(viewWidth, panelCount));
+  const layout = stripLayout(viewWidth, panelCount);
+  if (!(layout.panelWidth > 0)) return 0;
+  const offset = clampStripOffset(x, layout.max);
   let best = 0;
   let bestOverlap = -1;
   const visL = offset;
   const visR = offset + viewWidth;
   for (let i = 0; i < panelCount; i++) {
-    const left = i * viewWidth;
-    const right = left + viewWidth;
+    const left = layout.lead + i * layout.stride;
+    const right = left + layout.panelWidth;
     const overlap = Math.max(0, Math.min(right, visR) - Math.max(left, visL));
     if (overlap > bestOverlap) {
       bestOverlap = overlap;
@@ -121,7 +156,7 @@ export type StripHost = {
 
 /**
  * Free horizontal pan. Wheel and drag glide toward a target.
- * Heading and segmented clicks ease a panel to center. Nothing snaps to a panel.
+ * Heading and indicator clicks ease a panel to center. Nothing snaps to a panel.
  * Offset stays in `[0, max]` so a hard pan cannot tuck the first panel away.
  */
 export class StripController {
@@ -156,9 +191,10 @@ export class StripController {
   setViewWidth(next: number) {
     if (!(next > 8)) return;
     const prev = this.viewWidth;
+    const prevStride = stripLayout(prev).stride;
     this.viewWidth = next;
-    if (prev > 8 && Math.abs(next - prev) > 0.5) {
-      const scale = next / prev;
+    if (prev > 8 && prevStride > 0 && Math.abs(next - prev) > 0.5) {
+      const scale = stripLayout(next).stride / prevStride;
       const max = this.max();
       this.x = clampStripOffset(this.x * scale, max);
       this.target = clampStripOffset(this.target * scale, max);
