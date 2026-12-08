@@ -260,6 +260,7 @@ export function SettingsView() {
             <ul className="space-y-0.5">
               {mergeNavOrder(settings.navOrder).map((id) => {
                 const labels: Record<string, string> = {
+                  test: "Test",
                   list: "Outline",
                   kanban: "Board",
                   graph: "Graph",

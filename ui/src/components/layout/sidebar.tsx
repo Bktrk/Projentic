@@ -1,4 +1,5 @@
 import {
+  Beaker,
   Bot,
   Download,
   FolderKanban,
@@ -34,6 +35,7 @@ import { mergeNavOrder } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const NAV: { id: ViewType; label: string; icon: React.ElementType }[] = [
+  { id: "test", label: "Test", icon: Beaker },
   { id: "list", label: "Outline", icon: CheckSquare },
   { id: "kanban", label: "Board", icon: LayoutGrid },
   { id: "graph", label: "Graph", icon: GitBranch },
