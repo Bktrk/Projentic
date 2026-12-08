@@ -66,7 +66,7 @@ export function MiddleTruncate({
     <span
       ref={ref}
       className={cn(
-        "block min-w-0 overflow-hidden whitespace-nowrap",
+        "block w-full min-w-0 overflow-hidden whitespace-nowrap",
         pending && "text-ellipsis",
         className,
       )}

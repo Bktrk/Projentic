@@ -37,7 +37,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import {
-  flattenGroupTreeVisible,
+  flattenGroupTree,
   groupHasChildren,
   groupSubtreeIds,
 } from "@/lib/group-tree";
@@ -45,6 +45,7 @@ import { GroupMenu } from "@/components/groups/group-menu";
 import { openOutlineLocal } from "@/lib/local-files";
 import { importFailMessage } from "@/lib/save-io";
 import { useOutlineTaskDrag } from "@/lib/outline-task-drag";
+import { peekOutlineReveal, takeOutlineReveal } from "@/components/tasks/outline-reveal";
 import { markWatchedMemoryClean } from "@/lib/watched-file";
 import { cn } from "@/lib/utils";
 
@@ -88,6 +89,67 @@ export function TaskList({ search = "" }: { search?: string }) {
     () => new Set(collapsedProjectIds),
     [collapsedProjectIds],
   );
+  const [foldMode, setFoldMode] = useState<"open" | "closed" | null>(null);
+  const [forcedOpen, setForcedOpen] = useState<Set<string>>(() => new Set());
+  const groupById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
+  const groupIsCollapsed = (id: string) => {
+    if (forcedOpen.has(id)) return false;
+    if (foldMode === "closed") return true;
+    if (foldMode === "open") return false;
+    return collapsedGroups.has(id);
+  };
+  const projectIsCollapsed = (id: string) => {
+    if (forcedOpen.has(id)) return false;
+    if (foldMode === "closed") return true;
+    if (foldMode === "open") return false;
+    return collapsedProjects.has(id);
+  };
+  const hiddenByAncestor = (parentId: string | null | undefined) => {
+    let current = parentId ?? null;
+    while (current) {
+      if (groupIsCollapsed(current)) return true;
+      current = groupById.get(current)?.parentId ?? null;
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    let timer = 0;
+    const reveal = () => {
+      const id = peekOutlineReveal();
+      if (!id) return;
+      const task = useStore.getState().tasks.find((t) => t.id === id);
+      if (!task) return;
+      takeOutlineReveal();
+      const open = new Set<string>();
+      if (task.projectId) open.add(task.projectId);
+      let groupId: string | null = task.groupId;
+      while (groupId) {
+        open.add(groupId);
+        groupId = groupById.get(groupId)?.parentId ?? null;
+      }
+      setForcedOpen(open);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const row = document.querySelector(`[data-drop-id="${CSS.escape(id)}"]`);
+        if (!(row instanceof HTMLElement)) return;
+        row.scrollIntoView({ behavior: "smooth", block: "center" });
+        row.animate(
+          [
+            { backgroundColor: "color-mix(in srgb, var(--app-accent) 42%, transparent)" },
+            { backgroundColor: "color-mix(in srgb, var(--app-accent) 0%, transparent)" },
+          ],
+          { duration: 900, easing: "cubic-bezier(0.22, 0.61, 0.36, 1)" },
+        );
+      }, 400);
+    };
+    reveal();
+    window.addEventListener("projentic-reveal-task", reveal);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("projentic-reveal-task", reveal);
+    };
+  }, [groupById]);
   const [flashOutline, setFlashOutline] = useState(false);
   const openEditOutline = useStore((s) => s.openEditOutline);
 
@@ -260,15 +322,21 @@ export function TaskList({ search = "" }: { search?: string }) {
     ));
 
   const renderProjectGroups = (pid: string) =>
-    flattenGroupTreeVisible(groups, pid, collapsedGroups).map((g) => {
+    flattenGroupTree(groups, pid).map((g) => {
       const list = sorted.filter((t) => t.groupId === g.id);
       if (list.length === 0 && q) return null;
-      const isCollapsed = collapsedGroups.has(g.id);
+      const isCollapsed = groupIsCollapsed(g.id);
+      const ancestorClosed = hiddenByAncestor(g.parentId);
       const hasKids = groupHasChildren(groups, g.id, pid);
       const canCollapse = hasKids || list.length > 0;
       return (
         <div
           key={g.id}
+          className="grid transition-[grid-template-rows] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]"
+          style={{ gridTemplateRows: ancestorClosed ? "0fr" : "1fr" }}
+        >
+        <div className="min-h-0 overflow-hidden">
+        <div
           data-drop-group={dragEnabled ? g.id : undefined}
           className={cn(
             "mb-4 rounded-lg transition-colors",
@@ -283,7 +351,10 @@ export function TaskList({ search = "" }: { search?: string }) {
             count={list.length}
             canCollapse={canCollapse}
             collapsed={isCollapsed}
-            onToggle={() => toggleCollapsedGroup(g.id)}
+            onToggle={() => {
+              if (foldMode) setFoldMode(null);
+              toggleCollapsedGroup(g.id);
+            }}
             className="mb-1 px-2"
           >
             <Button
@@ -376,14 +447,20 @@ export function TaskList({ search = "" }: { search?: string }) {
               parentId={g.parentId}
             />
           </GroupHeader>
-          {!isCollapsed &&
-            (list.length ? (
-              renderRows(list)
-            ) : (
-              <p className="px-2 text-[11px] text-muted-foreground">
-                Empty group
-              </p>
-            ))}
+          <div
+            className="grid transition-[grid-template-rows] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]"
+            style={{ gridTemplateRows: isCollapsed ? "0fr" : "1fr" }}
+          >
+            <div className="min-h-0 overflow-hidden">
+              {list.length ? (
+                renderRows(list)
+              ) : (
+                <p className="px-2 text-[11px] text-muted-foreground">Empty group</p>
+              )}
+            </div>
+          </div>
+        </div>
+        </div>
         </div>
       );
     });
@@ -463,6 +540,17 @@ export function TaskList({ search = "" }: { search?: string }) {
             </Button>
             <Button
               size="sm"
+              variant="outline"
+              className="h-7"
+              onClick={() => {
+                setForcedOpen(new Set());
+                setFoldMode((mode) => (mode === "closed" ? "open" : "closed"));
+              }}
+            >
+              {foldMode === "closed" ? "Expand all" : "Collapse all"}
+            </Button>
+            <Button
+              size="sm"
               variant="secondary"
               className={
                 flashOutline || outlineNudgeGroups
@@ -486,7 +574,7 @@ export function TaskList({ search = "" }: { search?: string }) {
               const inFolder = !!project.layerFolderId;
               const body = renderProjectGroups(project.id);
               const isCollapsed =
-                showProjectHeaders && collapsedProjects.has(project.id);
+                showProjectHeaders && projectIsCollapsed(project.id);
               return (
                 <section key={project.id} className="mb-6">
                   {showProjectHeaders && (
@@ -494,7 +582,10 @@ export function TaskList({ search = "" }: { search?: string }) {
                       <button
                         type="button"
                         className="flex h-6 w-5 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground"
-                        onClick={() => toggleCollapsedProject(project.id)}
+                        onClick={() => {
+                          if (foldMode) setFoldMode(null);
+                          toggleCollapsedProject(project.id);
+                        }}
                         aria-expanded={!isCollapsed}
                         aria-label={
                           isCollapsed
@@ -529,7 +620,10 @@ export function TaskList({ search = "" }: { search?: string }) {
                       <button
                         type="button"
                         className="min-w-0 flex-1 text-left text-sm font-semibold tracking-tight text-foreground hover:text-foreground/90"
-                        onClick={() => toggleCollapsedProject(project.id)}
+                        onClick={() => {
+                          if (foldMode) setFoldMode(null);
+                          toggleCollapsedProject(project.id);
+                        }}
                       >
                         <MiddleTruncate>{project.name}</MiddleTruncate>
                       </button>
@@ -543,7 +637,12 @@ export function TaskList({ search = "" }: { search?: string }) {
                       )}
                     </div>
                   )}
-                  {!isCollapsed && body}
+                  <div
+                    className="grid transition-[grid-template-rows] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]"
+                    style={{ gridTemplateRows: isCollapsed ? "0fr" : "1fr" }}
+                  >
+                    <div className="min-h-0 overflow-hidden">{body}</div>
+                  </div>
                 </section>
               );
             })}

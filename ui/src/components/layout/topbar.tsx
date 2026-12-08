@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState } from "react";
 import { Bot, Plus } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { useActiveProject, useProjectGroups } from "@/lib/selectors";
+import { useActiveProject, useOnLayerProjects, useProjectGroups } from "@/lib/selectors";
 import { Button } from "@/components/ui/button";
 import { AppTopbar } from "@/components/layout/app-topbar";
 import { ReportButton } from "@/components/report-dialog";
@@ -36,6 +36,8 @@ function useRailActionsOffsetPx(open: boolean): number {
 export function Topbar({ railOpen = false }: { railOpen?: boolean }) {
   const view = useStore((s) => s.activeView);
   const project = useActiveProject();
+  const layerProjects = useOnLayerProjects();
+  const layerTitle = layerProjects.map((p) => p.name).filter(Boolean).join(", ");
   const projectId = useStore((s) => s.activeProjectId);
   const createTask = useStore((s) => s.createTask);
   const createNote = useStore((s) => s.createNote);
@@ -46,7 +48,7 @@ export function Topbar({ railOpen = false }: { railOpen?: boolean }) {
   const actionsOffsetPx = useRailActionsOffsetPx(railOpen);
 
   return (
-    <AppTopbar overlay title={project?.name} actionsOffsetPx={actionsOffsetPx}>
+    <AppTopbar overlay title={layerTitle || project?.name} actionsOffsetPx={actionsOffsetPx}>
       <AgentConnectionLabel />
       <ReportButton />
       {view !== "agent-jobs" && (

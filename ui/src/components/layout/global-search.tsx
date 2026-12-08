@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { markdownSnippet } from "@/lib/markdown-snippet";
 import { cn } from "@/lib/utils";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import { requestOutlineReveal } from "@/components/tasks/outline-reveal";
 
 type Hit =
   | { kind: "task"; id: string; title: string; hint?: string; projectId: string }
@@ -177,6 +178,7 @@ export function GlobalSearch() {
     if (hit.kind === "task") {
       selectTask(hit.id);
       setView("list");
+      requestOutlineReveal(hit.id);
     } else if (hit.kind === "group") {
       openGroupGraph(hit.id);
     } else if (hit.kind === "note") {

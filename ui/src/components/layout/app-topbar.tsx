@@ -46,7 +46,7 @@ export function AppTopbar({
         {title ? (
           <h1
             className={cn(
-              "flex min-w-0 items-baseline text-[length:var(--text-view)] font-semibold tracking-tight",
+              "flex w-full min-w-0 items-baseline text-[length:var(--text-view)] font-semibold tracking-tight",
               overlay && "pointer-events-auto",
             )}
           >
