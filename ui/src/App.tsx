@@ -25,6 +25,7 @@ import {
   syncWatchedFilePaths,
 } from "@/lib/watched-file";
 import { allowAppDataWrites } from "@/lib/desktop-storage";
+import { openRequestedView, seedBrowserWorkspace } from "@/mocks/demo-project";
 import { onWorkspaceSettled, workspaceSnapshot } from "./api";
 import { StoriesShell } from "@/components/stories/stories-shell";
 import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from "react";
@@ -57,6 +58,9 @@ const SettingsView = lazy(() =>
 );
 const ChecklistsView = lazy(() =>
   import("@/components/views/checklists-view").then((m) => ({ default: m.ChecklistsView })),
+);
+const TestView = lazy(() =>
+  import("@/components/views/test-view").then((m) => ({ default: m.TestView })),
 );
 const TaskDetail = lazy(() =>
   import("@/components/tasks/task-detail").then((m) => ({ default: m.TaskDetail })),
@@ -143,6 +147,13 @@ export function App() {
 
   useEffect(() => {
     if (!hydrated) return;
+    if (new URLSearchParams(window.location.search).get("view") === "test") {
+      useStore.getState().setView("test");
+    }
+  }, [hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
     const paths = boundSourcePathsSig ? boundSourcePathsSig.split("\0").filter(Boolean) : [];
     void syncWatchedFilePaths(paths);
   }, [hydrated, boundSourcePathsSig]);
@@ -212,6 +223,13 @@ export function App() {
     const seed = async () => {
       if (useStore.getState().projects.length > 0) {
         allowAppDataWrites(true);
+        openRequestedView();
+        return;
+      }
+      if (seedBrowserWorkspace()) {
+        openRequestedView();
+        allowAppDataWrites(true);
+        useStore.setState((state) => ({ sidebarOpen: state.sidebarOpen }));
         return;
       }
       allowAppDataWrites(false);
@@ -243,6 +261,7 @@ export function App() {
         console.error(error);
       } finally {
         if (!cancel) {
+          openRequestedView();
           allowAppDataWrites(true);
           useStore.setState((state) => ({ sidebarOpen: state.sidebarOpen }));
         }
@@ -320,6 +339,7 @@ export function App() {
     view !== "gallery" &&
     view !== "agent-jobs" &&
     view !== "checklists" &&
+    view !== "test" &&
     ((view !== "calendar" && view !== "deps") || calendarDetailOpen);
 
   return (
@@ -342,7 +362,7 @@ export function App() {
               <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                 <div className="flex min-h-0 flex-1 overflow-hidden">
                   <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-                    {noProjects && view !== "settings" ? (
+                    {noProjects && view !== "settings" && view !== "test" ? (
                       <div className="flex min-h-0 flex-1 flex-col overflow-hidden pt-[var(--top-overlay-h)]">
                         <EmptyProjectsState />
                       </div>
@@ -365,6 +385,7 @@ export function App() {
                         {pane("gallery", <LazyPane><GalleryView /></LazyPane>)}
                         {pane("agent-jobs", <LazyPane><AgentJobsView /></LazyPane>)}
                         {pane("settings", <LazyPane><SettingsView /></LazyPane>)}
+                        {pane("test", <LazyPane><TestView /></LazyPane>)}
                       </>
                     )}
                   </main>

@@ -11,6 +11,7 @@ import {
 
 export type TaskStatus = "active" | "completed";
 export type ViewType =
+  | "test"
   | "list"
   | "kanban"
   | "graph"
@@ -77,6 +78,7 @@ export const GROUP_COLORS = [
 ];
 
 export const DEFAULT_NAV_ORDER: ViewType[] = [
+  "test",
   "list",
   "kanban",
   "graph",

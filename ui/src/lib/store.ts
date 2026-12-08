@@ -1,3 +1,4 @@
+import "@/mocks/browser-shell";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { allowAppDataWrites, tauriAppStorage } from "./desktop-storage";
