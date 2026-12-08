@@ -16,6 +16,11 @@ import type {
   OutlineTaskConflict,
 } from "@/lib/store";
 import { Button } from "@/components/ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ViewHeader } from "@/components/ui/view-header";
 import { GroupHeader } from "@/components/ui/group-header";
@@ -35,6 +40,8 @@ import {
   ListX,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
 } from "lucide-react";
 import {
   flattenGroupTree,
@@ -89,20 +96,47 @@ export function TaskList({ search = "" }: { search?: string }) {
     () => new Set(collapsedProjectIds),
     [collapsedProjectIds],
   );
-  const [foldMode, setFoldMode] = useState<"open" | "closed" | null>(null);
+  const [projectFold, setProjectFold] = useState<"open" | "closed" | null>(null);
+  const [groupFold, setGroupFold] = useState<"open" | "closed" | null>(null);
+  const [projectGroupFold, setProjectGroupFold] = useState<
+    Map<string, "open" | "closed">
+  >(() => new Map());
   const [forcedOpen, setForcedOpen] = useState<Set<string>>(() => new Set());
   const groupById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
   const groupIsCollapsed = (id: string) => {
     if (forcedOpen.has(id)) return false;
-    if (foldMode === "closed") return true;
-    if (foldMode === "open") return false;
+    const local = projectGroupFold.get(groupById.get(id)?.projectId ?? "");
+    if (local === "closed") return true;
+    if (local === "open") return false;
+    if (groupFold === "closed") return true;
+    if (groupFold === "open") return false;
     return collapsedGroups.has(id);
   };
   const projectIsCollapsed = (id: string) => {
     if (forcedOpen.has(id)) return false;
-    if (foldMode === "closed") return true;
-    if (foldMode === "open") return false;
+    if (projectFold === "closed") return true;
+    if (projectFold === "open") return false;
     return collapsedProjects.has(id);
+  };
+  const dropForced = (ids: Iterable<string>) => {
+    setForcedOpen((prev) => {
+      let next: Set<string> | null = null;
+      for (const id of ids) {
+        if (!prev.has(id)) continue;
+        next ??= new Set(prev);
+        next.delete(id);
+      }
+      return next ?? prev;
+    });
+  };
+  const projectsClosed =
+    layerProjects.length > 0 &&
+    layerProjects.every((p) => projectIsCollapsed(p.id));
+  const groupsClosed =
+    groups.length > 0 && groups.every((g) => groupIsCollapsed(g.id));
+  const projectGroupsClosed = (projectId: string) => {
+    const mine = groups.filter((g) => g.projectId === projectId);
+    return mine.length > 0 && mine.every((g) => groupIsCollapsed(g.id));
   };
   const hiddenByAncestor = (parentId: string | null | undefined) => {
     let current = parentId ?? null;
@@ -352,7 +386,13 @@ export function TaskList({ search = "" }: { search?: string }) {
             canCollapse={canCollapse}
             collapsed={isCollapsed}
             onToggle={() => {
-              if (foldMode) setFoldMode(null);
+              setGroupFold(null);
+              setProjectGroupFold((prev) => {
+                if (!prev.has(g.projectId)) return prev;
+                const next = new Map(prev);
+                next.delete(g.projectId);
+                return next;
+              });
               toggleCollapsedGroup(g.id);
             }}
             className="mb-1 px-2"
@@ -543,11 +583,23 @@ export function TaskList({ search = "" }: { search?: string }) {
               variant="outline"
               className="h-7"
               onClick={() => {
-                setForcedOpen(new Set());
-                setFoldMode((mode) => (mode === "closed" ? "open" : "closed"));
+                dropForced(layerProjects.map((p) => p.id));
+                setProjectFold(projectsClosed ? "open" : "closed");
               }}
             >
-              {foldMode === "closed" ? "Expand all" : "Collapse all"}
+              {projectsClosed ? "Expand projects" : "Collapse projects"}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7"
+              onClick={() => {
+                setProjectGroupFold(new Map());
+                dropForced(groups.map((g) => g.id));
+                setGroupFold(groupsClosed ? "open" : "closed");
+              }}
+            >
+              {groupsClosed ? "Expand groups" : "Collapse groups"}
             </Button>
             <Button
               size="sm"
@@ -578,12 +630,12 @@ export function TaskList({ search = "" }: { search?: string }) {
               return (
                 <section key={project.id} className="mb-6">
                   {showProjectHeaders && (
-                    <div className="mb-3 flex items-center gap-1.5 border-b border-border px-1 pb-2">
+                    <div className="group/project mb-3 flex items-center gap-1.5 border-b border-border px-1 pb-2">
                       <button
                         type="button"
                         className="flex h-6 w-5 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground"
                         onClick={() => {
-                          if (foldMode) setFoldMode(null);
+                          setProjectFold(null);
                           toggleCollapsedProject(project.id);
                         }}
                         aria-expanded={!isCollapsed}
@@ -621,12 +673,53 @@ export function TaskList({ search = "" }: { search?: string }) {
                         type="button"
                         className="min-w-0 flex-1 text-left text-sm font-semibold tracking-tight text-foreground hover:text-foreground/90"
                         onClick={() => {
-                          if (foldMode) setFoldMode(null);
+                          setProjectFold(null);
                           toggleCollapsedProject(project.id);
                         }}
                       >
                         <MiddleTruncate>{project.name}</MiddleTruncate>
                       </button>
+                      {groups.some((g) => g.projectId === project.id) && (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              type="button"
+                              size="icon-xs"
+                              variant="ghost"
+                              className="opacity-0 group-hover/project:opacity-100 group-focus-within/project:opacity-100"
+                              aria-label={
+                                projectGroupsClosed(project.id)
+                                  ? "Expand groups"
+                                  : "Collapse groups"
+                              }
+                              onClick={() => {
+                                const closed = projectGroupsClosed(project.id);
+                                setProjectGroupFold((prev) => {
+                                  const next = new Map(prev);
+                                  next.set(project.id, closed ? "open" : "closed");
+                                  return next;
+                                });
+                                dropForced(
+                                  groups
+                                    .filter((g) => g.projectId === project.id)
+                                    .map((g) => g.id),
+                                );
+                              }}
+                            >
+                              {projectGroupsClosed(project.id) ? (
+                                <ChevronsUpDown />
+                              ) : (
+                                <ChevronsDownUp />
+                              )}
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            {projectGroupsClosed(project.id)
+                              ? "Expand groups"
+                              : "Collapse groups"}
+                          </TooltipContent>
+                        </Tooltip>
+                      )}
                       <span className="shrink-0 text-[10px] tabular text-muted-foreground">
                         {projectTaskCount}
                       </span>
