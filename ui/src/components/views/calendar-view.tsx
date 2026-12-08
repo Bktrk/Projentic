@@ -27,6 +27,7 @@ import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { useLayerGroups, useLayerTasks } from "@/lib/selectors";
 import { groupColor } from "@/lib/types";
 import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -501,6 +502,7 @@ export function CalendarView({ search = "" }: { search?: string }) {
   const selectedTaskIds = useStore((s) => s.selectedTaskIds);
   const updateTasks = useStore((s) => s.updateTasks);
   const [cursor, setCursor] = useState(() => new Date());
+  const [span, setSpan] = useState<"day" | "week" | "month">("month");
   const [panelOpen, setPanelOpen] = useState(true);
   const [dragOverDay, setDragOverDay] = useState<string | null>(null);
   const openDay = useStore((s) => s.calendarOpenDay);
@@ -514,10 +516,18 @@ export function CalendarView({ search = "" }: { search?: string }) {
   );
 
   const days = useMemo(() => {
-    const start = startOfWeek(startOfMonth(cursor), { weekStartsOn: 0 });
-    const end = endOfWeek(endOfMonth(cursor), { weekStartsOn: 0 });
-    return eachDayOfInterval({ start, end });
-  }, [cursor]);
+    if (span === "day") return [cursor];
+    if (span === "week") {
+      return eachDayOfInterval({
+        start: startOfWeek(cursor, { weekStartsOn: 0 }),
+        end: endOfWeek(cursor, { weekStartsOn: 0 }),
+      });
+    }
+    return eachDayOfInterval({
+      start: startOfWeek(startOfMonth(cursor), { weekStartsOn: 0 }),
+      end: endOfWeek(endOfMonth(cursor), { weekStartsOn: 0 }),
+    });
+  }, [cursor, span]);
 
   const visibleTasks = useMemo(() => {
     if (!q) return tasks;
@@ -590,10 +600,24 @@ export function CalendarView({ search = "" }: { search?: string }) {
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-3 sm:p-4">
-        <div className="mb-3 flex items-center gap-2">
+        <div className="mb-3 flex flex-wrap items-center gap-2" data-no-pan>
           <h2 className="text-sm font-semibold tracking-tight">
-            {format(cursor, "MMMM yyyy")}
+            {span === "day"
+              ? format(cursor, "EEEE, MMM d")
+              : span === "week"
+                ? `${format(startOfWeek(cursor, { weekStartsOn: 0 }), "MMM d")} – ${format(endOfWeek(cursor, { weekStartsOn: 0 }), "MMM d")}`
+                : format(cursor, "MMMM yyyy")}
           </h2>
+          <Segmented
+            ariaLabel="Calendar range"
+            value={span}
+            options={[
+              { value: "day", label: "Day" },
+              { value: "week", label: "Week" },
+              { value: "month", label: "Month" },
+            ]}
+            onChange={setSpan}
+          />
           <p className="hidden text-[11px] text-muted-foreground lg:block">
             Click a day to view · drag tasks from the list onto a day
           </p>
@@ -610,7 +634,11 @@ export function CalendarView({ search = "" }: { search?: string }) {
             <Button
               variant="outline"
               size="icon-sm"
-              onClick={() => setCursor((d) => subMonths(d, 1))}
+              onClick={() =>
+                setCursor((d) =>
+                  span === "day" ? addDays(d, -1) : span === "week" ? addDays(d, -7) : subMonths(d, 1),
+                )
+              }
             >
               <ChevronLeft className="h-4 w-4" />
             </Button>
@@ -635,7 +663,11 @@ export function CalendarView({ search = "" }: { search?: string }) {
             <Button
               variant="outline"
               size="icon-sm"
-              onClick={() => setCursor((d) => addMonths(d, 1))}
+              onClick={() =>
+                setCursor((d) =>
+                  span === "day" ? addDays(d, 1) : span === "week" ? addDays(d, 7) : addMonths(d, 1),
+                )
+              }
             >
               <ChevronRight className="h-4 w-4" />
             </Button>
@@ -653,7 +685,7 @@ export function CalendarView({ search = "" }: { search?: string }) {
           </div>
         </div>
 
-        <div className="mb-1 grid grid-cols-7 gap-1">
+        {span !== "day" && <div className="mb-1 grid grid-cols-7 gap-1">
           {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
             <div
               key={d}
@@ -662,9 +694,14 @@ export function CalendarView({ search = "" }: { search?: string }) {
               {d}
             </div>
           ))}
-        </div>
+        </div>}
 
-        <div className="grid min-h-0 flex-1 grid-cols-7 gap-1.5 overflow-y-auto auto-rows-fr p-0.5 sm:p-1">
+        <div
+          className={cn(
+            "grid min-h-0 flex-1 gap-1.5 overflow-y-auto auto-rows-fr p-0.5 sm:p-1",
+            span === "day" ? "grid-cols-1" : "grid-cols-7",
+          )}
+        >
           {days.map((day) => {
             const key = format(day, "yyyy-MM-dd");
             const dayTasks = tasksByDate.get(key) ?? [];

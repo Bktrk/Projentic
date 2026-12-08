@@ -195,7 +195,14 @@ function ChecklistCard({
   );
 }
 
-export function ChecklistsView({ createOnEscape }: { createOnEscape?: boolean } = {}) {
+export function ChecklistsView({
+  createOnEscape,
+  embedded = false,
+}: {
+  createOnEscape?: boolean;
+  /** Planning already shows the panel title. */
+  embedded?: boolean;
+} = {}) {
   const projectId = useStore((s) => s.activeProjectId);
   const layerProjects = useOnLayerProjects();
   const tasks = useLayerTasks();
@@ -310,6 +317,14 @@ export function ChecklistsView({ createOnEscape }: { createOnEscape?: boolean } 
           if (a.order !== b.order) return a.order - b.order;
           return a.name.localeCompare(b.name);
         });
+        if (
+          pickedListId &&
+          !pickedListId.startsWith("custom:") &&
+          !goals.some((t) => t.id === pickedListId)
+        ) {
+          const open = pTasks.find((t) => t.id === pickedListId);
+          if (open) goals.push(open);
+        }
         const auto = goals.map((t) => ({
           id: t.id,
           label: (
@@ -327,7 +342,7 @@ export function ChecklistsView({ createOnEscape }: { createOnEscape?: boolean } 
         };
       })
       .filter((s) => s.options.length > 0);
-  }, [layerProjects, layerCustom, tasks, weights]);
+  }, [layerProjects, layerCustom, tasks, weights, pickedListId]);
 
   useEffect(() => {
     if (!pickedListId) return;
@@ -338,10 +353,12 @@ export function ChecklistsView({ createOnEscape }: { createOnEscape?: boolean } 
       setStepIds(null);
       return;
     }
-    if (goalsByPrio.some((t) => t.id === pickedListId)) return;
+    // Finishing the last open step drops the goal from the menu. Keep the
+    // list on screen so a tick does not wipe the checklist you are reading.
+    if (tasks.some((t) => t.id === pickedListId)) return;
     setPickedListId(null);
     setStepIds(null);
-  }, [goalsByPrio, pickedListId, layerCustom]);
+  }, [pickedListId, layerCustom, tasks]);
 
   useEffect(() => {
     if (!checklistFilterTaskId) return;
@@ -397,9 +414,11 @@ export function ChecklistsView({ createOnEscape }: { createOnEscape?: boolean } 
         />
       )}
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5 sm:px-4">
-        <ListChecks className="h-4 w-4 text-muted-foreground" />
+        {!embedded && <ListChecks className="h-4 w-4 text-muted-foreground" />}
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold tracking-tight">Checklists</p>
+          {!embedded && (
+            <p className="text-sm font-semibold tracking-tight">Checklists</p>
+          )}
           <p className="text-[11px] text-muted-foreground">
             Pick a checklist · Esc to create
           </p>

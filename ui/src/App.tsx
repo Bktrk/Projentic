@@ -73,6 +73,37 @@ function LazyPane({ children }: { children: ReactNode }) {
   return <Suspense fallback={null}>{children}</Suspense>;
 }
 
+/** Task details over the Planning strip. The strip keeps its width. */
+function PlanningDetailOverlay({ open, children }: { open: boolean; children: ReactNode }) {
+  const [mounted, setMounted] = useState(open);
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      const id = requestAnimationFrame(() => setShown(true));
+      return () => cancelAnimationFrame(id);
+    }
+    setShown(false);
+    const timer = window.setTimeout(() => setMounted(false), 320);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+  if (!mounted) return null;
+  return (
+    <div
+      data-side-panel
+      data-planning-detail
+      className={cn(
+        "absolute inset-y-0 right-0 z-[70] hidden w-[var(--side-panel-rail,18rem)] translate-x-full transition-transform duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] motion-reduce:transition-none md:block",
+        shown && "translate-x-0",
+      )}
+    >
+      <div className="h-full min-h-0 bg-[var(--app-elevated)] shadow-[var(--app-shadow-panel)] [&_[data-detail-panel]]:md:w-full">
+        {children}
+      </div>
+    </div>
+  );
+}
+
 import { cn } from "@/lib/utils";
 import {
   SIDEBAR_RAIL_BASE_REM,
@@ -372,7 +403,7 @@ export function App() {
             main={
               <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                 <div className="flex min-h-0 flex-1 overflow-hidden">
-                  <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+                  <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
                     {noProjects && view !== "settings" && view !== "test" ? (
                       <div className="flex min-h-0 flex-1 flex-col overflow-hidden pt-[var(--top-overlay-h)]">
                         <EmptyProjectsState />
@@ -400,6 +431,11 @@ export function App() {
                         {pane("test", <LazyPane><TestView /></LazyPane>)}
                       </>
                     )}
+                    <PlanningDetailOverlay open={showDetail && view === "planning"}>
+                      <LazyPane>
+                        <TaskDetail />
+                      </LazyPane>
+                    </PlanningDetailOverlay>
                   </main>
                   <BotsDock />
                   {showDetail && (
@@ -421,7 +457,7 @@ export function App() {
               </div>
             }
             right={{
-              open: showDetail,
+              open: showDetail && view !== "planning",
               spec: { id: "side-panel", baseRem: SIDE_PANEL_RAIL_BASE_REM, maxRem: SIDE_PANEL_RAIL_MAX_REM },
               widthRem: sidePanelWidth,
               onWidthRem: (rem) => updateSettings({ sidePanelWidth: rem }),

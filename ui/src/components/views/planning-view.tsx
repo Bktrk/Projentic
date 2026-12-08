@@ -31,6 +31,9 @@ function PanelHeading({
           type="button"
           data-no-pan
           aria-current={active ? "true" : undefined}
+          onMouseDown={(event) => {
+            if (event.button === 0) event.preventDefault();
+          }}
           onClick={onCenter}
           className={cn(
             "cursor-pointer rounded-sm bg-transparent p-0 text-left font-[inherit] text-[length:inherit] font-medium leading-[inherit] tracking-[inherit] transition-colors duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
@@ -139,18 +142,26 @@ export function PlanningView() {
     const drag = dragRef.current;
     dragRef.current = null;
     document.body.style.cursor = "";
-    if (!drag || drag.id !== event.pointerId) return;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    if (!drag.active) return;
+    const clip = event.currentTarget;
+    if (clip.hasPointerCapture(event.pointerId)) clip.releasePointerCapture(event.pointerId);
+    if (!drag || drag.id !== event.pointerId || !drag.active) return;
     engineRef.current?.pointerUp();
-    const stopClick = (click: MouseEvent) => {
+    // A drag often emits no click. Drop the swallower before the next press
+    // so Day / Week / a card is not stuck.
+    let gone = false;
+    const swallow = (click: MouseEvent) => {
+      if (gone) return;
+      gone = true;
       click.preventDefault();
       click.stopPropagation();
-      window.removeEventListener("click", stopClick, true);
+      clip.removeEventListener("click", swallow, true);
     };
-    window.addEventListener("click", stopClick, true);
+    clip.addEventListener("click", swallow, true);
+    window.setTimeout(() => {
+      if (gone) return;
+      gone = true;
+      clip.removeEventListener("click", swallow, true);
+    }, 0);
   };
 
   const focusId: PlanningPanelId = PLANNING_PANELS[focus]?.id ?? "board";
@@ -174,8 +185,12 @@ export function PlanningView() {
 
       <div
         ref={clipRef}
-        className="relative min-h-0 min-w-0 flex-1 touch-pan-y overflow-hidden overscroll-x-none"
+        className="relative min-h-0 min-w-0 flex-1 touch-pan-y overflow-x-clip overflow-y-hidden overscroll-x-none"
         data-planning-strip
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          if (el.scrollLeft !== 0) el.scrollLeft = 0;
+        }}
         onPointerDown={(event) => {
           if (event.button !== 0) return;
           if (planningPanBlocked(event.target, event.currentTarget)) return;
@@ -225,7 +240,7 @@ export function PlanningView() {
               <div className="flex min-h-0 min-w-0 flex-1 cursor-auto flex-col overflow-hidden">
                 {panelWidth > 0 && panel.id === "board" ? <KanbanView /> : null}
                 {panelWidth > 0 && panel.id === "checklists" ? (
-                  <ChecklistsView createOnEscape={focus === 1} />
+                  <ChecklistsView embedded createOnEscape={focus === 1} />
                 ) : null}
                 {panelWidth > 0 && panel.id === "calendar" ? <CalendarView /> : null}
               </div>
