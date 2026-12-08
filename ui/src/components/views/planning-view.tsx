@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
+  type CSSProperties,
   type ReactNode,
   type RefObject,
   type TransitionEvent as ReactTransitionEvent,
@@ -819,7 +820,7 @@ function SectionHeader({
   children?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2 sm:px-4">
+    <div data-section-header className="flex flex-wrap items-center gap-1.5 px-3 pt-2 sm:px-4">
       <button
         type="button"
         data-section-grip
@@ -894,10 +895,24 @@ export function PlanningView() {
 
   const [showLocked, setShowLocked] = useState(false);
   const [sectionOrder, setSectionOrder] = useState<SectionId[]>(readSectionOrder);
-  const [dragSection, setDragSection] = useState<SectionId | null>(null);
-  const [sectionNudge, setSectionNudge] = useState<Partial<Record<SectionId, number>>>({});
+  const [dragSlot, setDragSlot] = useState<number | null>(null);
   const sectionEls = useRef<Partial<Record<SectionId, HTMLElement | null>>>({});
-  const gripDrag = useRef<{ id: SectionId; y: number; h: number; pointerId: number } | null>(null);
+  const orderRef = useRef(sectionOrder);
+  orderRef.current = sectionOrder;
+  const gripDrag = useRef<{
+    id: SectionId;
+    pointerId: number;
+    startY: number;
+    lastY: number;
+    grabOffset: number;
+    barH: number;
+    origin: number;
+    slot: number;
+    ty: number;
+    raf: number;
+  } | null>(null);
+  const foldGen = useRef(0);
+  const unfoldTimers = useRef<number[]>([]);
   const flipFrom = useRef<Map<SectionId, number> | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -1160,17 +1175,88 @@ export function PlanningView() {
     if (!ids.length) clearDragUi();
   }), []);
 
-  const commitSectionOrder = (next: SectionId[]) => {
-    const from = new Map<SectionId, number>();
-    for (const id of sectionOrder) {
-      const top = sectionEls.current[id]?.getBoundingClientRect().top;
-      if (top != null) from.set(id, top);
+  const commitSectionOrder = (next: SectionId[], from?: Map<SectionId, number>) => {
+    const tops = from ?? new Map<SectionId, number>();
+    if (!from) {
+      for (const id of sectionOrder) {
+        const top = sectionEls.current[id]?.getBoundingClientRect().top;
+        if (top != null) tops.set(id, top);
+      }
     }
-    flipFrom.current = from;
-    setSectionNudge({});
-    setDragSection(null);
+    flipFrom.current = tops;
+    setDragSlot(null);
     setSectionOrder(next);
     saveSectionOrder(next);
+  };
+
+  const sectionBody = (id: SectionId) =>
+    sectionEls.current[id]?.querySelector("[data-section-body]") as HTMLElement | null;
+
+  const foldSections = () => {
+    for (const timer of unfoldTimers.current) window.clearTimeout(timer);
+    unfoldTimers.current = [];
+    const gen = ++foldGen.current;
+    for (const id of orderRef.current) {
+      const body = sectionBody(id);
+      if (!body) continue;
+      body.style.overflow = "hidden";
+      body.style.minHeight = "0";
+      body.style.padding = "0";
+      body.style.transition = "none";
+      body.style.height = `${body.offsetHeight}px`;
+      requestAnimationFrame(() => {
+        if (foldGen.current !== gen) return;
+        body.style.transition = `height 200ms ${EASE}`;
+        body.style.height = "0px";
+      });
+    }
+  };
+
+  const unfoldSections = () => {
+    foldGen.current += 1;
+    for (const id of orderRef.current) {
+      const body = sectionBody(id);
+      if (!body) continue;
+      const full = body.scrollHeight;
+      body.style.overflow = "hidden";
+      body.style.transition = `height 200ms ${EASE}`;
+      body.style.height = `${full}px`;
+      const finish = () => {
+        body.style.height = "";
+        body.style.minHeight = "";
+        body.style.padding = "";
+        body.style.overflow = "";
+        body.style.transition = "";
+        body.removeEventListener("transitionend", clear);
+      };
+      const clear = (ev: TransitionEvent) => {
+        if (ev.propertyName !== "height") return;
+        finish();
+      };
+      body.addEventListener("transitionend", clear);
+      unfoldTimers.current.push(window.setTimeout(finish, 260));
+    }
+  };
+
+  const shiftFor = (id: SectionId, slot: number) => {
+    const drag = gripDrag.current;
+    if (!drag || id === drag.id) return 0;
+    const index = orderRef.current.indexOf(id);
+    if (slot > drag.origin && index > drag.origin && index <= slot) return -drag.barH;
+    if (slot < drag.origin && index < drag.origin && index >= slot) return drag.barH;
+    return 0;
+  };
+
+  const placeNeighbors = (slot: number) => {
+    const drag = gripDrag.current;
+    if (!drag) return;
+    for (const id of orderRef.current) {
+      if (id === drag.id) continue;
+      const el = sectionEls.current[id];
+      if (!el) continue;
+      el.style.transition = `transform 280ms ${EASE}`;
+      el.style.transform = `translate3d(0, ${shiftFor(id, slot)}px, 0)`;
+    }
   };
 
   const moveSection = (id: SectionId, dir: -1 | 1) => {
@@ -1212,37 +1298,79 @@ export function PlanningView() {
     e.stopPropagation();
     const el = sectionEls.current[id];
     if (!el) return;
+    const header = el.querySelector("[data-section-header]") as HTMLElement | null;
+    const rect = el.getBoundingClientRect();
+    const barH = Math.max(36, header?.offsetHeight ?? 44);
+    const origin = orderRef.current.indexOf(id);
+    for (const other of orderRef.current) {
+      if (other === id) continue;
+      const node = sectionEls.current[other];
+      if (!node) continue;
+      node.style.transition = `transform 280ms ${EASE}`;
+      node.style.transform = "translate3d(0, 0, 0)";
+    }
+    el.style.zIndex = "5";
+    el.style.cursor = "grabbing";
+    el.style.boxShadow = "0 8px 20px color-mix(in srgb, var(--app-fg) 16%, transparent)";
+    document.body.style.cursor = "grabbing";
     gripDrag.current = {
       id,
-      y: e.clientY,
-      h: el.getBoundingClientRect().height,
       pointerId: e.pointerId,
+      startY: e.clientY,
+      lastY: e.clientY,
+      grabOffset: e.clientY - rect.top,
+      barH,
+      origin,
+      slot: origin,
+      ty: 0,
+      raf: 0,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
-    setDragSection(id);
+    foldSections();
+    const tick = () => {
+      const drag = gripDrag.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      const node = sectionEls.current[drag.id];
+      if (node) {
+        const layoutTop = node.getBoundingClientRect().top - drag.ty;
+        const ty = drag.lastY - drag.grabOffset - layoutTop;
+        drag.ty = ty;
+        node.style.transition = "none";
+        node.style.transform = `translate3d(0, ${ty}px, 0)`;
+      }
+      const count = orderRef.current.length;
+      const slot = Math.max(
+        0,
+        Math.min(count - 1, drag.origin + Math.round((drag.lastY - drag.startY) / drag.barH)),
+      );
+      if (slot !== drag.slot) {
+        drag.slot = slot;
+        placeNeighbors(slot);
+        setDragSlot(slot);
+      }
+      drag.raf = requestAnimationFrame(tick);
+    };
+    gripDrag.current.raf = requestAnimationFrame(tick);
   };
 
   const onGripMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
     const drag = gripDrag.current;
     if (!drag || e.pointerId !== drag.pointerId) return;
-    const dy = e.clientY - drag.y;
-    const index = sectionOrder.indexOf(drag.id);
-    const threshold = Math.min(72, Math.max(36, drag.h * 0.25));
-    const steps =
-      dy > threshold
-        ? Math.min(sectionOrder.length - 1 - index, Math.max(1, Math.round(dy / threshold)))
-        : dy < -threshold
-          ? Math.max(-index, Math.min(-1, Math.round(dy / threshold)))
-          : 0;
-    const nextNudge: Partial<Record<SectionId, number>> = { [drag.id]: dy };
-    if (steps !== 0) {
-      const dir = Math.sign(steps);
-      for (let step = dir; Math.abs(step) <= Math.abs(steps); step += dir) {
-        const other = sectionOrder[index + step];
-        if (other) nextNudge[other] = dir > 0 ? -drag.h : drag.h;
-      }
+    e.preventDefault();
+    drag.lastY = e.clientY;
+  };
+
+  const clearGripStyles = () => {
+    document.body.style.cursor = "";
+    for (const id of orderRef.current) {
+      const el = sectionEls.current[id];
+      if (!el) continue;
+      el.style.transition = "none";
+      el.style.transform = "";
+      el.style.zIndex = "";
+      el.style.cursor = "";
+      el.style.boxShadow = "";
     }
-    setSectionNudge(nextNudge);
   };
 
   const onGripUp = (e: ReactPointerEvent<HTMLButtonElement>) => {
@@ -1250,30 +1378,52 @@ export function PlanningView() {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
     const drag = gripDrag.current;
-    gripDrag.current = null;
+    if (drag?.raf) cancelAnimationFrame(drag.raf);
     if (!drag || e.pointerId !== drag.pointerId) {
-      setDragSection(null);
-      setSectionNudge({});
+      gripDrag.current = null;
+      document.body.style.cursor = "";
       return;
     }
-    const dy = e.clientY - drag.y;
-    const index = sectionOrder.indexOf(drag.id);
-    const threshold = Math.min(72, Math.max(36, drag.h * 0.25));
-    const steps =
-      dy > threshold
-        ? Math.min(sectionOrder.length - 1 - index, Math.max(1, Math.round(dy / threshold)))
-        : dy < -threshold
-          ? Math.max(-index, Math.min(-1, Math.round(dy / threshold)))
-          : 0;
-    if (!steps) {
-      setDragSection(null);
-      setSectionNudge({});
+    const from = new Map<SectionId, number>();
+    for (const id of orderRef.current) {
+      const top = sectionEls.current[id]?.getBoundingClientRect().top;
+      if (top != null) from.set(id, top);
+    }
+    const slot = drag.slot;
+    const origin = drag.origin;
+    gripDrag.current = null;
+    clearGripStyles();
+    unfoldSections();
+    if (slot === origin) {
+      setDragSlot(null);
       return;
     }
-    const next = sectionOrder.slice();
-    const [item] = next.splice(index, 1);
-    next.splice(index + steps, 0, item!);
-    commitSectionOrder(next);
+    const next = orderRef.current.slice();
+    const [item] = next.splice(origin, 1);
+    next.splice(slot, 0, item!);
+    commitSectionOrder(next, from);
+  };
+
+  useLayoutEffect(() => {
+    const drag = gripDrag.current;
+    if (!drag) return;
+    const el = sectionEls.current[drag.id];
+    if (!el) return;
+    el.style.transition = "none";
+    el.style.transform = `translate3d(0, ${drag.ty}px, 0)`;
+    el.style.zIndex = "5";
+    el.style.boxShadow = "0 8px 20px color-mix(in srgb, var(--app-fg) 16%, transparent)";
+  });
+
+  const sectionStyle = (id: SectionId): CSSProperties => {
+    const shift = gripDrag.current && dragSlot != null && id !== gripDrag.current.id
+      ? `translate3d(0, ${shiftFor(id, dragSlot)}px, 0)`
+      : undefined;
+    return {
+      order: sectionOrder.indexOf(id),
+      transform: shift,
+      transition: shift != null ? `transform 280ms ${EASE}` : undefined,
+    };
   };
 
   const focusTask = (id: string) => {
@@ -1330,14 +1480,7 @@ export function PlanningView() {
             sectionEls.current.calendar = node;
           }}
           className="relative border-b border-border"
-          style={{
-            order: sectionOrder.indexOf("calendar"),
-            transform: sectionNudge.calendar
-              ? `translate3d(0, ${sectionNudge.calendar}px, 0)`
-              : undefined,
-            transition: dragSection === "calendar" ? "none" : `transform 280ms ${EASE}`,
-            zIndex: dragSection === "calendar" ? 5 : undefined,
-          }}
+          style={sectionStyle("calendar")}
         >
           <SectionHeader
             title="Calendar"
@@ -1348,6 +1491,7 @@ export function PlanningView() {
             onGripMove={onGripMove}
             onGripUp={onGripUp}
           />
+          <div data-section-body>
           <PlanningCalendar
             tasks={tasks}
             tasksByDate={tasksByDate}
@@ -1355,6 +1499,7 @@ export function PlanningView() {
             overDay={overDay}
             onFocus={focusTask}
           />
+          </div>
         </section>
 
         <section
@@ -1363,14 +1508,7 @@ export function PlanningView() {
             sectionEls.current.checklists = node;
           }}
           className="border-b border-border"
-          style={{
-            order: sectionOrder.indexOf("checklists"),
-            transform: sectionNudge.checklists
-              ? `translate3d(0, ${sectionNudge.checklists}px, 0)`
-              : undefined,
-            transition: dragSection === "checklists" ? "none" : `transform 280ms ${EASE}`,
-            zIndex: dragSection === "checklists" ? 5 : undefined,
-          }}
+          style={sectionStyle("checklists")}
         >
           <SectionHeader
             title="Checklists"
@@ -1391,7 +1529,7 @@ export function PlanningView() {
               New checklist
             </Button>
           </SectionHeader>
-          <div className="max-h-[32rem] overflow-y-auto p-3 sm:p-4">
+          <div data-section-body className="max-h-[32rem] overflow-y-auto p-3 sm:p-4">
           <div className="mx-auto grid max-w-3xl gap-3">
             {allLists.length === 0 ? (
               <p className="py-16 text-center text-sm text-muted-foreground">
@@ -1430,14 +1568,7 @@ export function PlanningView() {
             sectionEls.current.board = node;
           }}
           className="border-b border-border"
-          style={{
-            order: sectionOrder.indexOf("board"),
-            transform: sectionNudge.board
-              ? `translate3d(0, ${sectionNudge.board}px, 0)`
-              : undefined,
-            transition: dragSection === "board" ? "none" : `transform 280ms ${EASE}`,
-            zIndex: dragSection === "board" ? 5 : undefined,
-          }}
+          style={sectionStyle("board")}
         >
           <SectionHeader
             title="Board"
@@ -1464,7 +1595,7 @@ export function PlanningView() {
               Drag a card onto a day to set when it’s due.
             </p>
           </SectionHeader>
-          <div className="flex h-[32rem] gap-3 overflow-x-auto p-3 sm:p-4">
+          <div data-section-body className="flex h-[32rem] gap-3 overflow-x-auto p-3 sm:p-4">
           {KANBAN_COLUMNS.map((col) => {
             const sections = byCol[col.id];
             const visibleCount = sections.reduce((n, s) => n + s.tasks.length, 0);
