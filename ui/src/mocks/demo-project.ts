@@ -210,15 +210,40 @@ function tagForGroup(name: string): "vulkan" | "camera" | "paint" | "editor" | "
   return "vulkan";
 }
 
+/** Groups in outline order, tasks inside each group in outline order. */
+function tasksInOutlineOrder(projectId: string): Task[] {
+  const store = useStore.getState();
+  const groups = store.groups.filter((g) => g.projectId === projectId);
+  const children = new Map<string | null, typeof groups>();
+  for (const group of groups) {
+    const list = children.get(group.parentId) ?? [];
+    list.push(group);
+    children.set(group.parentId, list);
+  }
+  for (const list of children.values()) list.sort((a, b) => a.order - b.order);
+  const tasks = store.tasks.filter((t) => t.projectId === projectId);
+  const out: Task[] = [];
+  const walk = (parentId: string | null) => {
+    for (const group of children.get(parentId) ?? []) {
+      out.push(
+        ...tasks
+          .filter((t) => t.groupId === group.id)
+          .slice()
+          .sort((a, b) => a.order - b.order),
+      );
+      walk(group.id);
+    }
+  };
+  walk(null);
+  return out;
+}
+
 function placeTasks(projectId: string, tagIds: Record<string, string>) {
   const store = useStore.getState();
   const groups = new Map(
     store.groups.filter((g) => g.projectId === projectId).map((g) => [g.id, g.name]),
   );
-  const tasks = store.tasks
-    .filter((t) => t.projectId === projectId)
-    .slice()
-    .sort((a, b) => a.order - b.order);
+  const tasks = tasksInOutlineOrder(projectId);
   const now = new Date().toISOString();
   tasks.forEach((task, index) => {
     const column = columnFor(task.id);
