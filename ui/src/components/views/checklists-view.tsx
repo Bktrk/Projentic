@@ -195,7 +195,7 @@ function ChecklistCard({
   );
 }
 
-export function ChecklistsView() {
+export function ChecklistsView({ createOnEscape }: { createOnEscape?: boolean } = {}) {
   const projectId = useStore((s) => s.activeProjectId);
   const layerProjects = useOnLayerProjects();
   const tasks = useLayerTasks();
@@ -233,9 +233,10 @@ export function ChecklistsView() {
   };
 
   const activeView = useStore((s) => s.activeView);
+  const armed = createOnEscape ?? activeView === "checklists";
 
   useEffect(() => {
-    if (activeView !== "checklists") {
+    if (!armed) {
       setCreateOpen(false);
       return;
     }
@@ -258,7 +259,7 @@ export function ChecklistsView() {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [activeView]);
+  }, [armed]);
 
   const projectGroups = useMemo(() => groups, [groups]);
 

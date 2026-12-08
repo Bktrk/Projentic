@@ -237,11 +237,9 @@ export function SettingsView() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="list">Outline</SelectItem>
-                  <SelectItem value="kanban">Board</SelectItem>
+                  <SelectItem value="planning">Planning</SelectItem>
                   <SelectItem value="graph">Graph</SelectItem>
                   <SelectItem value="deps">Relationships</SelectItem>
-                  <SelectItem value="checklists">Checklists</SelectItem>
-                  <SelectItem value="calendar">Calendar</SelectItem>
                   <SelectItem value="notes">Notes</SelectItem>
                 </SelectContent>
               </Select>
@@ -261,11 +259,9 @@ export function SettingsView() {
               {mergeNavOrder(settings.navOrder).map((id) => {
                 const labels: Record<string, string> = {
                   list: "Outline",
-                  kanban: "Board",
+                  planning: "Planning",
                   graph: "Graph",
                   deps: "Relationships",
-                  checklists: "Checklists",
-                  calendar: "Calendar",
                   notes: "Notes",
                   gallery: "Gallery",
                   "agent-jobs": "Agent jobs",

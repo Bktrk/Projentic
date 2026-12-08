@@ -12,6 +12,7 @@ import {
 export type TaskStatus = "active" | "completed";
 export type ViewType =
   | "list"
+  | "planning"
   | "kanban"
   | "graph"
   | "deps"
@@ -79,11 +80,9 @@ export const GROUP_COLORS = [
 
 export const DEFAULT_NAV_ORDER: ViewType[] = [
   "list",
-  "kanban",
+  "planning",
   "graph",
   "deps",
-  "checklists",
-  "calendar",
   "notes",
   "gallery",
   "agent-jobs",
@@ -91,18 +90,27 @@ export const DEFAULT_NAV_ORDER: ViewType[] = [
   "test",
 ];
 
-export function mergeNavOrder(order?: ViewType[] | null): ViewType[] {
+/** Board, Checklists, and Calendar now live inside Planning. */
+const LEGACY_PLANNING_VIEWS = new Set(["kanban", "checklists", "calendar"]);
+
+/** Map a stored or requested view onto the sidebar. Legacy planning pages fold in. */
+export function canonicalNavView(id: string | null | undefined): ViewType | null {
+  if (!id) return null;
+  const folded = LEGACY_PLANNING_VIEWS.has(id) ? "planning" : id;
+  return (DEFAULT_NAV_ORDER as readonly string[]).includes(folded) ? (folded as ViewType) : null;
+}
+
+export function mergeNavOrder(order?: readonly string[] | null): ViewType[] {
   const seen = new Set<ViewType>();
   const out: ViewType[] = [];
-  for (const id of order ?? []) {
-    if (!DEFAULT_NAV_ORDER.includes(id) || seen.has(id)) continue;
-    seen.add(id);
-    out.push(id);
-  }
-  for (const id of DEFAULT_NAV_ORDER) {
-    if (seen.has(id)) continue;
-    out.push(id);
-  }
+  const push = (id: string) => {
+    const next = canonicalNavView(id);
+    if (!next || seen.has(next)) return;
+    seen.add(next);
+    out.push(next);
+  };
+  for (const id of order ?? []) push(id);
+  for (const id of DEFAULT_NAV_ORDER) push(id);
   return out;
 }
 
@@ -855,9 +863,9 @@ export function normalizeProjectSettings(
     ...fallback,
     ...appearance,
     privacyNoticeDismissed: fallback.privacyNoticeDismissed,
-    defaultView: DEFAULT_NAV_ORDER.includes(raw?.defaultView as ViewType)
-      ? (raw!.defaultView as ViewType)
-      : fallback.defaultView,
+    defaultView:
+      canonicalNavView(typeof raw?.defaultView === "string" ? raw.defaultView : null) ??
+      fallback.defaultView,
     navOrder: mergeNavOrder(raw?.navOrder ?? fallback.navOrder),
     graphLayout:
       raw?.graphLayout === "placed" || raw?.graphLayout === "force"

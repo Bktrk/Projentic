@@ -33,6 +33,9 @@ import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode
 const KanbanView = lazy(() =>
   import("@/components/views/kanban-view").then((m) => ({ default: m.KanbanView })),
 );
+const PlanningView = lazy(() =>
+  import("@/components/views/planning-view").then((m) => ({ default: m.PlanningView })),
+);
 const GraphView = lazy(() =>
   import("@/components/views/graph-view").then((m) => ({
     default: m.GraphView as ComponentType<{ active: boolean }>,
@@ -76,6 +79,7 @@ import {
   SIDEBAR_RAIL_MAX_REM,
   SIDE_PANEL_RAIL_BASE_REM,
   SIDE_PANEL_RAIL_MAX_REM,
+  canonicalNavView,
   type ViewType,
 } from "@/lib/types";
 
@@ -178,6 +182,11 @@ export function App() {
       window.clearTimeout(t);
     };
   }, [hydrated]);
+
+  useEffect(() => {
+    const next = canonicalNavView(view);
+    if (next && next !== view) useStore.getState().setView(next);
+  }, [view]);
 
   const [seen, setSeen] = useState(() => new Set<ViewType>([view]));
   useEffect(() => {
@@ -371,6 +380,7 @@ export function App() {
                     ) : (
                       <>
                         {pane("list", <TaskList />)}
+                        {pane("planning", <LazyPane><PlanningView /></LazyPane>)}
                         {pane("kanban", <LazyPane><KanbanView /></LazyPane>)}
                         {pane(
                           "graph",
