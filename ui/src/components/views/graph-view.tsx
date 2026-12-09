@@ -1939,10 +1939,19 @@ export function GraphView({ active = true }: { active?: boolean }) {
   }, [sceneTasks]);
   const gridMassRef = useRef(gridMass);
   gridMassRef.current = gridMass;
-  const priorityPull = useMemo(
+  const priorityPullFresh = useMemo(
     () => buildPriorityPull(gridMass, forceEdgesAll),
     [gridMass, forceEdgesAll],
   );
+  // Saving settled positions hands us a new tasks array with the same priorities.
+  // Key on the values so that doesn't wake the sim again (settle -> save -> wake loop).
+  const priorityPullSig = useMemo(() => {
+    const parts: string[] = [];
+    for (const [id, v] of priorityPullFresh) parts.push(`${id}:${v.toFixed(3)}`);
+    return parts.sort().join("|");
+  }, [priorityPullFresh]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const priorityPull = useMemo(() => priorityPullFresh, [priorityPullSig]);
   const priorityPullRef = useRef(priorityPull);
   priorityPullRef.current = priorityPull;
 
