@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { ArrowUpRight, BookOpen, CalendarRange, Download, Settings } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { applyThemeColors, isThemeStreaming } from "@/lib/color";
+import { applyThemeColors } from "@/lib/color";
 import { applyThemeColorOverrides, studioFromTheme } from "@/mocks/theme-colors";
 import { useStoreHydration } from "@/lib/use-store-hydration";
 import type { StoriesView } from "@/lib/types";
@@ -190,10 +190,6 @@ export function StoriesShell() {
   const storyId = useStore((s) => s.activeStoryId);
   const storyName = stories.find((st) => st.id === storyId)?.name ?? null;
   const theme = useStore((s) => s.settings.theme);
-  const accent = useStore((s) => s.settings.accent);
-  const customAccent = useStore((s) => s.settings.customAccent);
-  const brightness = useStore((s) => s.settings.brightness ?? 50);
-  const chromeStyle = useStore((s) => s.settings.chromeStyle ?? "sheet");
   const sidePanelWidth = useStore(
     (s) => s.settings.sidePanelWidth ?? SIDE_PANEL_RAIL_BASE_REM,
   );
@@ -209,22 +205,24 @@ export function StoriesShell() {
     root.dataset.theme = theme;
     root.dataset.studio = theme === "light" ? "paper" : "ink";
     root.classList.toggle("dark", theme === "dark");
-    root.dataset.accent = customAccent ? "custom" : accent;
-    root.dataset.chrome = chromeStyle === "classic" ? "classic" : "sheet";
+    root.dataset.accent = "slate";
+    root.dataset.chrome = "sheet";
     root.style.setProperty("--side-panel-rail", `${sidePanelWidth}rem`);
+    root.style.removeProperty("--app-glass");
+    root.style.removeProperty("--app-glass-border");
+    root.style.removeProperty("--app-glass-soft");
     const id = requestAnimationFrame(() => {
-      if (isThemeStreaming()) return;
       applyThemeColors({
         theme,
-        accent,
-        customAccent,
+        accent: "slate",
+        customAccent: null,
         tintStrength: 0,
-        brightness: brightness ?? 50,
+        brightness: 50,
       });
       applyThemeColorOverrides(studioFromTheme(theme));
     });
     return () => cancelAnimationFrame(id);
-  }, [theme, accent, customAccent, brightness, chromeStyle, sidePanelWidth]);
+  }, [theme, sidePanelWidth]);
 
   if (!hydrated) {
     return (

@@ -21,13 +21,12 @@ import {
 } from "@/mocks/theme-colors";
 
 function paintBaseTheme(studio: ThemeStudio) {
-  const settings = useStore.getState().settings;
   applyThemeColors({
-    theme: settings.theme,
-    accent: settings.accent,
-    customAccent: settings.customAccent,
+    theme: studio === "paper" ? "light" : "dark",
+    accent: "slate",
+    customAccent: null,
     tintStrength: 0,
-    brightness: settings.brightness ?? 50,
+    brightness: 50,
   });
   applyThemeColorOverrides(studio);
 }

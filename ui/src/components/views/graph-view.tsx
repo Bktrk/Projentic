@@ -2872,11 +2872,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
   edgeCountRef.current = visibleEdges.length;
 
   const appearanceTheme = useStore((s) => s.settings.theme);
-  const appearanceAccent = useStore((s) => s.settings.accent);
-  const appearanceCustomAccent = useStore((s) => s.settings.customAccent);
-  const appearanceTint = useStore((s) => s.settings.tintStrength ?? 28);
-  const appearanceGlass = useStore((s) => s.settings.glassOpacity ?? 40);
-  const appearanceBright = useStore((s) => s.settings.brightness ?? 50);
   const [themeEpoch, setThemeEpoch] = useState(0);
   const groupShades = useMemo(
     () => groupShadeById(allProjects, groups, layerFolders),
@@ -2972,11 +2967,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
     taskProjectMap,
     themeEpoch,
     appearanceTheme,
-    appearanceAccent,
-    appearanceCustomAccent,
-    appearanceTint,
-    appearanceGlass,
-    appearanceBright,
     focusedProjectId,
     focusedGroupId,
     focusedGroupPaint,

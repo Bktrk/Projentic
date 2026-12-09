@@ -8,7 +8,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { BottomSheet } from "@/components/ui/sheet";
 import { BotsDock } from "@/components/views/agent-bots-dock";
 import { ResizableRails } from "@/components/ui/resizable-rails";
-import { applyThemeColors, isThemeStreaming } from "@/lib/color";
+import { applyThemeColors } from "@/lib/color";
 import { applyThemeColorOverrides, studioFromTheme } from "@/mocks/theme-colors";
 import { registerLocalServiceWorker, readTextFile } from "@/lib/local-files";
 import { UncompleteWarningDialog } from "@/components/uncomplete-warning-dialog";
@@ -127,11 +127,6 @@ export function App() {
       .join("\0"),
   );
   const theme = useStore((s) => s.settings.theme);
-  const accent = useStore((s) => s.settings.accent);
-  const customAccent = useStore((s) => s.settings.customAccent);
-  const brightness = useStore((s) => s.settings.brightness ?? 50);
-  const glassOpacity = useStore((s) => s.settings.glassOpacity ?? 40);
-  const chromeStyle = useStore((s) => s.settings.chromeStyle ?? "sheet");
   const sidebarWidth = useStore((s) => s.settings.sidebarWidth ?? SIDEBAR_RAIL_BASE_REM);
   const sidePanelWidth = useStore((s) => s.settings.sidePanelWidth ?? SIDE_PANEL_RAIL_BASE_REM);
   const updateSettings = useStore((s) => s.updateSettings);
@@ -188,25 +183,22 @@ export function App() {
     const apply = () => {
       root.dataset.theme = theme;
       root.classList.toggle("dark", theme !== "light");
-      root.dataset.accent = customAccent ? "custom" : accent;
-      root.dataset.chrome = chromeStyle === "classic" ? "classic" : "sheet";
+      root.dataset.accent = "slate";
+      root.dataset.chrome = "sheet";
       root.dataset.studio = pageTone;
       root.style.backgroundColor = "";
       root.style.setProperty("--side-panel-rail", `${sidePanelWidth}rem`);
-      const glass = Math.max(5, Math.min(100, Math.round(glassOpacity)));
-      root.style.setProperty("--app-glass", `${glass}%`);
-      root.style.setProperty("--app-glass-border", `${Math.max(18, Math.round(glass * 0.7))}%`);
-      root.style.setProperty("--app-glass-soft", `${Math.max(20, Math.round(glass * 0.85))}%`);
-      if (!isThemeStreaming()) {
-        applyThemeColors({
-          theme,
-          accent,
-          customAccent,
-          tintStrength: 0,
-          brightness: brightness ?? 50,
-        });
-        applyThemeColorOverrides(studioFromTheme(theme));
-      }
+      root.style.removeProperty("--app-glass");
+      root.style.removeProperty("--app-glass-border");
+      root.style.removeProperty("--app-glass-soft");
+      applyThemeColors({
+        theme,
+        accent: "slate",
+        customAccent: null,
+        tintStrength: 0,
+        brightness: 50,
+      });
+      applyThemeColorOverrides(studioFromTheme(theme));
     };
 
     const start = document.startViewTransition?.bind(document);
@@ -227,7 +219,7 @@ export function App() {
       apply();
     }
     themePainted.current = true;
-  }, [theme, accent, customAccent, brightness, glassOpacity, chromeStyle, sidePanelWidth, pageTone]);
+  }, [theme, sidePanelWidth, pageTone]);
 
   useEffect(() => {
     void registerLocalServiceWorker();
