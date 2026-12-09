@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { startTransition, useEffect, useState } from "react";
 
 /**
  * Session-only Vivid dark toggle. Default off. Not persisted.
@@ -33,6 +33,20 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
+/**
+ * Subscribers re-render as a low-priority transition: React slices the work
+ * across frames, so flipping Vivid while the graph is moving never blocks one.
+ * Color readers use getVivid() directly, so a render always sees the new value.
+ */
 export function useVivid(): boolean {
-  return useSyncExternalStore(subscribe, getVivid, getVivid);
+  const [value, setValue] = useState(getVivid);
+  useEffect(() => {
+    const sync = () => startTransition(() => setValue(getVivid()));
+    sync();
+    const off = subscribe(sync);
+    return () => {
+      off();
+    };
+  }, []);
+  return value;
 }

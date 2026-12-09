@@ -10,7 +10,7 @@ import { BotsDock } from "@/components/views/agent-bots-dock";
 import { ResizableRails } from "@/components/ui/resizable-rails";
 import { applyThemeColors } from "@/lib/color";
 import { applyThemeColorOverrides, studioFromTheme } from "@/mocks/theme-colors";
-import { useVivid } from "@/lib/vivid";
+import { getVivid, useVivid } from "@/lib/vivid";
 import { registerLocalServiceWorker, readTextFile } from "@/lib/local-files";
 import { UncompleteWarningDialog } from "@/components/uncomplete-warning-dialog";
 import { OutsideChangeDialog } from "@/components/outside-change-dialog";
@@ -73,6 +73,7 @@ import {
   SIDEBAR_RAIL_MAX_REM,
   SIDE_PANEL_RAIL_BASE_REM,
   SIDE_PANEL_RAIL_MAX_REM,
+  type ThemeMode,
   type ViewType,
 } from "@/lib/types";
 
@@ -117,6 +118,86 @@ function useWorkspaceRefresh(ready: boolean) {
   }, [ready]);
 }
 
+/**
+ * Paint the theme attributes and color variables on <html>. Tone changes go
+ * through one view-transition crossfade so the swap is a single GPU blend.
+ */
+function paintRoot(
+  theme: ThemeMode,
+  sidePanelWidth: number,
+  pageTone: "paper" | "ink",
+  animate: boolean,
+) {
+  const root = document.documentElement;
+  const vivid = getVivid();
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const toneChanged =
+    animate &&
+    (root.dataset.theme !== theme ||
+      root.dataset.studio !== pageTone ||
+      root.dataset.vivid !== (vivid ? "on" : "off"));
+
+  const apply = () => {
+    root.dataset.theme = theme;
+    root.classList.toggle("dark", theme !== "light");
+    root.dataset.accent = "slate";
+    root.dataset.chrome = "sheet";
+    root.dataset.studio = pageTone;
+    root.dataset.vivid = vivid ? "on" : "off";
+    root.style.backgroundColor = "";
+    root.style.setProperty("--side-panel-rail", `${sidePanelWidth}rem`);
+    root.style.removeProperty("--app-glass");
+    root.style.removeProperty("--app-glass-border");
+    root.style.removeProperty("--app-glass-soft");
+    applyThemeColors({
+      theme,
+      accent: "slate",
+      customAccent: null,
+      tintStrength: 0,
+      brightness: 50,
+    });
+    applyThemeColorOverrides(studioFromTheme(theme));
+  };
+
+  const start = document.startViewTransition?.bind(document);
+  if (toneChanged && !reduce && !document.hidden && start) {
+    try {
+      start(() => {
+        // Final colors in the snapshot. The stylesheet variable transition
+        // would otherwise hold the old color for the new frame.
+        root.style.setProperty("transition", "none", "important");
+        apply();
+        void root.offsetWidth;
+        root.style.removeProperty("transition");
+      });
+    } catch {
+      apply();
+    }
+  } else {
+    apply();
+  }
+}
+
+/**
+ * Repaints the root when Vivid dark flips. Lives in its own leaf so the
+ * toggle does not re-render the whole app shell.
+ */
+function VividRootSync() {
+  const vivid = useVivid();
+  const theme = useStore((s) => s.settings.theme);
+  const sidePanelWidth = useStore((s) => s.settings.sidePanelWidth ?? SIDE_PANEL_RAIL_BASE_REM);
+  const first = useRef(true);
+  useLayoutEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    paintRoot(theme, sidePanelWidth, theme === "light" ? "paper" : "ink", true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vivid]);
+  return null;
+}
+
 export function App() {
   const hydrated = useStoreHydration();
   const view = useStore((s) => s.activeView);
@@ -141,7 +222,6 @@ export function App() {
     () => typeof window !== "undefined" && window.location.pathname.startsWith("/stories"),
   );
   const pageTone = theme === "light" ? "paper" : "ink";
-  const vivid = useVivid();
   useEditOutlineHotkey();
   useSaveHotkey();
   useUndoHotkey();
@@ -176,55 +256,9 @@ export function App() {
 
   const themePainted = useRef(false);
   useLayoutEffect(() => {
-    const root = document.documentElement;
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const toneChanged =
-      themePainted.current &&
-      (root.dataset.theme !== theme ||
-        root.dataset.studio !== pageTone ||
-        root.dataset.vivid !== (vivid ? "on" : "off"));
-
-    const apply = () => {
-      root.dataset.theme = theme;
-      root.classList.toggle("dark", theme !== "light");
-      root.dataset.accent = "slate";
-      root.dataset.chrome = "sheet";
-      root.dataset.studio = pageTone;
-      root.dataset.vivid = vivid ? "on" : "off";
-      root.style.backgroundColor = "";
-      root.style.setProperty("--side-panel-rail", `${sidePanelWidth}rem`);
-      root.style.removeProperty("--app-glass");
-      root.style.removeProperty("--app-glass-border");
-      root.style.removeProperty("--app-glass-soft");
-      applyThemeColors({
-        theme,
-        accent: "slate",
-        customAccent: null,
-        tintStrength: 0,
-        brightness: 50,
-      });
-      applyThemeColorOverrides(studioFromTheme(theme));
-    };
-
-    const start = document.startViewTransition?.bind(document);
-    if (toneChanged && !reduce && !document.hidden && start) {
-      try {
-        start(() => {
-          // Final colors in the snapshot. The stylesheet variable transition
-          // would otherwise hold the old color for the new frame.
-          root.style.setProperty("transition", "none", "important");
-          apply();
-          void root.offsetWidth;
-          root.style.removeProperty("transition");
-        });
-      } catch {
-        apply();
-      }
-    } else {
-      apply();
-    }
+    paintRoot(theme, sidePanelWidth, pageTone, themePainted.current);
     themePainted.current = true;
-  }, [theme, sidePanelWidth, pageTone, vivid]);
+  }, [theme, sidePanelWidth, pageTone]);
 
   useEffect(() => {
     void registerLocalServiceWorker();
@@ -351,6 +385,7 @@ export function App() {
 
   return (
     <TooltipProvider delayDuration={300}>
+      <VividRootSync />
       <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
         <div className="flex min-h-0 flex-1 pt-[var(--grok-banner-h,0px)]">
           <div className="md:hidden">

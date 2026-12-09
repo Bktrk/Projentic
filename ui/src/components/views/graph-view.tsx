@@ -6,7 +6,7 @@ import { useLayerTasks, useLayerGroups, useOnLayerProjects } from "@/lib/selecto
 import type { Task, TaskGroup } from "@/lib/types";
 import { groupColor, projectColor } from "@/lib/types";
 import { displayColor } from "@/lib/color";
-import { useVivid } from "@/lib/vivid";
+import { getVivid } from "@/lib/vivid";
 import { groupShadeById } from "@/lib/sidebar-tree";
 import {
   graphFadedIds,
@@ -3102,8 +3102,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
   edgeCountRef.current = visibleEdges.length;
 
   const appearanceTheme = useStore((s) => s.settings.theme);
-  const vivid = useVivid();
-  const inkVivid = vivid && appearanceTheme !== "light";
+  // Not a subscription: the toggle repaints <html>, and the observer below
+  // bumps themeEpoch once the new colors are live, so the scene rebuilds once.
+  const inkVivid = getVivid() && appearanceTheme !== "light";
   const [themeEpoch, setThemeEpoch] = useState(0);
   const groupShades = useMemo(
     () => groupShadeById(allProjects, groups, layerFolders),
@@ -3200,7 +3201,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     taskProjectMap,
     themeEpoch,
     appearanceTheme,
-    vivid,
+    inkVivid,
     focusedProjectId,
     focusedGroupId,
     focusedGroupPaint,
