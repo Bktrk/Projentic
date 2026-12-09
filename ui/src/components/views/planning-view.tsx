@@ -28,20 +28,23 @@ import {
 } from "date-fns";
 import {
   CalendarRange,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronsRight,
   CircleCheck,
   Eye,
   EyeOff,
+  Check,
   GripVertical,
   ListChecks,
   Lock,
   MoreHorizontal,
   Plus,
+  Search,
 } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { useLayerGroups, useLayerTasks } from "@/lib/selectors";
+import { useLayerGroups, useLayerTasks, useOnLayerProjects } from "@/lib/selectors";
 import {
   KANBAN_COLUMNS,
   groupColor,
@@ -76,6 +79,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ColorDot } from "@/components/ui/color-dot";
 import { EmptyState } from "@/components/ui/empty-state";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { cn, formatRelative } from "@/lib/utils";
 
@@ -1020,10 +1024,166 @@ function SectionHeader({
   );
 }
 
+function checklistLabel(list: GoalChecklist): string {
+  return list.customName || list.goal.name;
+}
+
+/** One-checklist menu: the old hop picker, with a search field in the menu. */
+function ChecklistPicker({
+  lists,
+  projects,
+  value,
+  onChange,
+}: {
+  lists: GoalChecklist[];
+  projects: { id: string; name: string }[];
+  value: string | null;
+  onChange: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const selected = lists.find((list) => list.id === value) ?? null;
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? lists.filter((list) => checklistLabel(list).toLowerCase().includes(q))
+    : lists;
+  const showProject = projects.length > 1;
+  const groups = projects
+    .map((project) => ({
+      id: project.id,
+      name: project.name,
+      lists: filtered.filter((list) => list.goal.projectId === project.id),
+    }))
+    .filter((group) => group.lists.length > 0);
+
+  const hop = (dir: -1 | 1) => {
+    if (!lists.length) return;
+    const index = lists.findIndex((list) => list.id === value);
+    const start = index < 0 ? 0 : index;
+    const next = lists[(start + dir + lists.length) % lists.length];
+    onChange(next.id);
+  };
+
+  return (
+    <div className="flex min-w-0 items-center">
+      <Button
+        type="button"
+        size="icon-sm"
+        variant="ghost"
+        className="h-7 w-7 shrink-0"
+        onClick={() => hop(-1)}
+        aria-label="Previous checklist"
+        disabled={!lists.length}
+      >
+        <ChevronLeft className="h-4 w-4" />
+      </Button>
+      <Popover
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (!next) setQuery("");
+        }}
+      >
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-7 min-w-0 flex-1 justify-between bg-card px-2.5 text-[11px] font-normal"
+            aria-label="Checklist"
+          >
+            <MiddleTruncate className="min-w-0 text-left">
+              {selected ? checklistLabel(selected) : "Checklist"}
+            </MiddleTruncate>
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-50" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="start"
+          className="w-[var(--radix-popover-trigger-width)] min-w-[16rem] p-1.5"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            searchRef.current?.focus();
+          }}
+        >
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              ref={searchRef}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search checklists…"
+              size="sm"
+              className="h-7 pl-7 text-xs"
+              aria-label="Search checklists"
+            />
+          </div>
+          <div className="mt-1 max-h-64 overflow-y-auto">
+            {groups.length === 0 ? (
+              <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+                No matching checklists
+              </p>
+            ) : (
+              groups.map((group) => (
+                <div key={group.id} className="py-0.5">
+                  {showProject ? (
+                    <p className="px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                      {group.name}
+                    </p>
+                  ) : null}
+                  {group.lists.map((list) => {
+                    const active = list.id === value;
+                    return (
+                      <button
+                        key={list.id}
+                        type="button"
+                        className={cn(
+                          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-secondary",
+                          active && "bg-secondary",
+                        )}
+                        onClick={() => {
+                          onChange(list.id);
+                          setOpen(false);
+                        }}
+                      >
+                        <Check
+                          className={cn(
+                            "h-3.5 w-3.5 shrink-0",
+                            active ? "opacity-100" : "opacity-0",
+                          )}
+                        />
+                        <MiddleTruncate className="min-w-0 flex-1">
+                          {checklistLabel(list)}
+                        </MiddleTruncate>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))
+            )}
+          </div>
+        </PopoverContent>
+      </Popover>
+      <Button
+        type="button"
+        size="icon-sm"
+        variant="ghost"
+        className="h-7 w-7 shrink-0"
+        onClick={() => hop(1)}
+        aria-label="Next checklist"
+        disabled={!lists.length}
+      >
+        <ChevronRight className="h-4 w-4" />
+      </Button>
+    </div>
+  );
+}
+
 export function PlanningView() {
   const projectId = useStore((s) => s.activeProjectId);
   const tasks = useLayerTasks();
   const groups = useLayerGroups();
+  const layerProjects = useOnLayerProjects();
   const tags = useStore((s) => s.tags);
   const customChecklists = useStore((s) => s.customChecklists);
   const moveTaskKanban = useStore((s) => s.moveTaskKanban);
@@ -1034,6 +1194,7 @@ export function PlanningView() {
   const selectedTaskId = useStore((s) => s.selectedTaskId);
 
   const [showLocked, setShowLocked] = useState(false);
+  const [pickedListId, setPickedListId] = useState<string | null>(null);
   const [sectionOrder, setSectionOrder] = useState<SectionId[]>(readSectionOrder);
   const [dragSlot, setDragSlot] = useState<number | null>(null);
   const sectionEls = useRef<Partial<Record<SectionId, HTMLElement | null>>>({});
@@ -1130,6 +1291,29 @@ export function PlanningView() {
     setFocusId(checklistFilterTaskId);
     useStore.setState({ checklistFilterTaskId: null });
   }, [checklistFilterTaskId]);
+
+  useEffect(() => {
+    if (!focusId) return;
+    const match = allLists.find(
+      (list) =>
+        list.id === focusId ||
+        list.goal.id === focusId ||
+        list.steps.some((step) => step.id === focusId),
+    );
+    if (match) setPickedListId(match.id);
+  }, [focusId, allLists]);
+
+  useEffect(() => {
+    if (pickedListId && allLists.some((list) => list.id === pickedListId)) return;
+    setPickedListId(allLists[0]?.id ?? null);
+  }, [allLists, pickedListId]);
+
+  const shownList = allLists.find((list) => list.id === pickedListId) ?? null;
+  const shownFocused = !!shownList && (
+    focusId === shownList.id ||
+    focusId === shownList.goal.id ||
+    shownList.steps.some((step) => step.id === focusId)
+  );
 
   useEffect(() => {
     const root = document.documentElement;
@@ -1735,25 +1919,29 @@ export function PlanningView() {
               New checklist
             </Button>
           </SectionHeader>
-          <div data-section-body className="max-h-[32rem] overflow-y-auto p-3 sm:p-4">
+          <div data-section-body className="p-3 sm:p-4">
           <div className="mx-auto grid max-w-3xl gap-3">
             {allLists.length === 0 ? (
               <p className="py-16 text-center text-sm text-muted-foreground">
                 No checklists yet. Create one to track a run of tasks.
               </p>
             ) : (
-              allLists.map((list) => {
-                const focused =
-                  focusId === list.id ||
-                  focusId === list.goal.id ||
-                  list.steps.some((s) => s.id === focusId);
-                return (
-                  <ChecklistAnchor key={list.id} focused={focused}>
+              <>
+                <div className="max-w-sm">
+                  <ChecklistPicker
+                    lists={allLists}
+                    projects={layerProjects}
+                    value={pickedListId}
+                    onChange={setPickedListId}
+                  />
+                </div>
+                {shownList ? (
+                  <ChecklistAnchor focused={shownFocused}>
                     <ChecklistCard
-                      list={list}
+                      list={shownList}
                       allTasks={tasks}
                       projectGroups={groups}
-                      focused={focused}
+                      focused={shownFocused}
                       focusTaskId={selectedTaskId}
                       onOpenTask={(id) => selectTask(id)}
                       onToggle={(id, complete) =>
@@ -1761,8 +1949,12 @@ export function PlanningView() {
                       }
                     />
                   </ChecklistAnchor>
-                );
-              })
+                ) : (
+                  <p className="py-10 text-center text-sm text-muted-foreground">
+                    Pick a checklist from the menu.
+                  </p>
+                )}
+              </>
             )}
           </div>
           </div>
