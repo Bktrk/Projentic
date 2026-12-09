@@ -94,7 +94,16 @@ import {
   type CanvasGraphRenderer,
 } from "@/lib/graph-render/canvas-renderer";
 import { LABEL_MAX_WIDTH } from "@/lib/graph-render/draw-nodes";
+import {
+  GRAPH_GRID_BASE,
+  GRAPH_GRID_MIN,
+} from "@/lib/graph-render/draw-dot-grid";
 import { measureWithFont, middleEllipsis } from "@/lib/middle-ellipsis";
+import {
+  buildDependentWeights,
+  computePriority,
+  maxPriority,
+} from "@/lib/priority";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import {
   clearColorCache,
@@ -122,6 +131,8 @@ import {
 import { cn } from "@/lib/utils";
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   Dices,
   RefreshCw,
   SlidersHorizontal,
@@ -130,7 +141,7 @@ import {
   ZoomOut,
   Search,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button, IconButton } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ListTodo } from "lucide-react";
 
@@ -138,10 +149,7 @@ const CX = 400;
 const CY = 300;
 const SCALE_MIN = 0.25;
 const SCALE_MAX = 2.4;
-/** Dot-grid world spacing at zoom 1. Screen size is this times scale (then LOD). */
-const GRAPH_GRID_BASE = 24;
-/** Double world spacing while screen pitch is below this, so zoom-out never turns to noise. */
-const GRAPH_GRID_MIN = 12;
+const STEP_PAGER_MS = 180;
 
 /** Imperative pan/zoom write for the CSS dot grid. Not React state — same path as the camera. */
 function writeGraphDotGrid(
@@ -181,6 +189,50 @@ const FOCUS_FADE_CSS = `opacity ${FOCUS_FADE_MS}ms cubic-bezier(0.33, 1, 0.68, 1
 function easeOutCubic(t: number) {
   const u = 1 - t;
   return 1 - u * u * u;
+}
+
+/** Bottom-center step pager: fade + slide, keeps the pill mounted through exit. */
+function GraphStepPager({
+  open,
+  children,
+}: {
+  open: boolean;
+  children: ReactNode;
+}) {
+  const [present, setPresent] = useState(open);
+  const [phase, setPhase] = useState<"in" | "out">(open ? "in" : "out");
+
+  useLayoutEffect(() => {
+    if (open) {
+      setPresent(true);
+      setPhase("in");
+      return;
+    }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setPhase("out");
+      setPresent(false);
+      return;
+    }
+    setPhase("out");
+    const t = window.setTimeout(() => setPresent(false), STEP_PAGER_MS);
+    return () => window.clearTimeout(t);
+  }, [open]);
+
+  if (!present) return null;
+
+  return (
+    <div
+      className={cn(
+        "pointer-events-none absolute inset-x-0 bottom-4 z-40 flex justify-center",
+        phase === "out" && "[&_*]:pointer-events-none",
+      )}
+      style={{
+        animation: `${phase === "in" ? "graph-pager-in" : "graph-pager-out"} ${STEP_PAGER_MS}ms cubic-bezier(0.33, 1, 0.68, 1) both`,
+      }}
+    >
+      {children}
+    </div>
+  );
 }
 
 function fitCameraToBounds(
@@ -1608,6 +1660,12 @@ export function GraphView({ active = true }: { active?: boolean }) {
   useEffect(() => {
     if (!active) return;
     refreshContainerRect();
+    const el = containerRef.current;
+    if (!el) return;
+    const w = el.clientWidth;
+    const h = el.clientHeight;
+    if (w < 2 || h < 2) return;
+    setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
   }, [active, refreshContainerRect]);
 
   const egoCenter = useMemo(
@@ -1790,6 +1848,44 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (selectedTaskIds.length !== 1 || !selectedId) return null;
     return allTasks.find((t) => t.id === selectedId) ?? null;
   }, [selectedId, selectedTaskIds.length, allTasks]);
+
+  const stepSiblings = useMemo(() => {
+    if (!selectedTask?.groupId) return [] as Task[];
+    return allTasks.filter((t) => t.groupId === selectedTask.groupId);
+  }, [selectedTask, allTasks]);
+  const stepSiblingIndex = selectedTask
+    ? stepSiblings.findIndex((t) => t.id === selectedTask.id)
+    : -1;
+  const stepPagerPrev =
+    stepSiblingIndex > 0 ? stepSiblings[stepSiblingIndex - 1]! : null;
+  const stepPagerNext =
+    stepSiblingIndex >= 0 && stepSiblingIndex < stepSiblings.length - 1
+      ? stepSiblings[stepSiblingIndex + 1]!
+      : null;
+  const stepPagerOpen = !!selectedTask;
+  const stepPagerNavRef = useRef({
+    open: false,
+    prevId: null as string | null,
+    nextId: null as string | null,
+  });
+  stepPagerNavRef.current = {
+    open: stepPagerOpen,
+    prevId: stepPagerPrev?.id ?? null,
+    nextId: stepPagerNext?.id ?? null,
+  };
+
+  const gridMass = useMemo(() => {
+    const m = new Map<string, number>();
+    const weights = buildDependentWeights(sceneTasks);
+    const max = maxPriority(sceneTasks, weights);
+    if (max <= 1) return m;
+    for (const t of sceneTasks) {
+      m.set(t.id, computePriority(t, sceneTasks, weights) / max);
+    }
+    return m;
+  }, [sceneTasks]);
+  const gridMassRef = useRef(gridMass);
+  gridMassRef.current = gridMass;
 
   const relatedNeedsGroups = useMemo(() => {
     if (!selectedTask) return [] as { groupId: string; names: string[] }[];
@@ -2013,6 +2109,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     setLivePos(snapshotBodies(bodies));
     setAllNodesPos(snapshotBodies(bodies));
     quietFrames.current = 0;
+    wakeForceScratch(scratchRef.current);
     simRunningRef.current = true;
     setSimRunning(true);
   }, [nodeIdSig, edgeSig, layoutTick, allLayoutGen, egoTaskId, isForce, sceneSpace, layeredAllMode]);
@@ -2100,6 +2197,14 @@ export function GraphView({ active = true }: { active?: boolean }) {
     simRunningRef.current = true;
     setSimRunning(true);
   }, []);
+
+  // Pads fall asleep after quiet ticks, and the rAF loop only starts when
+  // `simRunning` is already true. First show and switching back both need a
+  // wake or the graph sits still until Reset / a drag.
+  useEffect(() => {
+    if (!active || !isForce) return;
+    wakeSim();
+  }, [active, isForce, wakeSim]);
 
   const applyDragEase = useCallback((now: number): boolean => {
     const drag = dragNode.current;
@@ -2539,6 +2644,72 @@ export function GraphView({ active = true }: { active?: boolean }) {
     setFindQ("");
     setFindHi(0);
   }, [size.w, size.h, flushCamera]);
+
+  const easeCameraToNode = useCallback(
+    (id: string) => {
+      packApiRef.current.syncPackProjectOf();
+      const painted = packApiRef.current.paintPositions();
+      const p = painted.get(id) ?? bodiesRef.current.get(id);
+      if (!p) return;
+      refreshContainerRect();
+      const box = containerRectRef.current;
+      const w = box.width >= 2 ? box.width : size.w;
+      const h = box.height >= 2 ? box.height : size.h;
+      if (w < 2 || h < 2) return;
+      const s = scaleRef.current || 1;
+      releaseFocusCameraRef.current();
+      panReleasedRef.current = true;
+      panTargetRef.current = {
+        x: w / 2 - p.x * s,
+        y: h / 2 - p.y * s,
+      };
+      beginCameraGesture();
+      ensurePanEaseRaf();
+    },
+    [size.w, size.h, refreshContainerRect, beginCameraGesture, ensurePanEaseRaf],
+  );
+  const focusStep = useCallback(
+    (id: string) => {
+      selectTask(id);
+      easeCameraToNode(id);
+    },
+    [selectTask, easeCameraToNode],
+  );
+  const focusStepRef = useRef(focusStep);
+  focusStepRef.current = focusStep;
+
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!stepPagerNavRef.current.open) return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const t = e.target;
+      if (t instanceof HTMLElement) {
+        const tag = t.tagName;
+        if (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          t.isContentEditable
+        ) {
+          return;
+        }
+      }
+      if (e.key === "ArrowLeft") {
+        const id = stepPagerNavRef.current.prevId;
+        if (!id) return;
+        e.preventDefault();
+        focusStepRef.current(id);
+      } else if (e.key === "ArrowRight") {
+        const id = stepPagerNavRef.current.nextId;
+        if (!id) return;
+        e.preventDefault();
+        focusStepRef.current(id);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active]);
 
   useEffect(() => {
     if (!findId) return;
@@ -3011,6 +3182,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     r.mount(el);
     r.resize(size.w, size.h, window.devicePixelRatio || 1);
     r.setTheme(resolveTheme());
+    r.setGridMass(gridMassRef.current);
     r.setCamera({ x: panRef.current.x, y: panRef.current.y, k: scaleRef.current });
     return () => {
       r.dispose();
@@ -3033,12 +3205,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (!r) return;
     r.setTheme(resolveTheme());
     r.setScene(canvasScene);
+    r.setGridMass(gridMassRef.current);
     // Republish the packed positions. Raw bodies are the layout inside each
     // box; writing those here is what split the frames after settle.
     r.setPositions(
       positionsForPaint(packApiRef.current.paintPositions(), nodesRef.current),
     );
-  }, [useSvgRenderer, canvasScene]);
+  }, [useSvgRenderer, canvasScene, gridMass]);
 
   // Force paint caches live DOM handles. Hide/unhide remounts SVG nodes, so
   // rebuild whenever the visible set changes (not only full scene nodeIdSig).
@@ -3806,7 +3979,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
       focusGroupInPlace(id.slice(2));
     } else if (id) {
       if (e.ctrlKey || e.metaKey) toggleTaskSelection(id);
-      else selectTask(id);
+      else focusStep(id);
     }
   };
 
@@ -4054,7 +4227,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (n.kind === "subgroup" && n.group) {
       focusGroupInPlace(n.group.id);
     } else if (n.task) {
-      selectTask(n.task.id);
+      focusStep(n.task.id);
     }
   };
 
@@ -4595,7 +4768,49 @@ export function GraphView({ active = true }: { active?: boolean }) {
           />
         ) : null}
 
-        <div ref={graphGridRef} aria-hidden className="graph-dot-grid" />
+        {useSvgRenderer ? (
+          <div ref={graphGridRef} aria-hidden className="graph-dot-grid" />
+        ) : null}
+
+        <GraphStepPager open={stepPagerOpen}>
+          <div
+            className="pointer-events-auto flex max-w-[min(24rem,calc(100%-2rem))] items-center gap-0.5 rounded-full border border-border bg-card/95 px-1 py-0.5 shadow-sm"
+            role="navigation"
+            aria-label="Steps in this process"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <IconButton
+              size="icon-xs"
+              type="button"
+              aria-label="Previous step"
+              disabled={!stepPagerPrev}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                if (stepPagerPrev) focusStep(stepPagerPrev.id);
+              }}
+            >
+              <ChevronLeft />
+            </IconButton>
+            <MiddleTruncate
+              className="min-w-0 flex-1 px-1.5 text-center text-[12px] font-medium text-foreground"
+              title={selectedTask?.name}
+            >
+              {selectedTask?.name ?? ""}
+            </MiddleTruncate>
+            <IconButton
+              size="icon-xs"
+              type="button"
+              aria-label="Next step"
+              disabled={!stepPagerNext}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                if (stepPagerNext) focusStep(stepPagerNext.id);
+              }}
+            >
+              <ChevronRight />
+            </IconButton>
+          </div>
+        </GraphStepPager>
 
         {watermarkName ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
@@ -4906,7 +5121,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
                       if (n.kind === "subgroup" && n.group) {
                         focusGroupInPlace(n.group.id);
                       } else if (n.task) {
-                        selectTask(n.task.id);
+                        focusStep(n.task.id);
                       }
                     }}
                     style={{

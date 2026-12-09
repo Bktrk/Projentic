@@ -14,6 +14,7 @@ import {
   type EasedFrame,
 } from "../graph-frames";
 import { NODE_H, NODE_W } from "./graph-geometry";
+import { drawDotGrid, pickGridWells } from "./draw-dot-grid";
 import { drawEdges, drawMarquee } from "./draw-edges";
 import { drawNodes } from "./draw-nodes";
 import { drawRegions, type SceneRegionWithPath } from "./draw-regions";
@@ -44,6 +45,8 @@ export type CanvasRendererOptions = {
 export type CanvasGraphRenderer = GraphRenderer & {
   /** World-space marquee query. Rebuilds the hit index lazily, like `hitTest`. */
   nodesInRect(minX: number, minY: number, maxX: number, maxY: number): string[];
+  /** Per-node 0–1 priority masses for the paper sag. Not React state. */
+  setGridMass(mass: Map<string, number>): void;
 };
 
 const DEFAULT_THEME: Theme = {
@@ -51,6 +54,7 @@ const DEFAULT_THEME: Theme = {
   fg: "#000000",
   card: "#000000",
   border: "#000000",
+  muted: "#9399a8",
   glass: "40%",
   font: "sans-serif",
 };
@@ -100,6 +104,7 @@ export function createCanvasRenderer(
   let cam: Cam = { ...DEFAULT_CAM };
   let overlay: GraphOverlay = {};
   let theme: Theme = { ...DEFAULT_THEME };
+  let gridMass = new Map<string, number>();
   let dirty = false;
   let raf = 0;
   let disposed = false;
@@ -217,6 +222,14 @@ export function createCanvasRenderer(
     );
 
     const pos: Map<string, Pt> = positions;
+    drawDotGrid(
+      g,
+      cam,
+      cssW,
+      cssH,
+      pickGridWells(positions, gridMass),
+      theme,
+    );
     drawRegions(g, scene.regions, theme, k);
     drawEdges(g, scene.edges, nodesById, pos, theme);
     drawNodes(g, scene.nodes, pos, theme);
@@ -274,6 +287,10 @@ export function createCanvasRenderer(
     },
     setTheme(next: Theme): void {
       theme = next;
+      markDirty();
+    },
+    setGridMass(mass: Map<string, number>): void {
+      gridMass = mass;
       markDirty();
     },
     invalidate,

@@ -190,6 +190,7 @@ export function resolveTheme(): Theme {
     fg: resolveColor("var(--app-fg, #e8eaed)"),
     card: resolveColor("var(--app-card, #151820)"),
     border: resolveColor("var(--app-border, #2a2e38)"),
+    muted: resolveColor("var(--app-muted, #9399a8)"),
     glass: readCssVar("--app-glass", "40%"),
     font: readCssVar("--font-sans", '"Segoe UI", system-ui, sans-serif'),
   };

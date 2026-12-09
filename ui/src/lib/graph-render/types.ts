@@ -186,6 +186,8 @@ export type Theme = {
   card: string;
   /** `--app-border` after getComputedStyle. */
   border: string;
+  /** `--app-muted` after getComputedStyle. Graph-paper dots mix this at 22%. */
+  muted?: string;
   /** `--app-glass` percentage string (e.g. `"40%"`), used only when building scene fills. */
   glass: string;
   /** `--font-sans` family list. */
