@@ -10,7 +10,7 @@ import { BotsDock } from "@/components/views/agent-bots-dock";
 import { ResizableRails } from "@/components/ui/resizable-rails";
 import { applyThemeColors } from "@/lib/color";
 import { applyThemeColorOverrides, studioFromTheme } from "@/mocks/theme-colors";
-import { getVivid, useVivid } from "@/lib/vivid";
+import { useVivid } from "@/lib/vivid";
 import { registerLocalServiceWorker, readTextFile } from "@/lib/local-files";
 import { UncompleteWarningDialog } from "@/components/uncomplete-warning-dialog";
 import { OutsideChangeDialog } from "@/components/outside-change-dialog";
@@ -180,7 +180,9 @@ export function App() {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const toneChanged =
       themePainted.current &&
-      (root.dataset.theme !== theme || root.dataset.studio !== pageTone);
+      (root.dataset.theme !== theme ||
+        root.dataset.studio !== pageTone ||
+        root.dataset.vivid !== (vivid ? "on" : "off"));
 
     const apply = () => {
       root.dataset.theme = theme;
@@ -188,7 +190,7 @@ export function App() {
       root.dataset.accent = "slate";
       root.dataset.chrome = "sheet";
       root.dataset.studio = pageTone;
-      root.dataset.vivid = getVivid() ? "on" : "off";
+      root.dataset.vivid = vivid ? "on" : "off";
       root.style.backgroundColor = "";
       root.style.setProperty("--side-panel-rail", `${sidePanelWidth}rem`);
       root.style.removeProperty("--app-glass");

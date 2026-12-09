@@ -23,7 +23,8 @@ export function getVivid(): boolean {
 export function setVivid(on: boolean): void {
   if (vivid === on) return;
   vivid = on;
-  paintRoot(on);
+  // App paints data-vivid inside a view transition so the swap is one GPU crossfade.
+  if (typeof window !== "undefined" && window.location.pathname.startsWith("/stories")) paintRoot(on);
   emit();
 }
 
