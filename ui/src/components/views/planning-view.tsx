@@ -1028,7 +1028,46 @@ function checklistLabel(list: GoalChecklist): string {
   return list.customName || list.goal.name;
 }
 
-/** One-checklist menu: the old hop picker, with a search field in the menu. */
+const MENU_EASE =
+  "grid transition-[grid-template-rows] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]";
+
+function ChecklistMenuRow({
+  active,
+  label,
+  hint,
+  chevron,
+  onClick,
+}: {
+  active?: boolean;
+  label: string;
+  hint?: string;
+  chevron?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={cn(
+        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-secondary",
+        active && "bg-secondary",
+      )}
+      onClick={onClick}
+    >
+      {chevron ? null : (
+        <Check className={cn("h-3.5 w-3.5 shrink-0", active ? "opacity-100" : "opacity-0")} />
+      )}
+      <MiddleTruncate className="min-w-0 flex-1">{label}</MiddleTruncate>
+      {hint ? (
+        <span className="shrink-0 text-[10px] text-muted-foreground">{hint}</span>
+      ) : null}
+      {chevron ? (
+        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      ) : null}
+    </button>
+  );
+}
+
+/** Projects first, then that project's checklists. One project skips the first step. */
 function ChecklistPicker({
   lists,
   projects,
@@ -1042,28 +1081,33 @@ function ChecklistPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [menuProjectId, setMenuProjectId] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const selected = lists.find((list) => list.id === value) ?? null;
+  const several = projects.length > 1;
   const q = query.trim().toLowerCase();
-  const filtered = q
+  const searching = q.length > 0;
+  const showingProjects = several && !searching && !menuProjectId;
+  const drilled = projects.find((project) => project.id === menuProjectId) ?? null;
+  const projectLists = (projectId: string) =>
+    lists.filter((list) => list.goal.projectId === projectId);
+  const matches = searching
     ? lists.filter((list) => checklistLabel(list).toLowerCase().includes(q))
-    : lists;
-  const showProject = projects.length > 1;
-  const groups = projects
-    .map((project) => ({
-      id: project.id,
-      name: project.name,
-      lists: filtered.filter((list) => list.goal.projectId === project.id),
-    }))
-    .filter((group) => group.lists.length > 0);
+    : [];
+  const hopPool = selected
+    ? projectLists(selected.goal.projectId)
+    : projectLists(projects[0]?.id ?? "");
 
   const hop = (dir: -1 | 1) => {
-    if (!lists.length) return;
-    const index = lists.findIndex((list) => list.id === value);
+    const pool = hopPool.length ? hopPool : lists;
+    if (!pool.length) return;
+    const index = pool.findIndex((list) => list.id === value);
     const start = index < 0 ? 0 : index;
-    const next = lists[(start + dir + lists.length) % lists.length];
+    const next = pool[(start + dir + pool.length) % pool.length];
     onChange(next.id);
   };
+
+  const listsFor = drilled ? projectLists(drilled.id) : projectLists(projects[0]?.id ?? "");
 
   return (
     <div className="flex min-w-0 items-center">
@@ -1074,7 +1118,7 @@ function ChecklistPicker({
         className="h-7 w-7 shrink-0"
         onClick={() => hop(-1)}
         aria-label="Previous checklist"
-        disabled={!lists.length}
+        disabled={!hopPool.length}
       >
         <ChevronLeft className="h-4 w-4" />
       </Button>
@@ -1082,7 +1126,10 @@ function ChecklistPicker({
         open={open}
         onOpenChange={(next) => {
           setOpen(next);
-          if (!next) setQuery("");
+          if (!next) {
+            setQuery("");
+            setMenuProjectId(null);
+          }
         }}
       >
         <PopoverTrigger asChild>
@@ -1118,49 +1165,90 @@ function ChecklistPicker({
               aria-label="Search checklists"
             />
           </div>
-          <div className="mt-1 max-h-64 overflow-y-auto">
-            {groups.length === 0 ? (
-              <p className="px-2 py-3 text-center text-xs text-muted-foreground">
-                No matching checklists
-              </p>
-            ) : (
-              groups.map((group) => (
-                <div key={group.id} className="py-0.5">
-                  {showProject ? (
-                    <p className="px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                      {group.name}
-                    </p>
-                  ) : null}
-                  {group.lists.map((list) => {
-                    const active = list.id === value;
+          <div
+            className={cn("mt-1", MENU_EASE)}
+            style={{ gridTemplateRows: showingProjects ? "1fr" : "0fr" }}
+          >
+            <div className="min-h-0 overflow-hidden">
+              <div className="max-h-64 overflow-y-auto">
+                {projects.map((project) => (
+                  <ChecklistMenuRow
+                    key={project.id}
+                    label={project.name}
+                    hint={String(projectLists(project.id).length)}
+                    chevron
+                    onClick={() => setMenuProjectId(project.id)}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+          <div
+            className={MENU_EASE}
+            style={{ gridTemplateRows: !showingProjects && !searching ? "1fr" : "0fr" }}
+          >
+            <div className="min-h-0 overflow-hidden">
+              {several && drilled ? (
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
+                  aria-label="Back to projects"
+                  onClick={() => setMenuProjectId(null)}
+                >
+                  <ChevronLeft className="h-3.5 w-3.5 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">{drilled.name}</span>
+                </button>
+              ) : null}
+              <div className="max-h-64 overflow-y-auto">
+                {listsFor.length === 0 ? (
+                  <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+                    No checklists
+                  </p>
+                ) : (
+                  listsFor.map((list) => (
+                    <ChecklistMenuRow
+                      key={list.id}
+                      active={list.id === value}
+                      label={checklistLabel(list)}
+                      onClick={() => {
+                        onChange(list.id);
+                        setOpen(false);
+                      }}
+                    />
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+          <div
+            className={MENU_EASE}
+            style={{ gridTemplateRows: searching ? "1fr" : "0fr" }}
+          >
+            <div className="min-h-0 overflow-hidden">
+              <div className="max-h-64 overflow-y-auto">
+                {matches.length === 0 ? (
+                  <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+                    No matching checklists
+                  </p>
+                ) : (
+                  matches.map((list) => {
+                    const project = projects.find((item) => item.id === list.goal.projectId);
                     return (
-                      <button
+                      <ChecklistMenuRow
                         key={list.id}
-                        type="button"
-                        className={cn(
-                          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-secondary",
-                          active && "bg-secondary",
-                        )}
+                        active={list.id === value}
+                        label={checklistLabel(list)}
+                        hint={several ? project?.name : undefined}
                         onClick={() => {
                           onChange(list.id);
                           setOpen(false);
                         }}
-                      >
-                        <Check
-                          className={cn(
-                            "h-3.5 w-3.5 shrink-0",
-                            active ? "opacity-100" : "opacity-0",
-                          )}
-                        />
-                        <MiddleTruncate className="min-w-0 flex-1">
-                          {checklistLabel(list)}
-                        </MiddleTruncate>
-                      </button>
+                      />
                     );
-                  })}
-                </div>
-              ))
-            )}
+                  })
+                )}
+              </div>
+            </div>
           </div>
         </PopoverContent>
       </Popover>
@@ -1171,7 +1259,7 @@ function ChecklistPicker({
         className="h-7 w-7 shrink-0"
         onClick={() => hop(1)}
         aria-label="Next checklist"
-        disabled={!lists.length}
+        disabled={!hopPool.length}
       >
         <ChevronRight className="h-4 w-4" />
       </Button>
