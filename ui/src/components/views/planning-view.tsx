@@ -48,6 +48,7 @@ import { useLayerGroups, useLayerTasks, useOnLayerProjects } from "@/lib/selecto
 import {
   KANBAN_COLUMNS,
   groupColor,
+  projectColor,
   type CustomChecklist,
   type KanbanColumnId,
   type Task,
@@ -78,6 +79,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ColorDot } from "@/components/ui/color-dot";
 import { EmptyState } from "@/components/ui/empty-state";
+import { displayColor } from "@/lib/color";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
@@ -1031,34 +1033,68 @@ function checklistLabel(list: GoalChecklist): string {
 const MENU_EASE =
   "grid transition-[grid-template-rows] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]";
 
+function usePainted(color: string | undefined): string | undefined {
+  const theme = useStore((s) => s.settings.theme);
+  if (!color) return undefined;
+  return displayColor(color, theme === "light" ? "light" : "dark");
+}
+
 function ChecklistMenuRow({
   active,
   label,
   hint,
   chevron,
+  color,
+  dot,
+  edge,
   onClick,
 }: {
   active?: boolean;
   label: string;
   hint?: string;
   chevron?: boolean;
+  color?: string;
+  dot?: boolean;
+  edge?: boolean;
   onClick: () => void;
 }) {
+  const painted = usePainted(color);
   return (
     <button
       type="button"
+      data-active={active ? "true" : undefined}
       className={cn(
-        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-secondary",
-        active && "bg-secondary",
+        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-[background-color,border-color,color] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]",
+        painted
+          ? "hover:bg-[color-mix(in_oklab,var(--row)_16%,transparent)] data-[active=true]:bg-[color-mix(in_oklab,var(--row)_24%,transparent)]"
+          : "hover:bg-secondary data-[active=true]:bg-secondary",
+        edge && "border-l-2",
       )}
+      style={
+        painted
+          ? {
+              ["--row" as string]: painted,
+              borderLeftColor: edge ? painted : undefined,
+            }
+          : undefined
+      }
       onClick={onClick}
     >
+      {dot && color ? <ColorDot color={color} className="h-2.5 w-2.5" /> : null}
       {chevron ? null : (
-        <Check className={cn("h-3.5 w-3.5 shrink-0", active ? "opacity-100" : "opacity-0")} />
+        <Check
+          className={cn("h-3.5 w-3.5 shrink-0", active ? "opacity-100" : "opacity-0")}
+          style={active && painted ? { color: painted } : undefined}
+        />
       )}
       <MiddleTruncate className="min-w-0 flex-1">{label}</MiddleTruncate>
       {hint ? (
-        <span className="shrink-0 text-[10px] text-muted-foreground">{hint}</span>
+        <span
+          className={cn("shrink-0 text-[10px]", painted ? "" : "text-muted-foreground")}
+          style={painted && !chevron ? { color: painted } : undefined}
+        >
+          {hint}
+        </span>
       ) : null}
       {chevron ? (
         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -1075,7 +1111,7 @@ function ChecklistPicker({
   onChange,
 }: {
   lists: GoalChecklist[];
-  projects: { id: string; name: string }[];
+  projects: { id: string; name: string; color: string }[];
   value: string | null;
   onChange: (id: string) => void;
 }) {
@@ -1108,6 +1144,13 @@ function ChecklistPicker({
   };
 
   const listsFor = drilled ? projectLists(drilled.id) : projectLists(projects[0]?.id ?? "");
+  const buttonProject = selected
+    ? projects.find((project) => project.id === selected.goal.projectId)
+    : projects.length === 1
+      ? projects[0]
+      : undefined;
+  const buttonPaint = usePainted(buttonProject?.color);
+  const drilledPaint = usePainted(drilled?.color);
 
   return (
     <div className="flex min-w-0 items-center">
@@ -1136,10 +1179,21 @@ function ChecklistPicker({
           <Button
             type="button"
             variant="outline"
-            className="h-7 min-w-0 flex-1 justify-between bg-card px-2.5 text-[11px] font-normal"
+            className="h-7 min-w-0 flex-1 justify-between bg-card px-2.5 text-[11px] font-normal transition-[background-color,border-color,color] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]"
             aria-label="Checklist"
+            style={
+              buttonPaint
+                ? {
+                    borderColor: `color-mix(in oklab, ${buttonPaint} 42%, var(--border))`,
+                    background: `color-mix(in oklab, ${buttonPaint} 12%, var(--app-card))`,
+                  }
+                : undefined
+            }
           >
-            <MiddleTruncate className="min-w-0 text-left">
+            {buttonProject ? (
+              <ColorDot color={buttonProject.color} className="h-2.5 w-2.5" />
+            ) : null}
+            <MiddleTruncate className="min-w-0 flex-1 text-left">
               {selected ? checklistLabel(selected) : "Checklist"}
             </MiddleTruncate>
             <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-50" />
@@ -1177,6 +1231,10 @@ function ChecklistPicker({
                     label={project.name}
                     hint={String(projectLists(project.id).length)}
                     chevron
+                    dot
+                    edge
+                    color={project.color}
+                    active={project.id === selected?.goal.projectId}
                     onClick={() => setMenuProjectId(project.id)}
                   />
                 ))}
@@ -1191,11 +1249,22 @@ function ChecklistPicker({
               {several && drilled ? (
                 <button
                   type="button"
-                  className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
+                  className="mb-0.5 flex w-full items-center gap-1.5 rounded-md border-l-2 px-2 py-1.5 text-left text-xs transition-[background-color,border-color,color] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] hover:bg-[color-mix(in_oklab,var(--row)_16%,transparent)]"
                   aria-label="Back to projects"
+                  style={
+                    drilledPaint
+                      ? {
+                          ["--row" as string]: drilledPaint,
+                          color: drilledPaint,
+                          borderLeftColor: drilledPaint,
+                          background: `color-mix(in oklab, ${drilledPaint} 12%, transparent)`,
+                        }
+                      : undefined
+                  }
                   onClick={() => setMenuProjectId(null)}
                 >
                   <ChevronLeft className="h-3.5 w-3.5 shrink-0" />
+                  {drilled ? <ColorDot color={drilled.color} className="h-2.5 w-2.5" /> : null}
                   <span className="min-w-0 flex-1 truncate">{drilled.name}</span>
                 </button>
               ) : null}
@@ -1210,6 +1279,8 @@ function ChecklistPicker({
                       key={list.id}
                       active={list.id === value}
                       label={checklistLabel(list)}
+                      color={(drilled ?? projects[0])?.color}
+                      edge={list.id === value}
                       onClick={() => {
                         onChange(list.id);
                         setOpen(false);
@@ -1239,6 +1310,9 @@ function ChecklistPicker({
                         active={list.id === value}
                         label={checklistLabel(list)}
                         hint={several ? project?.name : undefined}
+                        color={project?.color}
+                        dot={several}
+                        edge={list.id === value}
                         onClick={() => {
                           onChange(list.id);
                           setOpen(false);
@@ -1272,6 +1346,7 @@ export function PlanningView() {
   const tasks = useLayerTasks();
   const groups = useLayerGroups();
   const layerProjects = useOnLayerProjects();
+  const layerFolders = useStore((s) => s.layerFolders ?? []);
   const tags = useStore((s) => s.tags);
   const customChecklists = useStore((s) => s.customChecklists);
   const moveTaskKanban = useStore((s) => s.moveTaskKanban);
@@ -2018,7 +2093,11 @@ export function PlanningView() {
                 <div className="max-w-sm">
                   <ChecklistPicker
                     lists={allLists}
-                    projects={layerProjects}
+                    projects={layerProjects.map((project) => ({
+                      id: project.id,
+                      name: project.name,
+                      color: projectColor(project, layerFolders),
+                    }))}
                     value={pickedListId}
                     onChange={setPickedListId}
                   />
