@@ -371,10 +371,65 @@ function testPackSlidesWhenProjectLeaves() {
   assert(!s.shifts.has("A"), "the hidden project drops out");
 }
 
+function testDragLeftDoesNotFling() {
+  // View drag writes the held body as visual target − current pack shift.
+  // Chasing that box makes the shift target depend on the shift, so siblings
+  // slide right forever until the node is moved back.
+  const bodies = [
+    body("park", 0, 0),
+    body("a2", 220, 30),
+    body("b1", 40, 700),
+    body("b2", 240, 760),
+  ];
+  const projectOf = new Map([
+    ["park", "A"],
+    ["a2", "A"],
+    ["b1", "B"],
+    ["b2", "B"],
+  ]);
+  const s = createPackState();
+  const order = ["A", "B"];
+  let now = 0;
+  for (let t = 0; t < 90; t++) {
+    now += 1000 / 60;
+    const left = stepProjectPack(s, bodies, projectOf, order, HW, HH, now);
+    if (left < 0.5 && t > 2) break;
+  }
+  const a2Before = bodies[1].x + s.shifts.get("A")!.x;
+  const b1Before = bodies[2].x + s.shifts.get("B")!.x;
+  const targetX = bodies[0].x + s.shifts.get("A")!.x - 480;
+  const targetY = bodies[0].y + s.shifts.get("A")!.y;
+  for (let t = 0; t < 180; t++) {
+    now += 1000 / 60;
+    const off = s.shifts.get("A")!;
+    bodies[0].x = targetX - off.x;
+    bodies[0].y = targetY - off.y;
+    stepProjectPack(s, bodies, projectOf, order, HW, HH, now, PACK_GAP, "park");
+  }
+  const a2After = bodies[1].x + s.shifts.get("A")!.x;
+  const b1After = bodies[2].x + s.shifts.get("B")!.x;
+  assertClose(a2After, a2Before, "sibling stays while the node is dragged left", 1.5);
+  assertClose(b1After, b1Before, "other project stays while the node is dragged left", 1.5);
+  assert(Math.abs(s.shifts.get("A")!.x) < 1e5, "held shift stays finite");
+
+  let settled = false;
+  for (let t = 0; t < 120; t++) {
+    now += 1000 / 60;
+    const left = stepProjectPack(s, bodies, projectOf, order, HW, HH, now);
+    if (left < 0.5 && t > 2) {
+      settled = true;
+      break;
+    }
+  }
+  assert(settled, "column settles after the drag is released");
+  assert(Number.isFinite(bodies[1].x + s.shifts.get("A")!.x), "sibling remains finite");
+}
+
 testFrameTarget();
 testPackClosesGap();
 testPackSlidesWhenBoxGrows();
 testPackSlidesWhenProjectLeaves();
+testDragLeftDoesNotFling();
 testUpdateFrameTargets();
 testSeedDrift();
 testEaseConverges();

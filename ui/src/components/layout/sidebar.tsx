@@ -21,7 +21,14 @@ import {
   buildGraphSidebarTree,
   type SidebarTreeNode,
 } from "@/lib/sidebar-tree";
-import { getGraphFocus, setGraphFocus, useGraphFocus } from "@/components/views/graph-focus";
+import {
+  getGraphFocus,
+  getGraphGroupFocus,
+  setGraphFocus,
+  setGraphGroupFocus,
+  useGraphFocus,
+  useGraphGroupFocus,
+} from "@/components/views/graph-focus";
 import { ExportProjectDialog } from "@/components/export-project-dialog";
 import { useStore } from "@/lib/store";
 import { useLayerTasks } from "@/lib/selectors";
@@ -62,16 +69,14 @@ function revealGraphOverview() {
 
 function GraphNavTree({ onNavigate }: { onNavigate: () => void }) {
   const view = useStore((s) => s.activeView);
-  const projectId = useStore((s) => s.activeProjectId);
   const groupId = useStore((s) => s.graphScopeGroupId);
   const egoId = useStore((s) => s.graphEgoTaskId);
   const focusId = useGraphFocus();
+  const groupFocusId = useGraphGroupFocus();
   const projects = useStore((s) => s.projects);
   const groups = useStore((s) => s.groups);
   const folders = useStore((s) => s.layerFolders ?? []);
   const setView = useStore((s) => s.setView);
-  const setActiveProject = useStore((s) => s.setActiveProject);
-  const openGroupGraph = useStore((s) => s.openGroupGraph);
   const setSidebarOpen = useStore((s) => s.setSidebarOpen);
   const { expanded, toggle } = useStoredExpanded(GRAPH_TREE_STORAGE_KEY);
 
@@ -101,10 +106,11 @@ function GraphNavTree({ onNavigate }: { onNavigate: () => void }) {
       items={mapGraphTreeItems(nodes)}
       expanded={expanded}
       onToggle={toggle}
-      activeId={view === "graph" ? (focusId ?? groupId) : null}
-      rootActive={view === "graph" && !focusId && !groupId && !egoId}
+      activeId={view === "graph" ? (groupFocusId ?? focusId ?? groupId) : null}
+      rootActive={view === "graph" && !focusId && !groupFocusId && !groupId && !egoId}
       onSelectRoot={() => {
         setGraphFocus(null);
+        setGraphGroupFocus(null);
         revealGraphOverview();
         onNavigate();
       }}
@@ -113,13 +119,17 @@ function GraphNavTree({ onNavigate }: { onNavigate: () => void }) {
         if (!node) return;
         if (node.kind === "project") {
           // Focus only. setActiveProject swaps settings and remounts the layout.
+          setGraphGroupFocus(null);
           setGraphFocus(getGraphFocus() === node.id ? null : node.id);
           revealGraphOverview();
           setView("graph");
         } else {
+          // Same mounted graph as a project focus. openGroupGraph switches
+          // to a group layer and clears the sim, layout, zoom, and z-order.
           setGraphFocus(null);
-          if (projectId !== node.projectId) setActiveProject(node.projectId);
-          openGroupGraph(node.id);
+          setGraphGroupFocus(getGraphGroupFocus() === node.id ? null : node.id);
+          revealGraphOverview();
+          setView("graph");
         }
         closeMobile();
       }}

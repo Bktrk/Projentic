@@ -238,7 +238,21 @@ export function stepProjectPack(
   hh: number,
   nowMs: number,
   gap = PACK_GAP,
+  holdId?: string | null,
 ): number {
+  // Drag writes the held body as cursor − shift. Rebuilding this box from
+  // that body makes the target shift depend on the shift itself, so the
+  // column runs away (every other node slides) until the node comes back.
+  // Hold the shifts that are already on screen; release eases once.
+  if (holdId) {
+    const holdProject = projectOf.get(holdId);
+    const held = holdProject ? state.shifts.get(holdProject) : undefined;
+    if (held?.seen) {
+      state.lastMs = nowMs;
+      const left = Math.max(Math.abs(held.tx - held.x), Math.abs(held.ty - held.y));
+      return left < FRAME_SETTLE_EPS ? 0 : left;
+    }
+  }
   const { shifts, acc, boxes } = state;
   for (const a of acc.values()) {
     a.n = 0;
