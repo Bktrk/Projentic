@@ -572,25 +572,31 @@ export function TaskList({ search = "" }: { search?: string }) {
       ) : (
         <>
           {shownProject ? (
-            <div className="flex shrink-0 justify-center px-3 pt-2">
-              <HopPager
-                label={shownProject.name}
-                color={projectColor(shownProject, layerFolders)}
-                ariaLabel="Systems"
-                prevAriaLabel="Previous System"
-                nextAriaLabel="Next System"
-                onPrev={
-                  hopperPrevId
-                    ? () => setHopperProjectId(hopperPrevId)
-                    : null
-                }
-                onNext={
-                  hopperNextId
-                    ? () => setHopperProjectId(hopperNextId)
-                    : null
-                }
-              />
-            </div>
+            <HopPager
+              presence="top"
+              label={shownProject.name}
+              color={projectColor(shownProject, layerFolders)}
+              ariaLabel="Systems"
+              prevAriaLabel="Previous System"
+              nextAriaLabel="Next System"
+              items={layerProjects.map((p) => ({
+                id: p.id,
+                label: p.name,
+                color: projectColor(p, layerFolders),
+              }))}
+              currentId={shownProject.id}
+              onPick={(id) => setHopperProjectId(id)}
+              onPrev={
+                hopperPrevId
+                  ? () => setHopperProjectId(hopperPrevId)
+                  : null
+              }
+              onNext={
+                hopperNextId
+                  ? () => setHopperProjectId(hopperNextId)
+                  : null
+              }
+            />
           ) : null}
           <ViewHeader
             subtitle={

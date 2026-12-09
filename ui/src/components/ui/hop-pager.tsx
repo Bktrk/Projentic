@@ -1,13 +1,30 @@
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useLayoutEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { IconButton } from "@/components/ui/button";
 import { ColorDot } from "@/components/ui/color-dot";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
+  projectChoiceClass,
+  projectChoiceStyle,
+  useProjectPaint,
+} from "@/components/ui/project-choice";
 import { cn } from "@/lib/utils";
 
 const HOP_PAGER_MS = 180;
 
-/** Bottom-center fade + slide. Keeps the pill mounted through exit. */
+export type HopPagerItem = {
+  id: string;
+  label: string;
+  /** System color. Omit in Step mode. */
+  color?: string | null;
+};
+
+/** Top-center fade + slide from above. Keeps the pill mounted through exit. */
 function HopPagerPresence({
   open,
   children,
@@ -39,7 +56,7 @@ function HopPagerPresence({
   return (
     <div
       className={cn(
-        "pointer-events-none absolute inset-x-0 bottom-4 z-40 flex justify-center",
+        "pointer-events-none relative z-40 flex shrink-0 justify-center px-3 pt-2",
         phase === "out" && "[&_*]:pointer-events-none",
       )}
       style={{
@@ -51,11 +68,64 @@ function HopPagerPresence({
   );
 }
 
+function focusMenuItem(root: HTMLElement, dir: 1 | -1) {
+  const items = [...root.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  if (!items.length) return;
+  const i = items.findIndex((el) => el === document.activeElement);
+  const next =
+    i < 0
+      ? dir === 1
+        ? 0
+        : items.length - 1
+      : (i + dir + items.length) % items.length;
+  items[next]?.focus();
+}
+
+function HopPagerMenuItem({
+  label,
+  color,
+  current,
+  onSelect,
+}: {
+  label: string;
+  color?: string | null;
+  current: boolean;
+  onSelect: () => void;
+}) {
+  const painted = useProjectPaint(color ?? undefined);
+  const tinted = !!color;
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      data-active={current ? "true" : undefined}
+      className={cn(
+        "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none",
+        tinted
+          ? cn(
+              projectChoiceClass,
+              "bg-[color-mix(in_oklab,var(--project)_8%,transparent)]",
+              "focus-visible:bg-[color-mix(in_oklab,var(--project)_20%,transparent)]",
+            )
+          : "hover:bg-secondary focus-visible:bg-secondary",
+        !tinted && current && "bg-secondary/70",
+      )}
+      style={tinted ? projectChoiceStyle(painted) : undefined}
+      onClick={onSelect}
+    >
+      {color ? <ColorDot color={color} className="h-2.5 w-2.5" /> : null}
+      <MiddleTruncate className="min-w-0 flex-1">{label}</MiddleTruncate>
+    </button>
+  );
+}
+
 export function HopPager({
   label,
   onPrev,
   onNext,
-  onLabelClick,
+  items,
+  currentId,
+  onPick,
   ariaLabel,
   color,
   prevAriaLabel = "Previous",
@@ -66,16 +136,23 @@ export function HopPager({
   label: string;
   onPrev: (() => void) | null;
   onNext: (() => void) | null;
-  onLabelClick?: (() => void) | null;
+  /** Full list opened by the name in the middle. */
+  items?: HopPagerItem[];
+  currentId?: string | null;
+  onPick?: (id: string) => void;
   ariaLabel: string;
   /** System color for the leading dot. Omit in Step mode. */
   color?: string | null;
   prevAriaLabel?: string;
   nextAriaLabel?: string;
-  /** Graph: eased fade+slide at bottom-center. Outline omits this. */
-  presence?: "bottom";
+  /** Graph / Outline: eased fade+slide at top-center. */
+  presence?: "top";
   open?: boolean;
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const list = items ?? [];
+  const canPick = list.length > 0 && !!onPick;
+
   const labelClass =
     "flex min-w-0 flex-1 items-center justify-center gap-1.5 px-1.5";
   const name = (
@@ -88,6 +165,79 @@ export function HopPager({
         {label}
       </MiddleTruncate>
     </>
+  );
+
+  const onMenuKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const root = e.currentTarget;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      focusMenuItem(root, 1);
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      focusMenuItem(root, -1);
+      return;
+    }
+    if (e.key === "Home") {
+      e.preventDefault();
+      root.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+      return;
+    }
+    if (e.key === "End") {
+      e.preventDefault();
+      const all = root.querySelectorAll<HTMLElement>('[role="menuitem"]');
+      all[all.length - 1]?.focus();
+    }
+  };
+
+  const pick = (id: string) => {
+    onPick?.(id);
+    setMenuOpen(false);
+  };
+
+  const nameControl = canPick ? (
+    <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className={cn(labelClass, "min-h-6 rounded-full hover:bg-secondary/60")}
+          aria-haspopup="menu"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {name}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="center"
+        side="bottom"
+        sideOffset={6}
+        role="menu"
+        onKeyDown={onMenuKeyDown}
+        onPointerDown={(e) => e.stopPropagation()}
+        onOpenAutoFocus={(e) => {
+          const current = (e.currentTarget as HTMLElement).querySelector<HTMLElement>(
+            '[data-active="true"]',
+          );
+          if (!current) return;
+          e.preventDefault();
+          current.focus();
+        }}
+        className="w-[var(--radix-popover-trigger-width)] min-w-[12rem] max-h-72 overflow-y-auto rounded-xl p-1 shadow-xl"
+      >
+        {list.map((item) => (
+          <HopPagerMenuItem
+            key={item.id}
+            label={item.label}
+            color={item.color}
+            current={item.id === currentId}
+            onSelect={() => pick(item.id)}
+          />
+        ))}
+      </PopoverContent>
+    </Popover>
+  ) : (
+    <div className={labelClass}>{name}</div>
   );
 
   const pill = (
@@ -107,18 +257,7 @@ export function HopPager({
       >
         <ChevronLeft />
       </IconButton>
-      {onLabelClick ? (
-        <button
-          type="button"
-          className={cn(labelClass, "min-h-6 rounded-full hover:bg-secondary/60")}
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={onLabelClick}
-        >
-          {name}
-        </button>
-      ) : (
-        <div className={labelClass}>{name}</div>
-      )}
+      {nameControl}
       <IconButton
         size="icon-xs"
         type="button"
@@ -132,7 +271,7 @@ export function HopPager({
     </div>
   );
 
-  if (presence === "bottom") {
+  if (presence === "top") {
     return <HopPagerPresence open={open}>{pill}</HopPagerPresence>;
   }
   return pill;

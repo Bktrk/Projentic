@@ -219,7 +219,7 @@
 @keyframes graph-pager-in {
   from {
     opacity: 0;
-    transform: translate3d(0, 8px, 0);
+    transform: translate3d(0, -8px, 0);
   }
   to {
     opacity: 1;
@@ -234,7 +234,7 @@
   }
   to {
     opacity: 0;
-    transform: translate3d(0, 8px, 0);
+    transform: translate3d(0, -8px, 0);
   }
 }
 

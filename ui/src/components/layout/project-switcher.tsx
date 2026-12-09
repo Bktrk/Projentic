@@ -43,6 +43,7 @@ import {
   buildLayerList,
   folderLayerState,
 } from "@/lib/layer-folders";
+import { MAX_ACTIVE_SYSTEMS } from "@/lib/ui-limits";
 import type { LayerFolder, Project } from "@/lib/types";
 import { layerFolderColor, projectColor } from "@/lib/types";
 import { toast } from "sonner";
@@ -282,6 +283,8 @@ export function ProjectSwitcher() {
   const onLayerCount = projects.filter((p) =>
     projectLayerOn(p, activeId),
   ).length;
+  const atSystemCap = onLayerCount >= MAX_ACTIVE_SYSTEMS;
+  const systemCapHint = "Up to 10 Systems at once";
   const layerList = useMemo(
     () => buildLayerList(projects, layerFolders),
     [projects, layerFolders],
@@ -431,6 +434,8 @@ export function ProjectSwitcher() {
 
   const renderProjectRow = (p: Project, nested: boolean) => {
     const selected = selectedIds.has(p.id);
+    const layerOn = projectLayerOn(p, activeId);
+    const cannotTurnOn = !layerOn && atSystemCap;
     return (
       <div
         key={p.id}
@@ -514,13 +519,19 @@ export function ProjectSwitcher() {
         </button>
         <div className={cn("flex shrink-0 items-center gap-0.5", altHeld && "pointer-events-none")}>
           <Switch
-            checked={projectLayerOn(p, activeId)}
+            checked={layerOn}
+            disabled={cannotTurnOn}
             onCheckedChange={(v) => {
+              if (v && onLayerCount >= MAX_ACTIVE_SYSTEMS) return;
               setDeleteConfirmId(null);
               setProjectLayerOn(p.id, v);
             }}
-            aria-label={`Show ${p.name} as a layer`}
-            title="Layer on"
+            aria-label={
+              cannotTurnOn
+                ? systemCapHint
+                : `Show ${p.name} as a layer`
+            }
+            title={cannotTurnOn ? systemCapHint : "Layer on"}
             className="shrink-0 scale-90"
           />
           {deleteConfirmId === p.id ? (
@@ -570,6 +581,12 @@ export function ProjectSwitcher() {
     );
     const collapsed = !!folder.collapsed;
     const folderSelected = selectedFolderId === folder.id;
+    const folderOffCount = members.filter(
+      (m) => !projectLayerOn(m, activeId),
+    ).length;
+    const cannotTurnFolderOn =
+      layerState === "none" &&
+      onLayerCount + folderOffCount > MAX_ACTIVE_SYSTEMS;
 
     return (
       <div key={folder.id} className="rounded-lg">
@@ -671,15 +688,28 @@ export function ProjectSwitcher() {
           >
             <Switch
               checked={layerState !== "none"}
+              disabled={cannotTurnFolderOn}
               onCheckedChange={(v) => {
+                if (v) {
+                  const extra = members.filter(
+                    (m) => !projectLayerOn(m, activeId),
+                  ).length;
+                  if (onLayerCount + extra > MAX_ACTIVE_SYSTEMS) return;
+                }
                 setDeleteConfirmId(null);
                 setLayerFolderOn(folder.id, v);
               }}
-              aria-label={`Toggle layers in ${folder.name}`}
+              aria-label={
+                cannotTurnFolderOn
+                  ? systemCapHint
+                  : `Toggle layers in ${folder.name}`
+              }
               title={
-                layerState === "some"
-                  ? "Some layers on — click to turn all off"
-                  : "Toggle all layers in group"
+                cannotTurnFolderOn
+                  ? systemCapHint
+                  : layerState === "some"
+                    ? "Some layers on — click to turn all off"
+                    : "Toggle all layers in group"
               }
               className={cn(
                 "shrink-0 scale-90",
@@ -829,6 +859,11 @@ export function ProjectSwitcher() {
                       : `${selectedIds.size} selected · hold Alt to add more`}
                 </p>
               )}
+            {atSystemCap && (
+              <p className="mt-1 px-2 pb-1 text-[11px] text-muted-foreground">
+                {systemCapHint}
+              </p>
+            )}
           </div>
           <div className="border-t border-border p-1">
             <button

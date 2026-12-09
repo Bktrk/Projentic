@@ -4658,6 +4658,60 @@ export function GraphView({ active = true }: { active?: boolean }) {
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden overscroll-none">
+      <HopPager
+        presence="top"
+        open
+        label={
+          stepMode
+            ? (selectedTask?.name ?? "")
+            : (hopperProject?.name ?? "")
+        }
+        color={
+          stepMode
+            ? null
+            : hopperProject
+              ? projectColor(hopperProject, layerFolders)
+              : null
+        }
+        ariaLabel={
+          stepMode ? "Steps in this process" : "Systems"
+        }
+        prevAriaLabel={stepMode ? "Previous step" : "Previous System"}
+        nextAriaLabel={stepMode ? "Next step" : "Next System"}
+        items={
+          stepMode
+            ? stepSiblings.map((t) => ({ id: t.id, label: t.name }))
+            : layerProjects.map((p) => ({
+                id: p.id,
+                label: p.name,
+                color: projectColor(p, layerFolders),
+              }))
+        }
+        currentId={stepMode ? (selectedTask?.id ?? null) : currentHopperId}
+        onPick={
+          stepMode
+            ? (id) => focusStep(id)
+            : (id) => hopToSystem(id)
+        }
+        onPrev={
+          stepMode
+            ? stepPagerPrev
+              ? () => focusStep(stepPagerPrev.id)
+              : null
+            : hopperPrevId
+              ? () => hopToSystem(hopperPrevId)
+              : null
+        }
+        onNext={
+          stepMode
+            ? stepPagerNext
+              ? () => focusStep(stepPagerNext.id)
+              : null
+            : hopperNextId
+              ? () => hopToSystem(hopperNextId)
+              : null
+        }
+      />
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-[11px] text-muted-foreground sm:px-4">
         {egoTaskId && egoCenter ? (
           <>
@@ -4998,53 +5052,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
         {useSvgRenderer ? (
           <div ref={graphGridRef} aria-hidden className="graph-dot-grid" />
         ) : null}
-
-        <HopPager
-          presence="bottom"
-          open
-          label={
-            stepMode
-              ? (selectedTask?.name ?? "")
-              : (hopperProject?.name ?? "")
-          }
-          color={
-            stepMode
-              ? null
-              : hopperProject
-                ? projectColor(hopperProject, layerFolders)
-                : null
-          }
-          ariaLabel={
-            stepMode ? "Steps in this process" : "Systems"
-          }
-          prevAriaLabel={stepMode ? "Previous step" : "Previous System"}
-          nextAriaLabel={stepMode ? "Next step" : "Next System"}
-          onPrev={
-            stepMode
-              ? stepPagerPrev
-                ? () => focusStep(stepPagerPrev.id)
-                : null
-              : hopperPrevId
-                ? () => hopToSystem(hopperPrevId)
-                : null
-          }
-          onNext={
-            stepMode
-              ? stepPagerNext
-                ? () => focusStep(stepPagerNext.id)
-                : null
-              : hopperNextId
-                ? () => hopToSystem(hopperNextId)
-                : null
-          }
-          onLabelClick={
-            stepMode
-              ? () => clearTaskSelection()
-              : currentHopperId
-                ? () => easeCameraToProject(currentHopperId)
-                : null
-          }
-        />
 
         {watermarkName ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
