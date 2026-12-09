@@ -185,9 +185,13 @@ const ZOOM_WHEEL_K = 0.001;
 /** Lerp toward the wheel zoom target each camera rAF frame. */
 const ZOOM_EASE = 0.32;
 
-/** Convert wheel delta to pixels (deltaMode 0=px, 1=lines, 2=pages). */
+/**
+ * Convert wheel delta to pixels (deltaMode 0=px, 1=lines, 2=pages).
+ * `deltaY || deltaX`: Shift+wheel is often deltaX-only on Linux/Windows,
+ * and that path still zooms when depth is off.
+ */
 function wheelDeltaPx(e: { deltaX: number; deltaY: number; deltaMode: number }): number {
-  const raw = e.deltaY !== 0 ? e.deltaY : e.deltaX;
+  const raw = e.deltaY || e.deltaX;
   if (e.deltaMode === 1) return raw * 16;
   if (e.deltaMode === 2) return raw * 800;
   return raw;
@@ -4128,8 +4132,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
         break;
       }
       case "zoom": {
-        // Shift, pinch, or no depth. Shift+wheel often remaps to deltaX
-        // (deltaY=0) on Linux/WebKit/Chromium.
+        // Plain wheel, pinch, or Shift with depth off. wheelDeltaPx uses
+        // deltaY || deltaX so a Shift remap (deltaY=0) still zooms.
         releaseFocusCameraRef.current();
         const pixels = wheelDeltaPx(e);
         if (pixels !== 0) {
@@ -4147,8 +4151,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
         break;
       }
       case "focusZ": {
-        // Plain scroll → focus Z
-        const step = e.deltaY < 0 ? -1 : e.deltaY > 0 ? 1 : 0;
+        // Shift+scroll → focus Z. Shift+wheel is often deltaX-only.
+        const delta = e.deltaY || e.deltaX;
+        const step = delta < 0 ? -1 : delta > 0 ? 1 : 0;
         if (step !== 0) {
           const live = depthLiveRef.current;
           const nextZ = Math.max(0, Math.min(live.maxWave, live.viewLayer + step));
@@ -4295,7 +4300,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
               <>
                 <span
                   className="rounded-md border border-border bg-card/80 px-2 py-0.5 font-mono text-[10px] text-muted-foreground"
-                  title="Focus / max depth — scroll on graph (Shift+scroll zooms)"
+                  title="Focus / max depth — Shift+scroll on graph (scroll zooms)"
                   onWheel={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
