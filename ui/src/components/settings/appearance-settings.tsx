@@ -20,6 +20,11 @@ import {
   hslToHex,
   parseHex,
 } from "@/lib/color";
+import { ColorSettings } from "@/components/settings/color-settings";
+import {
+  applyThemeColorOverrides,
+  studioFromTheme,
+} from "@/mocks/theme-colors";
 
 const ACCENTS: { id: AccentPalette; label: string; swatch: string }[] = [
   { id: "slate", label: "Sand", swatch: "#C9A77A" },
@@ -31,7 +36,7 @@ const ACCENTS: { id: AccentPalette; label: string; swatch: string }[] = [
 
 type Hsl = { h: number; s: number; l: number };
 
-/** Theme + accent + tint — stored on app settings (not the outline). */
+/** Theme + accent — stored on app settings (not the outline). */
 export function AppearanceSettings() {
   const settings = useStore((s) => s.settings);
   const updateSettings = useStore((s) => s.updateSettings);
@@ -41,7 +46,6 @@ export function AppearanceSettings() {
   const [draftCustomAccent, setDraftCustomAccent] = useState(
     settings.customAccent ?? "",
   );
-  const [draftTint, setDraftTint] = useState(settings.tintStrength ?? 28);
   const [draftBrightness, setDraftBrightness] = useState(
     settings.brightness ?? 50,
   );
@@ -53,19 +57,15 @@ export function AppearanceSettings() {
   });
 
   const lastPushedHex = useRef<string | null>(settings.customAccent);
-  const lastPushedTint = useRef(settings.tintStrength ?? 28);
   const lastPushedBrightness = useRef(settings.brightness ?? 50);
   const lastPushedGlass = useRef(settings.glassOpacity ?? 40);
   const hslPointerDown = useRef(false);
-  const tintPointerDown = useRef(false);
   const brightnessPointerDown = useRef(false);
   const glassPointerDown = useRef(false);
-  const draftTintRef = useRef(draftTint);
   const draftBrightnessRef = useRef(draftBrightness);
   const draftGlassRef = useRef(draftGlass);
   const draftHslRef = useRef(draftHsl);
   const streamingRef = useRef(false);
-  draftTintRef.current = draftTint;
   draftBrightnessRef.current = draftBrightness;
   draftGlassRef.current = draftGlass;
   draftHslRef.current = draftHsl;
@@ -108,9 +108,10 @@ export function AppearanceSettings() {
       theme: settings.theme,
       accent: settings.accent,
       customAccent: custom,
-      tintStrength: draftTint,
+      tintStrength: 0,
       brightness: draftBrightness,
     });
+    applyThemeColorOverrides(studioFromTheme(settings.theme));
     const glass = Math.max(5, Math.min(100, Math.round(draftGlass)));
     const root = document.documentElement;
     root.style.setProperty("--app-glass", `${glass}%`);
@@ -123,7 +124,6 @@ export function AppearanceSettings() {
       `${Math.max(20, Math.round(glass * 0.85))}%`,
     );
   }, [
-    draftTint,
     draftBrightness,
     draftGlass,
     draftCustomAccent,
@@ -153,14 +153,6 @@ export function AppearanceSettings() {
     const hsl = hexToHsl(h);
     if (hsl) setDraftHsl(hsl);
   }, [settings.customAccent]);
-
-  useEffect(() => {
-    if (tintPointerDown.current) return;
-    const v = settings.tintStrength ?? 28;
-    if (v === lastPushedTint.current) return;
-    lastPushedTint.current = v;
-    setDraftTint(v);
-  }, [settings.tintStrength]);
 
   useEffect(() => {
     if (brightnessPointerDown.current) return;
@@ -193,16 +185,6 @@ export function AppearanceSettings() {
     const hsl = hexToHsl(normalized);
     if (hsl) setDraftHsl(hsl);
     updateSettings({ customAccent: normalized });
-  };
-
-  const commitTint = (value?: number) => {
-    const n = Math.max(
-      0,
-      Math.min(100, Math.round(value ?? draftTintRef.current)),
-    );
-    lastPushedTint.current = n;
-    setDraftTint(n);
-    updateSettings({ tintStrength: n });
   };
 
   const commitBrightness = (value?: number) => {
@@ -244,17 +226,15 @@ export function AppearanceSettings() {
 
   /** Commit on release even if the pointer leaves the thumb (incl. Lightness). */
   const bindStreamPointer = (
-    kind: "hsl" | "tint" | "brightness" | "glass",
+    kind: "hsl" | "brightness" | "glass",
     onCommit: () => void,
   ) => {
     const flag =
       kind === "hsl"
         ? hslPointerDown
-        : kind === "tint"
-          ? tintPointerDown
-          : kind === "brightness"
-            ? brightnessPointerDown
-            : glassPointerDown;
+        : kind === "brightness"
+          ? brightnessPointerDown
+          : glassPointerDown;
 
     const end = () => {
       if (!flag.current) return;
@@ -276,15 +256,15 @@ export function AppearanceSettings() {
   };
 
   const hslStream = bindStreamPointer("hsl", commitHslAccent);
-  const tintStream = bindStreamPointer("tint", () => commitTint());
   const brightnessStream = bindStreamPointer("brightness", () =>
     commitBrightness(),
   );
   const glassStream = bindStreamPointer("glass", () => commitGlass());
 
   return (
-    <section className="space-y-3">
-      <h2 className="text-sm font-semibold tracking-tight">Appearance</h2>
+    <>
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold tracking-tight">Appearance</h2>
       <div className="space-y-4 rounded-xl border border-border bg-card p-4">
         <div>
           <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -377,8 +357,7 @@ export function AppearanceSettings() {
         <div>
           <Label className="text-sm text-foreground">Main color</Label>
           <p className="mb-2 text-xs text-muted-foreground">
-            Drives buttons, focus rings, and a soft tint on surfaces
-            (especially the light theme).
+            Drives buttons and focus rings.
           </p>
           <div className="flex flex-wrap gap-2">
             {ACCENTS.map((a) => (
@@ -578,68 +557,9 @@ export function AppearanceSettings() {
           </div>
         </div>
 
-        <div>
-          <div className="mb-1.5 flex items-center justify-between gap-2">
-            <div>
-              <Label className="text-sm text-foreground">Surface tint</Label>
-              <p className="text-xs text-muted-foreground">
-                How much the main color washes into backgrounds
-              </p>
-            </div>
-            <span className="tabular text-xs font-medium text-muted-foreground">
-              {draftTint}%
-            </span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={1}
-            value={draftTint}
-            {...tintStream}
-            onChange={(e) => setDraftTint(Number(e.target.value))}
-            className="tint-slider w-full cursor-pointer"
-            aria-label="Surface tint strength"
-            draggable={false}
-            style={{ touchAction: "none" }}
-          />
-          <div className="mt-1.5 flex justify-between text-[10px] text-muted-foreground">
-            <span>Neutral</span>
-            <button
-              type="button"
-              className="hover:text-foreground"
-              onClick={() => {
-                tintPointerDown.current = false;
-                stopStream();
-                commitTint(28);
-              }}
-            >
-              Default
-            </button>
-            <span>Strong tint</span>
-          </div>
-          <div className="mt-3 grid grid-cols-4 gap-1.5">
-            {(
-              [
-                ["Bg", "var(--app-bg)"],
-                ["Card", "var(--app-card)"],
-                ["Subtle", "var(--app-subtle)"],
-                ["Accent", "var(--app-accent)"],
-              ] as const
-            ).map(([label, color]) => (
-              <div key={label} className="space-y-1">
-                <div
-                  className="h-8 rounded-md border border-border"
-                  style={{ background: color }}
-                />
-                <p className="text-center text-[10px] text-muted-foreground">
-                  {label}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
       </div>
-    </section>
+      </section>
+      <ColorSettings />
+    </>
   );
 }

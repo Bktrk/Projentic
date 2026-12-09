@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { ArrowUpRight, BookOpen, CalendarRange, Download, Settings } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { applyThemeColors, isThemeStreaming } from "@/lib/color";
+import { applyThemeColorOverrides, studioFromTheme } from "@/mocks/theme-colors";
 import { useStoreHydration } from "@/lib/use-store-hydration";
 import type { StoriesView } from "@/lib/types";
 import {
@@ -191,7 +192,6 @@ export function StoriesShell() {
   const theme = useStore((s) => s.settings.theme);
   const accent = useStore((s) => s.settings.accent);
   const customAccent = useStore((s) => s.settings.customAccent);
-  const tintStrength = useStore((s) => s.settings.tintStrength ?? 28);
   const brightness = useStore((s) => s.settings.brightness ?? 50);
   const chromeStyle = useStore((s) => s.settings.chromeStyle ?? "sheet");
   const sidePanelWidth = useStore(
@@ -218,12 +218,13 @@ export function StoriesShell() {
         theme,
         accent,
         customAccent,
-        tintStrength: tintStrength ?? 0,
+        tintStrength: 0,
         brightness: brightness ?? 50,
       });
+      applyThemeColorOverrides(studioFromTheme(theme));
     });
     return () => cancelAnimationFrame(id);
-  }, [theme, accent, customAccent, tintStrength, brightness, chromeStyle, sidePanelWidth]);
+  }, [theme, accent, customAccent, brightness, chromeStyle, sidePanelWidth]);
 
   if (!hydrated) {
     return (

@@ -9,6 +9,7 @@ import { BottomSheet } from "@/components/ui/sheet";
 import { BotsDock } from "@/components/views/agent-bots-dock";
 import { ResizableRails } from "@/components/ui/resizable-rails";
 import { applyThemeColors, isThemeStreaming } from "@/lib/color";
+import { applyThemeColorOverrides, studioFromTheme } from "@/mocks/theme-colors";
 import { registerLocalServiceWorker, readTextFile } from "@/lib/local-files";
 import { UncompleteWarningDialog } from "@/components/uncomplete-warning-dialog";
 import { OutsideChangeDialog } from "@/components/outside-change-dialog";
@@ -128,7 +129,6 @@ export function App() {
   const theme = useStore((s) => s.settings.theme);
   const accent = useStore((s) => s.settings.accent);
   const customAccent = useStore((s) => s.settings.customAccent);
-  const tintStrength = useStore((s) => s.settings.tintStrength ?? 28);
   const brightness = useStore((s) => s.settings.brightness ?? 50);
   const glassOpacity = useStore((s) => s.settings.glassOpacity ?? 40);
   const chromeStyle = useStore((s) => s.settings.chromeStyle ?? "sheet");
@@ -202,9 +202,10 @@ export function App() {
           theme,
           accent,
           customAccent,
-          tintStrength: tintStrength ?? 0,
+          tintStrength: 0,
           brightness: brightness ?? 50,
         });
+        applyThemeColorOverrides(studioFromTheme(theme));
       }
     };
 
@@ -226,7 +227,7 @@ export function App() {
       apply();
     }
     themePainted.current = true;
-  }, [theme, accent, customAccent, tintStrength, brightness, glassOpacity, chromeStyle, sidePanelWidth, pageTone]);
+  }, [theme, accent, customAccent, brightness, glassOpacity, chromeStyle, sidePanelWidth, pageTone]);
 
   useEffect(() => {
     void registerLocalServiceWorker();
