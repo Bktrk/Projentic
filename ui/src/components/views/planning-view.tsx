@@ -1046,7 +1046,6 @@ function ChecklistMenuRow({
   chevron,
   color,
   dot,
-  edge,
   onClick,
 }: {
   active?: boolean;
@@ -1055,7 +1054,6 @@ function ChecklistMenuRow({
   chevron?: boolean;
   color?: string;
   dot?: boolean;
-  edge?: boolean;
   onClick: () => void;
 }) {
   const painted = useProjectPaint(color);
@@ -1066,7 +1064,6 @@ function ChecklistMenuRow({
       className={cn(
         "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs",
         painted ? projectChoiceClass : "transition-colors hover:bg-secondary data-[active=true]:bg-secondary",
-        !edge && "border-l-0",
       )}
       style={painted ? projectChoiceStyle(painted) : undefined}
       onClick={onClick}
@@ -1219,7 +1216,6 @@ function ChecklistPicker({
                     hint={String(projectLists(project.id).length)}
                     chevron
                     dot
-                    edge
                     color={project.color}
                     active={project.id === selected?.goal.projectId}
                     onClick={() => setMenuProjectId(project.id)}
@@ -1267,7 +1263,6 @@ function ChecklistPicker({
                       active={list.id === value}
                       label={checklistLabel(list)}
                       color={(drilled ?? projects[0])?.color}
-                      edge={list.id === value}
                       onClick={() => {
                         onChange(list.id);
                         setOpen(false);
@@ -1299,7 +1294,6 @@ function ChecklistPicker({
                         hint={several ? project?.name : undefined}
                         color={project?.color}
                         dot={several}
-                        edge={list.id === value}
                         onClick={() => {
                           onChange(list.id);
                           setOpen(false);

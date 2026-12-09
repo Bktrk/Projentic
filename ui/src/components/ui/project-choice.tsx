@@ -17,25 +17,20 @@ export function useProjectPaint(color: string | undefined): string | undefined {
 
 export function projectChoiceStyle(painted: string | undefined): CSSProperties | undefined {
   if (!painted) return undefined;
-  return {
-    ["--project" as string]: painted,
-    borderLeftColor: painted,
-  };
+  return { ["--project" as string]: painted };
 }
 
-/** Soft tint on hover and when `data-active="true"`, plus a left edge. */
+/** Soft tint on hover and when `data-active="true"`. No colored border. */
 export const projectChoiceClass = cn(
-  "border-l-2",
   "hover:bg-[color-mix(in_oklab,var(--project)_16%,transparent)]",
   "data-[active=true]:bg-[color-mix(in_oklab,var(--project)_24%,transparent)]",
   PROJECT_CHOICE_EASE,
 );
 
-/** Closed control: a light wash and a border in the project color. */
+/** Closed control: a light wash of the project color. The border stays neutral. */
 export function projectChoiceFill(painted: string | undefined): CSSProperties | undefined {
   if (!painted) return undefined;
   return {
-    borderColor: `color-mix(in oklab, ${painted} 42%, var(--border))`,
     background: `color-mix(in oklab, ${painted} 12%, var(--app-card))`,
     ["--project" as string]: painted,
   };
