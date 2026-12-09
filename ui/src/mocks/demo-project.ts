@@ -329,6 +329,20 @@ export function seedBrowserWorkspace(): boolean {
       ]);
     }
     if (triangleId) {
+      const noteId = store.createNote(triangleId, "Stamp proof notes");
+      store.updateNote(noteId, {
+        content:
+          "The stamp path paints on the CPU, then uploads. Keep the camera drive with the texture sample.",
+      });
+    }
+    if (engineId) {
+      const noteId = store.createNote(engineId, "Slice direction");
+      store.updateNote(noteId, {
+        content:
+          "The first slice is the quad. Direction notes stay with the decision list.",
+      });
+    }
+    if (triangleId) {
       useStore.setState({
         activeProjectId: triangleId,
         selectedTaskId: null,
