@@ -24,7 +24,7 @@ import {
 import { NODE_H, NODE_W } from "./graph-geometry";
 import { drawDotGrid, pickGridWells } from "./draw-dot-grid";
 import { drawEdges, drawMarquee } from "./draw-edges";
-import { drawNodes } from "./draw-nodes";
+import { cardFadeOpacity, drawNodes } from "./draw-nodes";
 import { drawRegions, type SceneRegionWithPath } from "./draw-regions";
 import {
   buildHitIndex,
@@ -278,7 +278,10 @@ export function createCanvasRenderer(
     if (sceneAlpha > 0) {
       drawRegions(g, scene.regions, theme, k);
       drawEdges(g, scene.edges, nodesById, pos, theme);
+      g.save();
+      g.globalAlpha = sceneAlpha * cardFadeOpacity(k);
       drawNodes(g, scene.nodes, pos, theme);
+      g.restore();
     }
     g.restore();
     drawMarquee(g, overlay.marquee ?? null, theme, k);

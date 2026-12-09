@@ -113,6 +113,92 @@ const HEAT_RED = [255, 59, 48] as const;
 const HEAT_BUCKETS = 8;
 const HEAT_MIN = 0.07;
 
+/** Session-only heat look. `1` on each field is the original yellow/red glow. */
+export type HeatLook = {
+  brightness: number;
+  saturation: number;
+  intensity: number;
+};
+
+export const DEFAULT_HEAT_LOOK: HeatLook = {
+  brightness: 1,
+  saturation: 1,
+  intensity: 1,
+};
+
+const HEAT_LOOK_MAX = 2;
+
+const heatLook: HeatLook = { ...DEFAULT_HEAT_LOOK };
+
+function clampHeat(n: number): number {
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(HEAT_LOOK_MAX, n));
+}
+
+export function getHeatLook(): HeatLook {
+  return { ...heatLook };
+}
+
+export function setHeatLook(next: Partial<HeatLook>): void {
+  if (next.brightness != null) heatLook.brightness = clampHeat(next.brightness);
+  if (next.saturation != null) heatLook.saturation = clampHeat(next.saturation);
+  if (next.intensity != null) heatLook.intensity = clampHeat(next.intensity);
+}
+
+export function resetHeatLook(): void {
+  heatLook.brightness = DEFAULT_HEAT_LOOK.brightness;
+  heatLook.saturation = DEFAULT_HEAT_LOOK.saturation;
+  heatLook.intensity = DEFAULT_HEAT_LOOK.intensity;
+}
+
+function tintHeatRgb(
+  rgb: readonly [number, number, number],
+  look: HeatLook,
+): [number, number, number] {
+  const gray = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  const sat = look.saturation;
+  let r = gray + (rgb[0] - gray) * sat;
+  let g = gray + (rgb[1] - gray) * sat;
+  let b = gray + (rgb[2] - gray) * sat;
+  const bri = look.brightness;
+  if (bri <= 1) {
+    r *= bri;
+    g *= bri;
+    b *= bri;
+  } else {
+    const t = Math.min(1, bri - 1);
+    r += (255 - r) * t;
+    g += (255 - g) * t;
+    b += (255 - b) * t;
+  }
+  return [
+    Math.max(0, Math.min(255, Math.round(r))),
+    Math.max(0, Math.min(255, Math.round(g))),
+    Math.max(0, Math.min(255, Math.round(b))),
+  ];
+}
+
+/** Heat fill for one bucket (1…HEAT_BUCKETS). Reads session look, not React state. */
+export function heatDotStyle(bucket: number): { color: string; alpha: number } {
+  const t = bucket / HEAT_BUCKETS;
+  const u = t < 0.5 ? 0 : (t - 0.5) / 0.5;
+  const raw: [number, number, number] = [
+    HEAT_YELLOW[0] + (HEAT_RED[0] - HEAT_YELLOW[0]) * u,
+    HEAT_YELLOW[1] + (HEAT_RED[1] - HEAT_YELLOW[1]) * u,
+    HEAT_YELLOW[2] + (HEAT_RED[2] - HEAT_YELLOW[2]) * u,
+  ];
+  const c = tintHeatRgb(raw, heatLook);
+  return {
+    color: `rgb(${c[0]}, ${c[1]}, ${c[2]})`,
+    alpha: 0.5 + 0.5 * t * heatLook.intensity,
+  };
+}
+
+/** Extra radius on hot dots; intensity 1 matches the original 0.9×heat boost. */
+export function heatDotRadius(baseR: number, heat: number): number {
+  return baseR * (1 + 0.9 * heat * heatLook.intensity);
+}
+
 /** 0-1 priority heat at a lattice point: strongest nearby well wins. */
 export function gridHeatAt(
   x: number,
@@ -130,14 +216,6 @@ export function gridHeatAt(
     if (h > heat) heat = h;
   }
   return heat;
-}
-
-function heatStyle(b: number): { color: string; alpha: number } {
-  // b in 1..HEAT_BUCKETS -> t in (0,1]
-  const t = b / HEAT_BUCKETS;
-  const u = t < 0.5 ? 0 : (t - 0.5) / 0.5;
-  const c = HEAT_YELLOW.map((v, i) => Math.round(v + (HEAT_RED[i]! - v) * u));
-  return { color: `rgb(${c[0]}, ${c[1]}, ${c[2]})`, alpha: 0.5 + 0.5 * t };
 }
 
 function fillLayer(
@@ -175,7 +253,7 @@ function fillLayer(
       }
       const b = Math.min(HEAT_BUCKETS, Math.max(1, Math.ceil(heat * HEAT_BUCKETS)));
       const path = (hot[b] ??= new Path2D());
-      const rr = r * (1 + 0.9 * heat);
+      const rr = heatDotRadius(r, heat);
       path.moveTo(p.x + rr, p.y);
       path.arc(p.x, p.y, rr, 0, Math.PI * 2);
     }
@@ -186,7 +264,7 @@ function fillLayer(
   for (let b = 1; b <= HEAT_BUCKETS; b++) {
     const path = hot[b];
     if (!path) continue;
-    const st = heatStyle(b);
+    const st = heatDotStyle(b);
     g.fillStyle = st.color;
     g.globalAlpha = layerAlpha * st.alpha;
     g.fill(path);

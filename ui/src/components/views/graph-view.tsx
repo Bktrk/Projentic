@@ -101,7 +101,7 @@ import {
   createCanvasRenderer,
   type CanvasGraphRenderer,
 } from "@/lib/graph-render/canvas-renderer";
-import { LABEL_MAX_WIDTH } from "@/lib/graph-render/draw-nodes";
+import { cardFadeOpacity, LABEL_MAX_WIDTH } from "@/lib/graph-render/draw-nodes";
 import {
   GRAPH_GRID_BASE,
   GRAPH_GRID_MIN,
@@ -1223,6 +1223,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const panEaseRafRef = useRef(0);
   const scaleRef = useRef(1);
   const cameraGRef = useRef<SVGGElement | null>(null);
+  const svgNodesRef = useRef<SVGGElement | null>(null);
   const graphGridRef = useRef<HTMLDivElement | null>(null);
   const zoomSliderRef = useRef<HTMLInputElement | null>(null);
   const cameraRafRef = useRef(0);
@@ -1272,6 +1273,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
       const g = cameraGRef.current;
       // Attribute transform stays correct on WebKitGTK; will-change is on the <g>.
       if (g) g.setAttribute("transform", `translate(${p.x} ${p.y}) scale(${sc})`);
+      const nodesG = svgNodesRef.current;
+      if (nodesG) nodesG.style.opacity = String(cardFadeOpacity(sc));
     } else {
       rendererRef.current?.setCamera({ x: p.x, y: p.y, k: sc });
     }
@@ -1280,6 +1283,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const sl = zoomSliderRef.current;
     if (sl) sl.value = String(sc);
   }, [useSvgRenderer]);
+  const onLookChange = useCallback(() => {
+    writeCameraDom();
+    rendererRef.current?.invalidate();
+  }, [writeCameraDom]);
   /** Zoom-about-point on the displayed pan and the pan ease target so they do not fight. */
   const applyZoomAboutToPan = useCallback(
     (origin: { x: number; y: number }, prev: number, next: number) => {
@@ -3641,7 +3648,11 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const hoverPendingIdRef = useRef<string | null>(null);
   const hoverTimerRef = useRef(0);
   const [hoverOn, setHoverOn] = useState(false);
-  const [hoverCard, setHoverCard] = useState<{ name: string; description: string } | null>(null);
+  const [hoverCard, setHoverCard] = useState<{
+    name: string;
+    description: string;
+    pull: number;
+  } | null>(null);
   const hoverFadeCss = useRef(
     typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -3704,10 +3715,14 @@ export function GraphView({ active = true }: { active?: boolean }) {
     );
     hoverNodeIdRef.current = id;
     hoverOnRef.current = true;
+    const pull = priorityPullRef.current.get(id) ?? 0;
     setHoverCard((prev) =>
-      prev && prev.name === name && prev.description === description
+      prev &&
+      prev.name === name &&
+      prev.description === description &&
+      prev.pull === pull
         ? prev
-        : { name, description },
+        : { name, description, pull },
     );
     setHoverOn(true);
   };
@@ -4816,6 +4831,11 @@ export function GraphView({ active = true }: { active?: boolean }) {
                   {hoverCard.description}
                 </div>
               ) : null}
+              {hoverCard.pull > 0 ? (
+                <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                  Pull {hoverCard.pull.toFixed(2)}
+                </div>
+              ) : null}
             </>
           ) : null}
         </div>
@@ -4830,6 +4850,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
             groupPhysicsRef={groupPhysicsRef}
             groupPullRef={groupPullRef}
             onWake={wakeSim}
+            onLookChange={onLookChange}
           />
         </FloatPresence>
         <FloatPresence open={isForce && showJostle}>
@@ -5162,7 +5183,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
                 );
               })}
             </g>
-            <g id="nodes">
+            <g
+              id="nodes"
+              ref={(el) => {
+                svgNodesRef.current = el;
+                if (el) el.style.opacity = String(cardFadeOpacity(scaleRef.current || 1));
+              }}
+            >
               {visibleNodes.map((n) => {
                 const isCenter = n.kind === "center";
                 const isSub = n.kind === "subgroup";

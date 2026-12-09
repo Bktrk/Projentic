@@ -4,6 +4,7 @@
  */
 import { createCanvasRenderer } from "./canvas-renderer";
 import { SCENE_HIDE_MS } from "../graph-ease";
+import { CARD_FADE_FAR_ZOOM, resetCardFadeMin } from "./draw-nodes";
 import type { SceneEdge, SceneNode, SceneRegion, Theme } from "./types";
 import type { ForceBody } from "../graph-forces";
 
@@ -98,6 +99,7 @@ function recordingCtx() {
     },
     set globalAlpha(v: number) {
       state.globalAlpha = v;
+      ops.push({ op: "globalAlpha", v });
     },
     get font() {
       return state.font;
@@ -634,6 +636,46 @@ function testRectFrameWrapsAndEases() {
   assertClose(prev, shrunk, "ends on the wrap");
 }
 
+function testCardFadeKeepsHits() {
+  resetCardFadeMin();
+  const { renderer, clock, ctx } = mountedRenderer();
+  renderer.setTheme(theme);
+  renderer.setScene({
+    nodes: [node("a"), node("b")],
+    edges: [edge("a", "b")],
+    regions: [],
+  });
+  renderer.setPositions(
+    new Map([
+      ["a", body("a", 40, 40)],
+      ["b", body("b", 200, 40)],
+    ]),
+  );
+  renderer.setCamera({ x: 0, y: 0, k: CARD_FADE_FAR_ZOOM });
+  clock.flush(16);
+  const hit = renderer.hitTest(40, 40);
+  assertEqual(hit?.kind, "node", "faded cards stay hittable");
+  assertEqual(hit?.id, "a", "hit id");
+  assert(
+    ctx.ops.some((o) => o.op === "fillText" && o.text === "a"),
+    "cards still paint when faded",
+  );
+  assert(
+    ctx.ops.some((o) => o.op === "createLinearGradient"),
+    "edges stay at full scene alpha",
+  );
+  const nodeLabel = ctx.ops.findIndex((o) => o.op === "fillText" && o.text === "a");
+  const fadeAlpha = ctx.ops
+    .slice(0, nodeLabel)
+    .reverse()
+    .find((o) => o.op === "globalAlpha");
+  assert(fadeAlpha, "nodes get an alpha");
+  assert(
+    typeof fadeAlpha!.v === "number" && (fadeAlpha!.v as number) < 0.5,
+    "zoomed-out cards are see-through",
+  );
+}
+
 const tests: [string, () => void][] = [
   ["hide-all-Systems fades cards and boxes, leaves the dot grid", testHideSystemsFadesSceneLeavesGrid],
   ["rect frames grow immediately and ease shrink", testRectFrameWrapsAndEases],
@@ -645,6 +687,7 @@ const tests: [string, () => void][] = [
   ["dispose cancels pending rAF", testDisposeCancelsRaf],
   ["hit index rebuilds lazily on hitTest", testHitIndexLazyOnHitTest],
   ["setters after a paint schedule another frame", testSettersAfterPaintScheduleAgain],
+  ["card fade on zoom-out keeps hit-testing", testCardFadeKeepsHits],
 ];
 
 let failed = 0;

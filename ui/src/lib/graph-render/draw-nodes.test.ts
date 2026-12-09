@@ -3,7 +3,15 @@
  * Same runner as graph-physics.test.ts (node + jiti).
  */
 import { NODE_H, NODE_W } from "./graph-geometry";
-import { drawNodes } from "./draw-nodes";
+import {
+  CARD_FADE_FAR_ZOOM,
+  CARD_FADE_FULL_ZOOM,
+  cardFadeOpacity,
+  DEFAULT_CARD_FADE_MIN,
+  drawNodes,
+  resetCardFadeMin,
+  setCardFadeMin,
+} from "./draw-nodes";
 import type { SceneNode, Theme } from "./types";
 
 function fail(msg: string): never {
@@ -564,6 +572,29 @@ function testSaveRestoreBalanced() {
   );
 }
 
+function testCardFadeEasesWithZoom() {
+  resetCardFadeMin();
+  assertClose(cardFadeOpacity(CARD_FADE_FULL_ZOOM), 1, "full at normal zoom");
+  assertClose(cardFadeOpacity(2), 1, "full when zoomed in");
+  assertClose(
+    cardFadeOpacity(CARD_FADE_FAR_ZOOM),
+    DEFAULT_CARD_FADE_MIN,
+    "min at farthest zoom",
+  );
+  const mid = (CARD_FADE_FAR_ZOOM + CARD_FADE_FULL_ZOOM) / 2;
+  const midOp = cardFadeOpacity(mid);
+  assert(midOp > DEFAULT_CARD_FADE_MIN + 0.05, "mid zoom is above the floor");
+  assert(midOp < 0.95, "mid zoom is below full");
+  const a = cardFadeOpacity(0.4);
+  const b = cardFadeOpacity(0.41);
+  assert(b > a, "opacity rises smoothly as zoom increases");
+  setCardFadeMin(0);
+  assertClose(cardFadeOpacity(CARD_FADE_FAR_ZOOM), 0, "slider can go to 0");
+  setCardFadeMin(1);
+  assertClose(cardFadeOpacity(CARD_FADE_FAR_ZOOM), 1, "slider 1 keeps cards solid");
+  resetCardFadeMin();
+}
+
 const tests: [string, () => void][] = [
   ["skips nodes with depthOp <= 0", testSkipsNonPositiveDepth],
   ["skips nodes missing from pos", testSkipsMissingPosition],
@@ -583,6 +614,7 @@ const tests: [string, () => void][] = [
   ["outside-link ring falls back to badgeFill", testOutsideLinkRingFallsBackToBadgeFill],
   ["no outside ring when outsideLinks is 0", testNoOutsideRingWhenCountZero],
   ["save/restore is balanced", testSaveRestoreBalanced],
+  ["card fade eases with zoom", testCardFadeEasesWithZoom],
 ];
 
 let failed = 0;

@@ -8,7 +8,11 @@ import {
   GRAPH_GRID_MIN,
   graphGridLodAlpha,
   graphGridWorldPitch,
+  heatDotRadius,
+  heatDotStyle,
   pickGridWells,
+  resetHeatLook,
+  setHeatLook,
   warpGridPoint,
   type GridWell,
 } from "./draw-dot-grid";
@@ -24,6 +28,10 @@ function assert(cond: unknown, msg: string): asserts cond {
 
 function assertClose(a: number, b: number, msg: string, eps = 1e-9) {
   if (!(Math.abs(a - b) <= eps)) fail(`${msg}: ${a} vs ${b}`);
+}
+
+function assertEqual<T>(a: T, b: T, msg: string) {
+  if (a !== b) fail(`${msg}: ${String(a)} vs ${String(b)}`);
 }
 
 function testPitchLod() {
@@ -83,11 +91,51 @@ function testPickCapsWells() {
   assert(low.length === 0, "near-zero mass is skipped");
 }
 
+function testHeatLookDefaultsMatchOriginal() {
+  resetHeatLook();
+  const yellow = heatDotStyle(1);
+  const red = heatDotStyle(8);
+  assertEqual(yellow.color, "rgb(255, 196, 0)", "low heat is yellow");
+  assertClose(yellow.alpha, 0.5 + 0.5 * (1 / 8), "low heat alpha");
+  assertEqual(red.color, "rgb(255, 59, 48)", "high heat is red");
+  assertClose(red.alpha, 1, "high heat alpha is 1");
+  assertClose(heatDotRadius(1, 1), 1.9, "full heat radius boost");
+}
+
+function testHeatLookSaturationAndBrightness() {
+  resetHeatLook();
+  setHeatLook({ saturation: 0, brightness: 1, intensity: 1 });
+  const gray = heatDotStyle(8);
+  assert(
+    /^rgb\((\d+), \1, \1\)$/.test(gray.color),
+    `sat 0 is gray, got ${gray.color}`,
+  );
+  setHeatLook({ saturation: 1, brightness: 0, intensity: 1 });
+  assertEqual(heatDotStyle(8).color, "rgb(0, 0, 0)", "brightness 0 is black");
+  resetHeatLook();
+}
+
+function testHeatLookIntensityScalesAlphaAndRadius() {
+  resetHeatLook();
+  setHeatLook({ intensity: 0 });
+  const flat = heatDotStyle(8);
+  assertClose(flat.alpha, 0.5, "intensity 0 leaves the 0.5 base alpha");
+  assertClose(heatDotRadius(1, 1), 1, "intensity 0 leaves base radius");
+  setHeatLook({ intensity: 2 });
+  const hot = heatDotStyle(8);
+  assertClose(hot.alpha, 1.5, "intensity 2 doubles the alpha boost");
+  assertClose(heatDotRadius(1, 1), 2.8, "intensity 2 doubles the radius boost");
+  resetHeatLook();
+}
+
 const tests: [string, () => void][] = [
   ["grid pitch LOD matches the CSS paper", testPitchLod],
   ["higher-priority well pulls farther", testStrongerWellPullsMore],
   ["warped neighbors never cross", testNeighborsDoNotCross],
   ["only the strongest wells are kept", testPickCapsWells],
+  ["default heat look matches original yellow/red", testHeatLookDefaultsMatchOriginal],
+  ["saturation and brightness tint heat color", testHeatLookSaturationAndBrightness],
+  ["intensity scales heat alpha and radius", testHeatLookIntensityScalesAlphaAndRadius],
 ];
 
 let failed = 0;
