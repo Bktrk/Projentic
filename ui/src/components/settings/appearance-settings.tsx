@@ -1,20 +1,9 @@
-import { useStore } from "@/lib/store";
-import type { ThemeMode } from "@/lib/types";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { ThemeSwitch } from "@/components/ui/theme-switch";
 import { ColorSettings } from "@/components/settings/color-settings";
 
 /** Theme — stored on app settings (not the outline). Colors live in ColorSettings. */
 export function AppearanceSettings() {
-  const theme = useStore((s) => s.settings.theme);
-  const setTheme = useStore((s) => s.setTheme);
-
   return (
     <>
       <section className="space-y-3">
@@ -27,18 +16,7 @@ export function AppearanceSettings() {
               Ink or paper
             </p>
           </div>
-          <Select
-            value={theme}
-            onValueChange={(v) => setTheme(v as ThemeMode)}
-          >
-            <SelectTrigger className="w-32">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="dark">Ink</SelectItem>
-              <SelectItem value="light">Paper</SelectItem>
-            </SelectContent>
-          </Select>
+          <ThemeSwitch className="w-[13.5rem] shrink-0" />
         </div>
       </div>
       </section>

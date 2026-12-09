@@ -10,6 +10,7 @@ import { BotsDock } from "@/components/views/agent-bots-dock";
 import { ResizableRails } from "@/components/ui/resizable-rails";
 import { applyThemeColors } from "@/lib/color";
 import { applyThemeColorOverrides, studioFromTheme } from "@/mocks/theme-colors";
+import { getVivid, useVivid } from "@/lib/vivid";
 import { registerLocalServiceWorker, readTextFile } from "@/lib/local-files";
 import { UncompleteWarningDialog } from "@/components/uncomplete-warning-dialog";
 import { OutsideChangeDialog } from "@/components/outside-change-dialog";
@@ -140,6 +141,7 @@ export function App() {
     () => typeof window !== "undefined" && window.location.pathname.startsWith("/stories"),
   );
   const pageTone = theme === "light" ? "paper" : "ink";
+  const vivid = useVivid();
   useEditOutlineHotkey();
   useSaveHotkey();
   useUndoHotkey();
@@ -186,6 +188,7 @@ export function App() {
       root.dataset.accent = "slate";
       root.dataset.chrome = "sheet";
       root.dataset.studio = pageTone;
+      root.dataset.vivid = getVivid() ? "on" : "off";
       root.style.backgroundColor = "";
       root.style.setProperty("--side-panel-rail", `${sidePanelWidth}rem`);
       root.style.removeProperty("--app-glass");
@@ -219,7 +222,7 @@ export function App() {
       apply();
     }
     themePainted.current = true;
-  }, [theme, sidePanelWidth, pageTone]);
+  }, [theme, sidePanelWidth, pageTone, vivid]);
 
   useEffect(() => {
     void registerLocalServiceWorker();

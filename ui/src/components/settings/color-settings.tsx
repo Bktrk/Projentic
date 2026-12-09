@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useStore } from "@/lib/store";
 import { applyThemeColors } from "@/lib/color";
+import { useVivid } from "@/lib/vivid";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -38,6 +39,7 @@ function pickerValue(hex: string): string {
 export function ColorSettings() {
   const theme = useStore((s) => s.settings.theme);
   const studio = studioFromTheme(theme);
+  const vivid = useVivid();
   const [colors, setColors] = useState<ThemeColorMap>(() => getThemeColors(studio));
   const [drafts, setDrafts] = useState<ThemeColorMap>(() => getThemeColors(studio));
 
@@ -46,7 +48,7 @@ export function ColorSettings() {
     setColors(next);
     setDrafts(next);
     applyThemeColorOverrides(studio);
-  }, [studio]);
+  }, [studio, vivid]);
 
   const hasEdits = useMemo(
     () => themeHasColorEdits(studio) || THEME_COLOR_SWATCHES.some(

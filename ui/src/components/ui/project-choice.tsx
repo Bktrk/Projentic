@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { useStore } from "@/lib/store";
 import { displayColor } from "@/lib/color";
+import { getVivid, useVivid } from "@/lib/vivid";
 import { ColorDot } from "@/components/ui/color-dot";
 import { cn } from "@/lib/utils";
 
@@ -11,6 +12,7 @@ export const PROJECT_CHOICE_EASE =
 /** Theme-adjusted project color, readable as text on Ink and Paper. */
 export function useProjectPaint(color: string | undefined): string | undefined {
   const theme = useStore((s) => s.settings.theme);
+  useVivid();
   if (!color) return undefined;
   return displayColor(color, theme === "light" ? "light" : "dark");
 }
@@ -30,8 +32,11 @@ export const projectChoiceClass = cn(
 /** Closed control: a light wash of the project color. The border stays neutral. */
 export function projectChoiceFill(painted: string | undefined): CSSProperties | undefined {
   if (!painted) return undefined;
+  const mix = getVivid()
+    ? `color-mix(in oklab, ${painted} 16%, #0B0B0C)`
+    : `color-mix(in oklab, ${painted} 12%, var(--app-card))`;
   return {
-    background: `color-mix(in oklab, ${painted} 12%, var(--app-card))`,
+    background: mix,
     ["--project" as string]: painted,
   };
 }

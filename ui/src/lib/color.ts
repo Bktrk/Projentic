@@ -1,4 +1,5 @@
 import { clearColorCache } from "./graph-render/colors";
+import { getVivid } from "./vivid";
 
 /** Parse #rgb / #rrggbb → [r,g,b] 0–255 */
 export function parseHex(hex: string): [number, number, number] | null {
@@ -66,6 +67,7 @@ export function desaturateHex(hex: string, factor: number): string {
  * White-balance for painting stored hex on app surfaces.
  * Keeps stored values as stored; only returns a display hex.
  * Light: clamp L 36–42, drop S ~18%. Dark: clamp L 55–65.
+ * Vivid dark: keep saturation high so system colors read against near-black.
  */
 export function displayColor(
   hex: string,
@@ -78,6 +80,11 @@ export function displayColor(
     const l = Math.max(36, Math.min(42, hsl.l));
     return hslToHex(hsl.h, s, l);
   }
+  if (getVivid()) {
+    const s = Math.min(90, Math.max(hsl.s, 64));
+    const l = Math.max(52, Math.min(62, hsl.l));
+    return hslToHex(hsl.h, s, l);
+  }
   const l = Math.max(55, Math.min(65, hsl.l));
   return hslToHex(hsl.h, hsl.s, l);
 }
@@ -88,6 +95,12 @@ export function colorChipStyle(
   theme: "dark" | "light",
 ): { background: string; color: string } {
   const display = displayColor(hex, theme);
+  if (theme === "dark" && getVivid()) {
+    return {
+      background: `color-mix(in oklab, ${display} 16%, #0B0B0C)`,
+      color: display,
+    };
+  }
   return {
     background: `color-mix(in oklab, ${display} 18%, var(--app-card))`,
     color: display,
@@ -189,19 +202,32 @@ export function applyThemeColors(opts: {
   const studio = studioAttr === "paper" || studioAttr === "ink" ? studioAttr : null;
   const customIsHex = !!(opts.customAccent && parseHex(opts.customAccent));
   const sandDefault = studio != null && opts.accent === "slate" && !customIsHex;
+  const vividInk = studio === "ink" && getVivid();
   const accent = sandDefault
-    ? "#C9A77A"
+    ? vividInk
+      ? "#6E8BFF"
+      : "#C9A77A"
     : resolveAccentHex(opts.theme, opts.accent, opts.customAccent);
   const pigment = tintPigment(
-    sandDefault ? "#C9A77A" : resolveTintSourceHex(opts.accent, opts.customAccent),
+    sandDefault
+      ? vividInk
+        ? "#6E8BFF"
+        : "#C9A77A"
+      : resolveTintSourceHex(opts.accent, opts.customAccent),
     studio === "paper" ? "light" : studio === "ink" ? "dark" : opts.theme,
   );
 
-  root.style.setProperty("--app-accent", accent);
-  root.style.setProperty(
-    "--app-accent-fg",
-    sandDefault ? "#1B2320" : accentForeground(accent),
-  );
+  if (sandDefault && vividInk) {
+    // Leave accent to the stylesheet so Vivid tokens can ease; custom Colors still win.
+    root.style.removeProperty("--app-accent");
+    root.style.removeProperty("--app-accent-fg");
+  } else {
+    root.style.setProperty("--app-accent", accent);
+    root.style.setProperty(
+      "--app-accent-fg",
+      sandDefault ? "#1B2320" : accentForeground(accent),
+    );
+  }
 
   const surfaceKeys = [
     "--app-bg",

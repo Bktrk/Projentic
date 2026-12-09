@@ -9,6 +9,7 @@ import {
   projectChoiceStyle,
 } from "@/components/ui/project-choice";
 import { displayColor } from "@/lib/color";
+import { useVivid } from "@/lib/vivid";
 import {
   useLayerGroups,
   useLayerNotes,
@@ -176,6 +177,7 @@ export function NotesView({ search = "" }: { search?: string }) {
   const projects = useStore((s) => s.projects);
   const layerFolders = useStore((s) => s.layerFolders ?? []);
   const theme = useStore((s) => s.settings.theme);
+  useVivid();
   const selectTask = useStore((s) => s.selectTask);
   const setView = useStore((s) => s.setView);
   const attachCompletionImage = useStore((s) => s.attachCompletionImage);

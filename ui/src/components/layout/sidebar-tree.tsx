@@ -5,6 +5,7 @@ import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { sidebarNavRowClass } from "@/components/layout/app-sidebar";
 import { colorChipStyle, displayColor } from "@/lib/color";
 import { useStore } from "@/lib/store";
+import { useVivid } from "@/lib/vivid";
 import { cn } from "@/lib/utils";
 import { parseStoredExpanded, toggleExpanded } from "@/lib/sidebar-tree";
 
@@ -163,6 +164,7 @@ function TreeRow({
   onToggle: () => void;
 }) {
   const theme = useStore((s) => s.settings.theme);
+  useVivid();
   const tint = color && active ? colorChipStyle(color, theme) : undefined;
   const painted = color ? displayColor(color, theme === "light" ? "light" : "dark") : undefined;
   return (

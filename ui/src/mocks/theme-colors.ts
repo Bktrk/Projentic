@@ -4,6 +4,7 @@
  */
 import { accentForeground, parseHex } from "@/lib/color";
 import { clearColorCache } from "@/lib/graph-render/colors";
+import { getVivid } from "@/lib/vivid";
 
 export type ThemeStudio = "ink" | "paper";
 
@@ -54,6 +55,21 @@ export const THEME_COLOR_DEFAULTS: Record<ThemeStudio, ThemeColorMap> = {
   },
 };
 
+/** Ink defaults while Vivid dark is on. Custom Colors still win over these. */
+export const VIVID_INK_DEFAULTS: ThemeColorMap = {
+  background: "#0B0B0C",
+  panels: "#111113",
+  cards: "#161618",
+  text: "#EDEDEF",
+  muted: "#8A8A90",
+  accent: "#6E8BFF",
+};
+
+export function themeColorDefaults(studio: ThemeStudio): ThemeColorMap {
+  if (studio === "ink" && getVivid()) return VIVID_INK_DEFAULTS;
+  return THEME_COLOR_DEFAULTS[studio];
+}
+
 const CSS_VARS: Record<ThemeColorKey, readonly string[]> = {
   background: ["--app-bg", "--studio-bg"],
   panels: ["--app-elevated", "--studio-panel"],
@@ -93,7 +109,7 @@ function sameHex(a: string, b: string): boolean {
 }
 
 export function getThemeColors(studio: ThemeStudio): ThemeColorMap {
-  return { ...THEME_COLOR_DEFAULTS[studio], ...session[studio] };
+  return { ...themeColorDefaults(studio), ...session[studio] };
 }
 
 export function themeColorIsDefault(
@@ -101,7 +117,7 @@ export function themeColorIsDefault(
   key: ThemeColorKey,
   hex: string,
 ): boolean {
-  return sameHex(hex, THEME_COLOR_DEFAULTS[studio][key]);
+  return sameHex(hex, themeColorDefaults(studio)[key]);
 }
 
 export function themeHasColorEdits(studio: ThemeStudio): boolean {
@@ -148,7 +164,7 @@ export function setThemeColor(
 ): string | null {
   const hex = normalizeThemeHex(raw);
   if (!hex) return null;
-  if (sameHex(hex, THEME_COLOR_DEFAULTS[studio][key])) {
+  if (sameHex(hex, themeColorDefaults(studio)[key])) {
     delete session[studio][key];
   } else {
     session[studio][key] = hex;

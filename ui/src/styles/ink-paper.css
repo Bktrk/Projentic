@@ -149,6 +149,48 @@ html[data-studio="ink"][data-theme],
   color-scheme: dark;
 }
 
+/* Vivid dark — near-black, neutral, saturated signals. Ink only. */
+html[data-studio="ink"][data-vivid="on"][data-theme],
+html[data-studio="ink"][data-vivid="on"] {
+  --studio-bg: #0B0B0C;
+  --studio-panel: #111113;
+  --studio-card: #161618;
+  --studio-elevated: #111113;
+  --studio-input: #0B0B0C;
+  --studio-rule: #232326;
+  --studio-text: #EDEDEF;
+  --studio-muted: #8A8A90;
+  --studio-faint: #6E6E74;
+  --studio-accent: #6E8BFF;
+  --studio-accent-ink: #0B0B0C;
+  --studio-accent-text: #6E8BFF;
+  --studio-signal: #F2C230;
+  --studio-frame: #232326;
+  --studio-danger: #F0463C;
+  --studio-pending: #F2C230;
+  --studio-review: #8FA3FF;
+  --studio-progress: #3DCC8A;
+  --studio-done: #A8A8B0;
+  --studio-cancelled: #6E6E74;
+
+  --app-bg: #0B0B0C;
+  --app-elevated: #111113;
+  --app-card: #161618;
+  --app-subtle: #1A1A1D;
+  --app-fg: #EDEDEF;
+  --app-muted: #8A8A90;
+  --app-faint: #6E6E74;
+  --app-border: #232326;
+  --app-border-strong: #2E2E32;
+  --app-accent: #6E8BFF;
+  --app-accent-fg: #0B0B0C;
+  --app-success: #3DCC8A;
+  --app-warning: #F2C230;
+  --app-danger: #F0463C;
+  --app-canceled: #1A1A1D;
+  color-scheme: dark;
+}
+
 html[data-studio="paper"][data-theme],
 [data-studio="paper"] {
   --studio-bg: #E9E7E2;

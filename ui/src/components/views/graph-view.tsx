@@ -6,6 +6,7 @@ import { useLayerTasks, useLayerGroups, useOnLayerProjects } from "@/lib/selecto
 import type { Task, TaskGroup } from "@/lib/types";
 import { groupColor, projectColor } from "@/lib/types";
 import { displayColor } from "@/lib/color";
+import { useVivid } from "@/lib/vivid";
 import { groupShadeById } from "@/lib/sidebar-tree";
 import {
   graphFadedIds,
@@ -696,6 +697,8 @@ const RENDERER_STORAGE_KEY = "projentic.renderer";
 const PIN_UNLOCK_TITLE = "Unlock — let forces move this node";
 const GLASS_CARD_FILL =
   "color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent)";
+const VIVID_CARD = "var(--app-card, #161618)";
+const VIVID_TINT_BASE = "#0B0B0C";
 
 /** Paper cards stay opaque. Mixing with transparent black turns cream into gray. */
 const PAPER_CARD = "#F4F2ED";
@@ -704,8 +707,10 @@ const PAPER_RULE = "#D2CFC6";
 const PAPER_INK = "#1F2420";
 const PAPER_EDGE = "#8A6840";
 
-function graphCardFill(paper: boolean): string {
-  return paper ? PAPER_CARD : GLASS_CARD_FILL;
+function graphCardFill(paper: boolean, vivid = false): string {
+  if (paper) return PAPER_CARD;
+  if (vivid) return VIVID_CARD;
+  return GLASS_CARD_FILL;
 }
 
 /** Soft wash of a group's sidebar shade on the nodes the group focus leaves lit. */
@@ -714,13 +719,36 @@ function groupFocusCardFill(
   paper: boolean,
   faded: boolean,
   cardFill: string,
+  vivid = false,
 ): string {
+  if (vivid && !paper) {
+    const mix = faded ? "14%" : "16%";
+    return `color-mix(in oklab, ${shade} ${mix}, ${VIVID_TINT_BASE})`;
+  }
   const mix = paper ? (faded ? "10%" : "16%") : faded ? "14%" : "24%";
   return `color-mix(in oklab, ${shade} ${mix}, ${cardFill})`;
 }
 
-function graphRegionFill(paper: boolean): string {
-  return paper ? PAPER_REGION : GLASS_CARD_FILL;
+function projectCardTintFill(
+  tint: string,
+  faded: boolean,
+  paper: boolean,
+  vivid: boolean,
+  cardFill: string,
+): string {
+  if (paper) return cardFill;
+  if (vivid) {
+    const mix = faded ? "14%" : "16%";
+    return `color-mix(in oklab, ${tint} ${mix}, ${VIVID_TINT_BASE})`;
+  }
+  const mix = faded ? "12%" : "22%";
+  return `color-mix(in oklab, ${tint} ${mix}, ${cardFill})`;
+}
+
+function graphRegionFill(paper: boolean, vivid = false): string {
+  if (paper) return PAPER_REGION;
+  if (vivid) return "color-mix(in oklab, var(--app-card, #161618) 72%, transparent)";
+  return GLASS_CARD_FILL;
 }
 
 function readUseSvgRenderer(): boolean {
@@ -762,6 +790,8 @@ type SceneBuildInput = {
   taskProjectMap: Map<string, string>;
   /** Light studio sheet. Fills stay opaque so they don't gray out. */
   paper: boolean;
+  /** Ink + Vivid dark: near-black cards, saturated tints over black. */
+  vivid: boolean;
   /** Project box the camera is focused on. Null shows every box. */
   focusProjectId: string | null;
   /** Task group whose nodes stay lit. Null shows every group (subject to project focus). */
@@ -805,16 +835,27 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
     const veil = input.nodeOpacityOf(n.id, pid);
     const inGroupFocus =
       !input.focusGroupId || input.groupSubtree?.has(gid) === true;
-    const cardFill = graphCardFill(input.paper);
-    const tintMix = input.paper ? (faded ? "8%" : "12%") : faded ? "12%" : "22%";
+    const cardFill = graphCardFill(input.paper, input.vivid);
     const shadeOn =
       !!input.focusGroupId &&
       !!input.focusGroupShade &&
       input.groupSubtree?.has(gid) === true;
     const fillCss = shadeOn
-      ? groupFocusCardFill(input.focusGroupShade!, input.paper, faded, cardFill)
+      ? groupFocusCardFill(
+          input.focusGroupShade!,
+          input.paper,
+          faded,
+          cardFill,
+          input.vivid,
+        )
       : !input.paper && n.projectTint
-        ? `color-mix(in oklab, ${n.projectTint} ${tintMix}, ${cardFill})`
+        ? projectCardTintFill(
+            n.projectTint,
+            faded,
+            input.paper,
+            input.vivid,
+            cardFill,
+          )
         : cardFill;
     const strokeCss = input.paper
       ? nodeSel || input.findId === n.id
@@ -1003,7 +1044,7 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
         tint: tint ?? null,
         name: project?.name ?? "System",
         shape: input.groupPhysics ? "blob" : "rect",
-        fill: resolveColor(graphRegionFill(input.paper)),
+        fill: resolveColor(graphRegionFill(input.paper, input.vivid)),
         stroke: resolveColor(input.paper ? PAPER_RULE : strokeCss),
         strokeWidth: input.paper ? 1 : 1.5,
         opacity: input.paper ? 1 : 0.85,
@@ -3061,6 +3102,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
   edgeCountRef.current = visibleEdges.length;
 
   const appearanceTheme = useStore((s) => s.settings.theme);
+  const vivid = useVivid();
+  const inkVivid = vivid && appearanceTheme !== "light";
   const [themeEpoch, setThemeEpoch] = useState(0);
   const groupShades = useMemo(
     () => groupShadeById(allProjects, groups, layerFolders),
@@ -3085,7 +3128,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const mo = new MutationObserver(bump);
     mo.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["style", "data-theme", "data-accent", "data-chrome", "data-studio"],
+      attributeFilter: ["style", "data-theme", "data-accent", "data-chrome", "data-studio", "data-vivid"],
     });
     const unsubscribe = subscribeSettledThemeColors(bump);
     return () => {
@@ -3127,6 +3170,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
       tintByProjectId,
       taskProjectMap,
       paper: appearanceTheme === "light",
+      vivid: inkVivid,
       focusProjectId: focusedProjectId,
       focusGroupId: focusedGroupId,
       focusGroupShade: focusedGroupPaint,
@@ -3156,6 +3200,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     taskProjectMap,
     themeEpoch,
     appearanceTheme,
+    vivid,
     focusedProjectId,
     focusedGroupId,
     focusedGroupPaint,
@@ -4853,7 +4898,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
               projectRegions.map((r) => {
                 const project = layerProjects.find((p) => p.id === r.projectId);
                 const tint = tintByProjectId.get(r.projectId);
-                const fill = graphRegionFill(appearanceTheme === "light");
+                const fill = graphRegionFill(appearanceTheme === "light", inkVivid);
                 const stroke =
                   appearanceTheme === "light"
                     ? PAPER_RULE
@@ -5133,11 +5178,18 @@ export function GraphView({ active = true }: { active?: boolean }) {
                               focusedGroupPaint!,
                               appearanceTheme === "light",
                               faded,
-                              graphCardFill(appearanceTheme === "light"),
+                              graphCardFill(appearanceTheme === "light", inkVivid),
+                              inkVivid,
                             )
                           : appearanceTheme === "light" || !n.projectTint
-                            ? graphCardFill(appearanceTheme === "light")
-                            : `color-mix(in oklab, ${n.projectTint} ${faded ? "12%" : "22%"}, ${GLASS_CARD_FILL})`
+                            ? graphCardFill(appearanceTheme === "light", inkVivid)
+                            : projectCardTintFill(
+                                n.projectTint,
+                                faded,
+                                false,
+                                inkVivid,
+                                graphCardFill(false, inkVivid),
+                              )
                       }
                       style={{
                         transition: "fill 300ms cubic-bezier(0.22,0.61,0.36,1)",

@@ -3,6 +3,7 @@ import { ArrowUpRight, BookOpen, CalendarRange, Download, Settings } from "lucid
 import { useStore } from "@/lib/store";
 import { applyThemeColors } from "@/lib/color";
 import { applyThemeColorOverrides, studioFromTheme } from "@/mocks/theme-colors";
+import { getVivid, useVivid } from "@/lib/vivid";
 import { useStoreHydration } from "@/lib/use-store-hydration";
 import type { StoriesView } from "@/lib/types";
 import {
@@ -190,6 +191,7 @@ export function StoriesShell() {
   const storyId = useStore((s) => s.activeStoryId);
   const storyName = stories.find((st) => st.id === storyId)?.name ?? null;
   const theme = useStore((s) => s.settings.theme);
+  const vivid = useVivid();
   const sidePanelWidth = useStore(
     (s) => s.settings.sidePanelWidth ?? SIDE_PANEL_RAIL_BASE_REM,
   );
@@ -204,6 +206,7 @@ export function StoriesShell() {
     const root = document.documentElement;
     root.dataset.theme = theme;
     root.dataset.studio = theme === "light" ? "paper" : "ink";
+    root.dataset.vivid = getVivid() ? "on" : "off";
     root.classList.toggle("dark", theme === "dark");
     root.dataset.accent = "slate";
     root.dataset.chrome = "sheet";
@@ -222,7 +225,7 @@ export function StoriesShell() {
       applyThemeColorOverrides(studioFromTheme(theme));
     });
     return () => cancelAnimationFrame(id);
-  }, [theme, sidePanelWidth]);
+  }, [theme, sidePanelWidth, vivid]);
 
   if (!hydrated) {
     return (

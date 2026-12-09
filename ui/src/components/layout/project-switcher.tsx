@@ -24,6 +24,7 @@ import {
   projectChoiceStyle,
 } from "@/components/ui/project-choice";
 import { displayColor } from "@/lib/color";
+import { useVivid } from "@/lib/vivid";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { HslColorControl } from "@/components/ui/hsl-color-control";
 import {
@@ -234,6 +235,7 @@ export function ProjectSwitcher() {
   const projects = useStore((s) => s.projects);
   const layerFolders = useStore((s) => s.layerFolders ?? []);
   const theme = useStore((s) => s.settings.theme);
+  useVivid();
   const activeId = useStore((s) => s.activeProjectId);
   const setActive = useStore((s) => s.setActiveProject);
   const setProjectLayerOn = useStore((s) => s.setProjectLayerOn);
