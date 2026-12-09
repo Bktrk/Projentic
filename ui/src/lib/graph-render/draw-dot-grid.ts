@@ -2,8 +2,7 @@
  * Camera-locked graph-paper dots. Same pitch / LOD as the CSS `.graph-dot-grid`,
  * with a gentle world-space sag toward high-priority step wells.
  *
- * Warp is a sum of Gaussians, then clamped so a dot cannot travel more than
- * ~0.42 of the current pitch — neighbors never cross or clump.
+ * Warp is a sum of wide Gaussian pulls, capped so neighbors never cross.
  */
 import type { ForceBody } from "../graph-forces";
 import { NODE_H, NODE_W } from "./graph-geometry";
@@ -16,7 +15,7 @@ export const GRAPH_GRID_MIN = 12;
 /** Strongest wells kept per paint. */
 export const GRAPH_GRID_MAX_WELLS = 24;
 /** Max sag in world px at zoom 1 / pitch 24. */
-export const GRAPH_GRID_MAX_DISP = 12;
+export const GRAPH_GRID_MAX_DISP = 34;
 /** Screen-space dot radius matching the CSS radial-gradient (0.7–1.1px). */
 const DOT_R_PX = 0.85;
 
@@ -76,10 +75,7 @@ export function warpGridPoint(
   pitch: number,
 ): { x: number; y: number } {
   if (!wells.length) return { x, y };
-  const cap = Math.min(
-    GRAPH_GRID_MAX_DISP * (pitch / GRAPH_GRID_BASE),
-    pitch * 0.42,
-  );
+  const cap = GRAPH_GRID_MAX_DISP * (pitch / GRAPH_GRID_BASE);
   let px = 0;
   let py = 0;
   for (let i = 0; i < wells.length; i++) {
@@ -88,12 +84,15 @@ export function warpGridPoint(
     const dy = w.y - y;
     const r2 = dx * dx + dy * dy;
     if (r2 < 1e-8) continue;
-    const sigma = pitch * (1.15 + 2.4 * w.mass);
-    const falloff = Math.exp(-r2 / (2 * sigma * sigma));
-    const pull = cap * w.mass * falloff;
+    // sqrt lifts mid-priority wells so the sag reads clearly.
+    const m = Math.sqrt(w.mass);
+    const sigma = pitch * (2.4 + 4.2 * m);
+    // Gaussian radial pull stays order-preserving while amp < ~1.6 sigma.
+    const amp = Math.min(cap * m, sigma * 0.85);
+    const pull = amp * Math.exp(-r2 / (2 * sigma * sigma));
     const r = Math.sqrt(r2);
-    px += (dx / r) * pull;
-    py += (dy / r) * pull;
+    px += (dx / r) * Math.min(pull, r * 0.6);
+    py += (dy / r) * Math.min(pull, r * 0.6);
   }
   const plen = Math.hypot(px, py);
   if (plen > cap) {
