@@ -699,7 +699,7 @@ const GLASS_CARD_FILL =
 
 /** Paper cards stay opaque. Mixing with transparent black turns cream into gray. */
 const PAPER_CARD = "#F4F2ED";
-const PAPER_REGION = "#E7E1D4";
+const PAPER_REGION = "rgba(231, 225, 212, 0.28)";
 const PAPER_RULE = "#D2CFC6";
 const PAPER_INK = "#1F2420";
 const PAPER_EDGE = "#8A6840";
