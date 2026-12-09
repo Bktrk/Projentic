@@ -130,7 +130,7 @@ function paintFrame(
   k: number,
 ): boolean {
   ctx.save();
-  ctx.globalAlpha = r.opacity * (r.groupOpacity ?? 1);
+  ctx.globalAlpha *= r.opacity * (r.groupOpacity ?? 1);
   ctx.fillStyle = r.fill;
   ctx.strokeStyle = r.stroke;
   // Stroke width is in screen px: same 1.5px line at any zoom.
@@ -197,7 +197,7 @@ export function drawRegions(
 
     ctx.save();
     if (framed && typeof ctx.clip === "function" && traceFrame(ctx, r)) ctx.clip();
-    ctx.globalAlpha = veil;
+    ctx.globalAlpha *= veil;
     ctx.fillStyle = r.dotFill;
     ctx.beginPath();
     ctx.arc(r.minX + 14 * s, r.minY + 16 * s, 4 * s, 0, Math.PI * 2);

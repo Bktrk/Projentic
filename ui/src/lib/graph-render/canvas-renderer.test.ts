@@ -3,6 +3,7 @@
  * Fake rAF + fake 2D context — no browser, no real canvas.
  */
 import { createCanvasRenderer } from "./canvas-renderer";
+import { SCENE_HIDE_MS } from "../graph-ease";
 import type { SceneEdge, SceneNode, SceneRegion, Theme } from "./types";
 import type { ForceBody } from "../graph-forces";
 
@@ -495,6 +496,68 @@ function testSettersAfterPaintScheduleAgain() {
   );
 }
 
+function testHideSystemsFadesSceneLeavesGrid() {
+  const { renderer, clock, ctx } = mountedRenderer();
+  renderer.setTheme(theme);
+  renderer.setScene({
+    nodes: [node("a"), node("b")],
+    edges: [edge("a", "b")],
+    regions: [region("p")],
+  });
+  renderer.setPositions(
+    new Map([
+      ["a", body("a", 40, 40)],
+      ["b", body("b", 200, 40)],
+    ]),
+  );
+  clock.flush(16);
+  const hit = renderer.hitTest(40, 40);
+  assertEqual(hit?.kind, "node", "visible node is hittable");
+  assertEqual(hit?.id, "a", "hit id");
+
+  renderer.setSceneHidden(true);
+  assertEqual(renderer.hitTest(40, 40), null, "hidden nodes are not hittable");
+  assertEqual(renderer.nodesInRect(0, 0, 400, 200).length, 0, "marquee skips hidden");
+
+  ctx.ops.length = 0;
+  clock.flush(32);
+  assert(
+    ctx.ops.some((o) => o.op === "fillText" && o.text === "a"),
+    "first fade frame does not snap cards away",
+  );
+  assert(
+    ctx.ops.some((o) => o.op === "fillText" && o.text === "Project"),
+    "first fade frame still draws System labels",
+  );
+  assert(clock.pending.size === 1, "fade keeps painting");
+
+  ctx.ops.length = 0;
+  clock.flush(32 + SCENE_HIDE_MS);
+  assert(
+    !ctx.ops.some((o) => o.op === "fillText" && o.text === "a"),
+    "cards gone after the fade",
+  );
+  assert(
+    !ctx.ops.some((o) => o.op === "fillText" && o.text === "Project"),
+    "System boxes and labels gone after the fade",
+  );
+  assert(
+    ctx.ops.some((o) => o.op === "fill"),
+    "dot grid still paints",
+  );
+  assertEqual(clock.pending.size, 0, "fade settles and paint goes idle");
+
+  renderer.setSceneHidden(false);
+  assertEqual(renderer.hitTest(40, 40)?.id, "a", "shown nodes are hittable again");
+  clock.flush(32 + SCENE_HIDE_MS + 16);
+  ctx.ops.length = 0;
+  clock.flush(32 + SCENE_HIDE_MS + 80);
+  assert(
+    ctx.ops.some((o) => o.op === "fillText" && o.text === "a"),
+    "cards fade back in",
+  );
+}
+
 function frameRect(ctx: ReturnType<typeof recordingCtx>) {
   const rr = ctx.ops.find((o) => o.op === "roundRect");
   assert(rr, "rect frame painted");
@@ -559,6 +622,7 @@ function testRectFrameWrapsAndEases() {
 }
 
 const tests: [string, () => void][] = [
+  ["hide-all-Systems fades cards and boxes, leaves the dot grid", testHideSystemsFadesSceneLeavesGrid],
   ["rect frames wrap members and ease without jumps", testRectFrameWrapsAndEases],
   ["setters only mark dirty (no sync paint)", testSettersDoNotPaintSync],
   ["invalidate coalesces to one rAF", testInvalidateCoalesces],

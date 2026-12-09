@@ -6,7 +6,15 @@
  * at most one animation frame. The canvas stays transparent.
  */
 import { blobFromMembers, GROUP_BLOB_PAD } from "../graph-group-physics";
-import { graphEaseDt } from "../graph-ease";
+import {
+  graphEaseDt,
+  SCENE_HIDE_MS,
+  SCENE_HIDE_BEZIER_X1,
+  SCENE_HIDE_BEZIER_X2,
+  SCENE_HIDE_BEZIER_Y1,
+  SCENE_HIDE_BEZIER_Y2,
+  unitBezierY,
+} from "../graph-ease";
 import {
   createEasedFrame,
   easeFrame,
@@ -47,6 +55,11 @@ export type CanvasGraphRenderer = GraphRenderer & {
   nodesInRect(minX: number, minY: number, maxX: number, maxY: number): string[];
   /** Per-node 0–1 priority masses for the paper sag. Not React state. */
   setGridMass(mass: Map<string, number>): void;
+  /**
+   * Fade Step cards, edges, and System boxes, leaving the dot grid.
+   * Eased inside the paint loop — not React state per frame.
+   */
+  setSceneHidden(hidden: boolean): void;
 };
 
 const DEFAULT_THEME: Theme = {
@@ -114,6 +127,14 @@ export function createCanvasRenderer(
   const frames = new Map<string, EasedFrame>();
   /** rAF time of the last paint that was still easing a frame; 0 when idle. */
   let frameEaseLast = 0;
+  /** Hide-all-Systems target. Hits skip while this is true. */
+  let sceneHide = false;
+  /** Current scene alpha 0–1 (1 = cards/edges/boxes visible). Eased per paint. */
+  let sceneAlpha = 1;
+  let sceneFadeFrom = 1;
+  let sceneFadeTo = 1;
+  let sceneFadeStart = -1;
+  let sceneFading = false;
 
   function markDirty(): void {
     dirty = true;
@@ -200,6 +221,28 @@ export function createCanvasRenderer(
     return moving;
   }
 
+  /** Ease sceneAlpha toward hide/show. True while the fade still needs paints. */
+  function easeSceneAlpha(now: number): boolean {
+    if (!sceneFading) return false;
+    if (sceneFadeStart < 0) sceneFadeStart = now;
+    const t = Math.min(1, Math.max(0, (now - sceneFadeStart) / SCENE_HIDE_MS));
+    const k = unitBezierY(
+      SCENE_HIDE_BEZIER_X1,
+      SCENE_HIDE_BEZIER_Y1,
+      SCENE_HIDE_BEZIER_X2,
+      SCENE_HIDE_BEZIER_Y2,
+      t,
+    );
+    sceneAlpha = sceneFadeFrom + (sceneFadeTo - sceneFadeFrom) * k;
+    if (t >= 1) {
+      sceneAlpha = sceneFadeTo;
+      sceneFading = false;
+      sceneFadeStart = -1;
+      return false;
+    }
+    return true;
+  }
+
   function paint(now?: number): void {
     raf = 0;
     if (!dirty) return;
@@ -217,9 +260,9 @@ export function createCanvasRenderer(
     g.setTransform(ratio * k, 0, 0, ratio * k, ratio * px, ratio * py);
 
     applyBlobPaths();
-    const framesMoving = applyRectFrames(
-      typeof now === "number" && now > 0 ? now : Date.now(),
-    );
+    const tNow = typeof now === "number" && now > 0 ? now : Date.now();
+    const framesMoving = applyRectFrames(tNow);
+    const fading = easeSceneAlpha(tNow);
 
     const pos: Map<string, Pt> = positions;
     drawDotGrid(
@@ -230,11 +273,16 @@ export function createCanvasRenderer(
       pickGridWells(positions, gridMass, undefined, nodesById),
       theme,
     );
-    drawRegions(g, scene.regions, theme, k);
-    drawEdges(g, scene.edges, nodesById, pos, theme);
-    drawNodes(g, scene.nodes, pos, theme);
+    g.save();
+    g.globalAlpha = sceneAlpha;
+    if (sceneAlpha > 0) {
+      drawRegions(g, scene.regions, theme, k);
+      drawEdges(g, scene.edges, nodesById, pos, theme);
+      drawNodes(g, scene.nodes, pos, theme);
+    }
+    g.restore();
     drawMarquee(g, overlay.marquee ?? null, theme, k);
-    if (framesMoving) markDirty();
+    if (framesMoving || fading) markDirty();
   }
 
   function invalidate(): void {
@@ -293,8 +341,18 @@ export function createCanvasRenderer(
       gridMass = mass;
       markDirty();
     },
+    setSceneHidden(hidden: boolean): void {
+      if (sceneHide === hidden) return;
+      sceneHide = hidden;
+      sceneFadeFrom = sceneAlpha;
+      sceneFadeTo = hidden ? 0 : 1;
+      sceneFadeStart = -1;
+      sceneFading = true;
+      markDirty();
+    },
     invalidate,
     hitTest(wx: number, wy: number): Hit {
+      if (sceneHide) return null;
       return hitIndexTest(ensureHitIndex(), wx, wy);
     },
     nodesInRect(
@@ -303,6 +361,7 @@ export function createCanvasRenderer(
       maxX: number,
       maxY: number,
     ): string[] {
+      if (sceneHide) return [];
       return hitNodesInRect(ensureHitIndex(), minX, minY, maxX, maxY);
     },
     dispose(): void {
@@ -317,6 +376,12 @@ export function createCanvasRenderer(
       hitIndex = null;
       frames.clear();
       frameEaseLast = 0;
+      sceneHide = false;
+      sceneAlpha = 1;
+      sceneFadeFrom = 1;
+      sceneFadeTo = 1;
+      sceneFadeStart = -1;
+      sceneFading = false;
       nodesById = new Map();
       positions = new Map();
       scene = emptyScene();

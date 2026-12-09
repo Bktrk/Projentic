@@ -25,6 +25,7 @@ import {
   FORCE_DRAG_TICKS,
   FORCE_SLEEP_ENERGY,
   FORCE_SLEEP_FRAMES,
+  buildPriorityPull,
   createForceScratch,
   normalizeForceParams,
   normalizeJostleParams,
@@ -62,6 +63,11 @@ import { groupChildren, groupPath, groupSubtreeIds } from "@/lib/group-tree";
 import { wheelHeldAfter, wheelMode } from "@/lib/graph-wheel";
 import { pointerStartsMarquee } from "@/lib/graph-pointer";
 import {
+  SCENE_HIDE_BEZIER_X1,
+  SCENE_HIDE_BEZIER_X2,
+  SCENE_HIDE_BEZIER_Y1,
+  SCENE_HIDE_BEZIER_Y2,
+  SCENE_HIDE_MS,
   easeToward,
   graphEaseDt,
   panZoomAboutPoint,
@@ -135,6 +141,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Dices,
+  Eye,
+  EyeOff,
   RefreshCw,
   SlidersHorizontal,
   Minus,
@@ -186,6 +194,7 @@ function clipHoverText(text: string, max: number): string {
   return `${chars.slice(0, Math.max(0, max - 1)).join("").trimEnd()}…`;
 }
 const FOCUS_FADE_CSS = `opacity ${FOCUS_FADE_MS}ms cubic-bezier(0.33, 1, 0.68, 1)`;
+const HIDE_SYSTEMS_CSS = `opacity ${SCENE_HIDE_MS}ms cubic-bezier(${SCENE_HIDE_BEZIER_X1}, ${SCENE_HIDE_BEZIER_Y1}, ${SCENE_HIDE_BEZIER_X2}, ${SCENE_HIDE_BEZIER_Y2})`;
 
 function easeOutCubic(t: number) {
   const u = 1 - t;
@@ -1542,6 +1551,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
     [],
   );
   const [findQ, setFindQ] = useState("");
+  const [hideAllSystems, setHideAllSystems] = useState(false);
+  const hideAllSystemsRef = useRef(hideAllSystems);
+  hideAllSystemsRef.current = hideAllSystems;
   const [findOpen, setFindOpen] = useState(false);
   const [findHi, setFindHi] = useState(0);
   const [findId, setFindId] = useState<string | null>(null);
@@ -1927,6 +1939,12 @@ export function GraphView({ active = true }: { active?: boolean }) {
   }, [sceneTasks]);
   const gridMassRef = useRef(gridMass);
   gridMassRef.current = gridMass;
+  const priorityPull = useMemo(
+    () => buildPriorityPull(gridMass, forceEdgesAll),
+    [gridMass, forceEdgesAll],
+  );
+  const priorityPullRef = useRef(priorityPull);
+  priorityPullRef.current = priorityPull;
 
   const relatedNeedsGroups = useMemo(() => {
     if (!selectedTask) return [] as { groupId: string; names: string[] }[];
@@ -2113,6 +2131,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
         NODE_H / 2,
         GROUP_BLOB_PAD,
         projectRegionsRef.current,
+        priorityPullRef.current,
       );
     } else if (!(wrapFrames && reused)) {
       // A reseed over live wrap-frame bodies skips the instant quiet ticks so
@@ -2130,6 +2149,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
         edgeSigRef.current,
         projectRegionsRef.current,
         taskProjectMapRef.current,
+        priorityPullRef.current,
       );
       if (wrapFrames) {
         for (let i = 0; i < 200; i++) {
@@ -2161,7 +2181,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     wakeForceScratch(scratchRef.current);
     simRunningRef.current = true;
     setSimRunning(true);
-  }, [graphGrow, isForce, edgeSig, groupPhysics]);
+  }, [graphGrow, isForce, edgeSig, groupPhysics, priorityPull]);
 
   const depthOfForPaint = () =>
     depthActiveRef.current
@@ -2377,6 +2397,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
             NODE_H / 2,
             GROUP_BLOB_PAD,
             projectRegionsRef.current,
+            priorityPullRef.current,
           );
         } else {
           energy = stepForcesByPads(
@@ -2391,6 +2412,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
             edgeSigRef.current,
             projectRegionsRef.current,
             taskProjectMapRef.current,
+            priorityPullRef.current,
           );
           // Order: force tick per pad → project separation → (paint) frame ease.
           const shift = layeredAllModeRef.current
@@ -3221,6 +3243,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     r.resize(size.w, size.h, window.devicePixelRatio || 1);
     r.setTheme(resolveTheme());
     r.setGridMass(gridMassRef.current);
+    r.setSceneHidden(hideAllSystemsRef.current);
     r.setCamera({ x: panRef.current.x, y: panRef.current.y, k: scaleRef.current });
     return () => {
       r.dispose();
@@ -3250,6 +3273,11 @@ export function GraphView({ active = true }: { active?: boolean }) {
       positionsForPaint(packApiRef.current.paintPositions(), nodesRef.current),
     );
   }, [useSvgRenderer, canvasScene, gridMass]);
+
+  useLayoutEffect(() => {
+    if (useSvgRenderer) return;
+    rendererRef.current?.setSceneHidden(hideAllSystems);
+  }, [useSvgRenderer, hideAllSystems]);
 
   // Force paint caches live DOM handles. Hide/unhide remounts SVG nodes, so
   // rebuild whenever the visible set changes (not only full scene nodeIdSig).
@@ -4696,6 +4724,19 @@ export function GraphView({ active = true }: { active?: boolean }) {
               </div>
             )}
           </div>
+          <IconButton
+            size="icon-xs"
+            type="button"
+            className="h-7 w-7"
+            variant={hideAllSystems ? "secondary" : "ghost"}
+            aria-pressed={hideAllSystems}
+            aria-label={hideAllSystems ? "Show all Systems" : "Hide all Systems"}
+            title={hideAllSystems ? "Show all Systems" : "Hide all Systems"}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => setHideAllSystems((v) => !v)}
+          >
+            {hideAllSystems ? <EyeOff /> : <Eye />}
+          </IconButton>
           <span
             className={cn(
               "text-[10px] tabular-nums",
@@ -4895,6 +4936,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
             </marker>
           </defs>
           <g ref={cameraGRef} style={{ willChange: "transform" }}>
+            <g
+              style={{
+                opacity: hideAllSystems ? 0 : 1,
+                transition: HIDE_SYSTEMS_CSS,
+                pointerEvents: hideAllSystems ? "none" : undefined,
+              }}
+            >
             {layeredAllMode &&
               projectRegions.map((r) => {
                 const project = layerProjects.find((p) => p.id === r.projectId);
@@ -5279,6 +5327,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
                   </g>
                 );
               })}
+            </g>
             </g>
             {marqueeBox && marqueeBox.w + marqueeBox.h > 0 && (
               <rect

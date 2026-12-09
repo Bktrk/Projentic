@@ -9,6 +9,9 @@ import {
 } from "./graph-group-physics";
 import {
   DEFAULT_FORCE_PARAMS,
+  PRIORITY_PULL_CUTOFF,
+  PRIORITY_PULL_DECAY,
+  buildPriorityPull,
   createForceScratch,
   padCacheVersion,
   stepForcesByPads,
@@ -457,7 +460,48 @@ function testAsleepPadsSkipUntilWoken() {
   assert(seed.length > 0, "first tick built a pad cache");
 }
 
+function testPriorityPullDecayMaxAndCutoff() {
+  const chain: ForceEdge[] = [
+    { from: "a", to: "b" },
+    { from: "b", to: "c" },
+    { from: "c", to: "d" },
+    { from: "d", to: "e" },
+    { from: "e", to: "f" },
+    { from: "f", to: "g" },
+  ];
+  const p = buildPriorityPull(new Map([["a", 1]]), chain);
+  assertClose(p.get("a")!, 1, "seed stays 1");
+  assertClose(p.get("b")!, PRIORITY_PULL_DECAY, "1 hop");
+  assertClose(p.get("c")!, PRIORITY_PULL_DECAY ** 2, "2 hops");
+  assertClose(p.get("d")!, PRIORITY_PULL_DECAY ** 3, "3 hops");
+  const hop4 = PRIORITY_PULL_DECAY ** 4;
+  assert(hop4 >= PRIORITY_PULL_CUTOFF, "4 hops still at/above cutoff");
+  assertClose(p.get("e")!, hop4, "4 hops kept");
+  const hop5 = PRIORITY_PULL_DECAY ** 5;
+  assert(hop5 < PRIORITY_PULL_CUTOFF, "5 hops below cutoff");
+  assert((p.get("f") ?? 0) === 0, "fades to 0 past cutoff");
+  assert((p.get("g") ?? 0) === 0, "further hops stay 0");
+
+  const twoPaths = buildPriorityPull(
+    new Map([
+      ["hi", 1],
+      ["lo", 0.2],
+    ]),
+    [
+      { from: "hi", to: "mid" },
+      { from: "lo", to: "mid" },
+    ],
+  );
+  assertClose(
+    twoPaths.get("mid")!,
+    PRIORITY_PULL_DECAY,
+    "max over paths takes the stronger source",
+  );
+  assert(twoPaths.get("mid")! > 0.2 * PRIORITY_PULL_DECAY, "weaker path is ignored");
+}
+
 const tests: [string, () => void][] = [
+  ["priority pull decays per hop, max over paths, fades to 0", testPriorityPullDecayMaxAndCutoff],
   ["asleep pads skip until wakeForceScratch", testAsleepPadsSkipUntilWoken],
   ["alloc-free circle radius equals 4-corner result", testCircleRadiusMatchesFourCorners],
   ["per-pad cache matches uncached positions", testPadCacheMatchesUncached],

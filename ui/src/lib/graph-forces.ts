@@ -164,6 +164,67 @@ export function restLength(kind: ForceEdgeKind | undefined, base: number): numbe
   return base;
 }
 
+/** Decay of priority pull per hop. */
+export const PRIORITY_PULL_DECAY = 0.5;
+/** Stop propagating once the next hop would fall below this. */
+export const PRIORITY_PULL_CUTOFF = 0.05;
+/** Rest-length shrink: `rest * (1 - REST * w)`. */
+export const PRIORITY_PULL_REST = 0.35;
+/** Stiffness gain: `link * (1 + STIFF * w)`. */
+export const PRIORITY_PULL_STIFF = 1.2;
+
+/**
+ * Per-node pull field: seed is normalized priority 0–1, then max over
+ * undirected paths with `DECAY` per hop, stopping below `CUTOFF`.
+ */
+export function buildPriorityPull(
+  seed: ReadonlyMap<string, number>,
+  edges: readonly { from: string; to: string }[],
+  decay = PRIORITY_PULL_DECAY,
+  cutoff = PRIORITY_PULL_CUTOFF,
+): Map<string, number> {
+  const pull = new Map<string, number>();
+  for (const [id, raw] of seed) {
+    const v = raw > 1 ? 1 : raw < 0 ? 0 : raw;
+    if (v > 0) pull.set(id, v);
+  }
+  const adj = new Map<string, string[]>();
+  const add = (a: string, b: string) => {
+    if (!a || !b || a === b) return;
+    let list = adj.get(a);
+    if (!list) {
+      list = [];
+      adj.set(a, list);
+    }
+    list.push(b);
+  };
+  for (let i = 0; i < edges.length; i++) {
+    const e = edges[i];
+    add(e.from, e.to);
+    add(e.to, e.from);
+  }
+  const q: string[] = [];
+  for (const id of pull.keys()) q.push(id);
+  let qi = 0;
+  while (qi < q.length) {
+    const id = q[qi++];
+    const v = pull.get(id) ?? 0;
+    const next = v * decay;
+    if (next < cutoff) continue;
+    const nbs = adj.get(id);
+    if (!nbs) continue;
+    for (let i = 0; i < nbs.length; i++) {
+      const nb = nbs[i];
+      const cur = pull.get(nb) ?? 0;
+      if (next > cur) {
+        pull.set(nb, next);
+        q.push(nb);
+      }
+    }
+  }
+  return pull;
+}
+
 type PadSlice = {
   key: string;
   bodies: Map<string, ForceBody>;
@@ -202,6 +263,10 @@ export type ForceScratch = {
   fy: Float64Array;
   degree: Uint16Array;
   pin: Uint8Array;
+  /** Per-index priority pull (0–1). Copied from the memoized map when it changes. */
+  prio: Float64Array;
+  /** Identity of the last `nodePull` map copied into `prio`. */
+  pullSrc: ReadonlyMap<string, number> | null;
   maxDeg: number;
   idKey: string;
   edgeKey: string;
@@ -237,6 +302,8 @@ export function createForceScratch(): ForceScratch {
     fy: new Float64Array(cap),
     degree: new Uint16Array(cap),
     pin: new Uint8Array(cap),
+    prio: new Float64Array(cap),
+    pullSrc: null,
     maxDeg: 1,
     idKey: "",
     edgeKey: "",
@@ -280,6 +347,7 @@ function growScratch(s: ForceScratch, n: number) {
   s.fy = new Float64Array(cap);
   s.degree = new Uint16Array(cap);
   s.pin = new Uint8Array(cap);
+  s.prio = new Float64Array(cap);
   s.cap = cap;
   s.idKey = "";
   s.edgeKey = "";
@@ -291,6 +359,7 @@ function syncScratch(
   edges: ForceEdge[],
   pinned: Set<string>,
   edgeKey: string,
+  nodePull?: ReadonlyMap<string, number> | null,
 ) {
   const n = bodies.size;
   growScratch(s, n);
@@ -311,7 +380,9 @@ function syncScratch(
     s.idKey = "";
     s.edgeKey = "";
   }
+  let rebuilt = false;
   if (s.idKey === "" || s.edgeKey !== edgeKey) {
+    rebuilt = true;
     s.idKey = "1";
     s.edgeKey = edgeKey;
     const index = s.index;
@@ -333,6 +404,16 @@ function syncScratch(
     }
     s.maxDeg = maxDeg;
   }
+  const src = nodePull ?? null;
+  if (rebuilt || s.pullSrc !== src) {
+    s.pullSrc = src;
+    const prio = s.prio;
+    if (!src || src.size === 0) {
+      prio.fill(0, 0, n);
+    } else {
+      for (let i = 0; i < n; i++) prio[i] = src.get(list[i].id) ?? 0;
+    }
+  }
   const pin = s.pin;
   const fx = s.fx;
   const fy = s.fy;
@@ -340,6 +421,73 @@ function syncScratch(
     pin[i] = pinned.has(list[i].id) ? 1 : 0;
     fx[i] = 0;
     fy[i] = 0;
+  }
+}
+
+/** Edge springs: priority pull shrinks rest and raises stiffness; hub spacing stays for low-w. */
+function applyEdgeSprings(
+  edges: ForceEdge[],
+  index: Map<string, number>,
+  list: ForceBody[],
+  pin: Uint8Array,
+  degree: Uint16Array,
+  maxDeg: number,
+  prio: Float64Array,
+  rest: number,
+  link: number,
+  grow: ForceGrowDir,
+  bias: number,
+  fx: Float64Array,
+  fy: Float64Array,
+): void {
+  for (const e of edges) {
+    const i = index.get(e.from);
+    const j = index.get(e.to);
+    if (i == null || j == null || i === j) continue;
+    if (pin[i] && pin[j]) continue;
+    const a = list[i];
+    const b = list[j];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const d = Math.max(Math.hypot(dx, dy), MIN_D);
+    const hi = Math.max(degree[i], degree[j]) / maxDeg;
+    let w = prio[i];
+    if (prio[j] > w) w = prio[j];
+    if (w < 0) w = 0;
+    else if (w > 1) w = 1;
+    const edgeRest =
+      restLength(e.kind, rest) *
+      (1 + 0.3 * hi * (1 - w)) *
+      (1 - PRIORITY_PULL_REST * w);
+    const stiff = link * (1 + PRIORITY_PULL_STIFF * w);
+    const pull = ((d - edgeRest) * stiff) / d;
+    const spring = Math.max(-4, Math.min(4, pull));
+    if (!pin[i]) {
+      fx[i] += dx * spring;
+      fy[i] += dy * spring;
+    }
+    if (!pin[j]) {
+      fx[j] -= dx * spring;
+      fy[j] -= dy * spring;
+    }
+    if (e.kind !== "mayUtilize" && grow !== "free" && bias > 0) {
+      const span = edgeRest * 0.85;
+      const cap = 2.8;
+      const apply = (axis: "x" | "y", target: number) => {
+        const want = Math.max(-cap, Math.min(cap, (target - b[axis]) * bias));
+        if (axis === "x") {
+          if (!pin[j]) fx[j] += want;
+          if (!pin[i]) fx[i] -= want;
+        } else {
+          if (!pin[j]) fy[j] += want;
+          if (!pin[i]) fy[i] -= want;
+        }
+      };
+      if (grow === "right") apply("x", a.x + span);
+      else if (grow === "left") apply("x", a.x - span);
+      else if (grow === "down") apply("y", a.y + span);
+      else if (grow === "up") apply("y", a.y - span);
+    }
   }
 }
 
@@ -354,10 +502,11 @@ export function stepForces(
   grow: ForceGrowDir = "right",
   scratch?: ForceScratch | null,
   edgeKey = "",
+  nodePull?: ReadonlyMap<string, number> | null,
 ): number {
   const { repulse, link, rest, collide, gravity, bias } = resolveForceParams(params);
   const s = scratch ?? createForceScratch();
-  syncScratch(s, bodies, edges, pinned, edgeKey);
+  syncScratch(s, bodies, edges, pinned, edgeKey, nodePull);
   const list = s.list;
   const n = list.length;
   if (n === 0) return 0;
@@ -398,47 +547,21 @@ export function stepForces(
     COLLIDE_PUSH,
   );
 
-  for (const e of edges) {
-    const i = index.get(e.from);
-    const j = index.get(e.to);
-    if (i == null || j == null || i === j) continue;
-    if (pin[i] && pin[j]) continue;
-    const a = list[i];
-    const b = list[j];
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const d = Math.max(Math.hypot(dx, dy), MIN_D);
-    const hi = Math.max(degree[i], degree[j]) / maxDeg;
-    const edgeRest = restLength(e.kind, rest) * (1 + 0.3 * hi);
-    const pull = ((d - edgeRest) * link) / d;
-    const spring = Math.max(-4, Math.min(4, pull));
-    if (!pin[i]) {
-      fx[i] += dx * spring;
-      fy[i] += dy * spring;
-    }
-    if (!pin[j]) {
-      fx[j] -= dx * spring;
-      fy[j] -= dy * spring;
-    }
-    if (e.kind !== "mayUtilize" && grow !== "free" && bias > 0) {
-      const span = edgeRest * 0.85;
-      const cap = 2.8;
-      const apply = (axis: "x" | "y", target: number) => {
-        const want = Math.max(-cap, Math.min(cap, (target - b[axis]) * bias));
-        if (axis === "x") {
-          if (!pin[j]) fx[j] += want;
-          if (!pin[i]) fx[i] -= want;
-        } else {
-          if (!pin[j]) fy[j] += want;
-          if (!pin[i]) fy[i] -= want;
-        }
-      };
-      if (grow === "right") apply("x", a.x + span);
-      else if (grow === "left") apply("x", a.x - span);
-      else if (grow === "down") apply("y", a.y + span);
-      else if (grow === "up") apply("y", a.y - span);
-    }
-  }
+  applyEdgeSprings(
+    edges,
+    index,
+    list,
+    pin,
+    degree,
+    maxDeg,
+    s.prio,
+    rest,
+    link,
+    grow,
+    bias,
+    fx,
+    fy,
+  );
 
   let maxV = 0;
   for (let i = 0; i < n; i++) {
@@ -517,10 +640,22 @@ export function runQuietTicks(
   grow: ForceGrowDir = "right",
   scratch?: ForceScratch | null,
   edgeKey = "",
+  nodePull?: ReadonlyMap<string, number> | null,
 ): number {
   let energy = 0;
   for (let i = 0; i < ticks; i++) {
-    energy = stepForces(bodies, edges, pinned, cx, cy, params, grow, scratch, edgeKey);
+    energy = stepForces(
+      bodies,
+      edges,
+      pinned,
+      cx,
+      cy,
+      params,
+      grow,
+      scratch,
+      edgeKey,
+      nodePull,
+    );
     if (energy < FORCE_SLEEP_ENERGY) break;
   }
   return energy;
@@ -954,13 +1089,14 @@ export function stepGroupPhysics(
   hh = 24,
   pad = GROUP_BLOB_PAD,
   regions?: readonly ForcePad[] | null,
+  nodePull?: ReadonlyMap<string, number> | null,
 ): number {
   const { repulse, link, rest, collide, gravity, bias } = resolveForceParams(params);
   const s = scratch ?? createForceScratch();
   if (regions?.length && projectOf) {
     syncPadCache(s, bodies, edges, regions, projectOf, cx, cy, edgeKey);
   }
-  syncScratch(s, bodies, edges, pinned, edgeKey);
+  syncScratch(s, bodies, edges, pinned, edgeKey, nodePull);
   const list = s.list;
   const n = list.length;
   if (n === 0) return 0;
@@ -1048,47 +1184,21 @@ export function stepGroupPhysics(
     }
   }
 
-  for (const e of edges) {
-    const i = index.get(e.from);
-    const j = index.get(e.to);
-    if (i == null || j == null || i === j) continue;
-    if (pin[i] && pin[j]) continue;
-    const a = list[i];
-    const b = list[j];
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const d = Math.max(Math.hypot(dx, dy), MIN_D);
-    const hi = Math.max(degree[i], degree[j]) / maxDeg;
-    const edgeRest = restLength(e.kind, rest) * (1 + 0.3 * hi);
-    const pull = ((d - edgeRest) * link) / d;
-    const spring = Math.max(-4, Math.min(4, pull));
-    if (!pin[i]) {
-      fx[i] += dx * spring;
-      fy[i] += dy * spring;
-    }
-    if (!pin[j]) {
-      fx[j] -= dx * spring;
-      fy[j] -= dy * spring;
-    }
-    if (e.kind !== "mayUtilize" && grow !== "free" && bias > 0) {
-      const span = edgeRest * 0.85;
-      const cap = 2.8;
-      const apply = (axis: "x" | "y", target: number) => {
-        const want = Math.max(-cap, Math.min(cap, (target - b[axis]) * bias));
-        if (axis === "x") {
-          if (!pin[j]) fx[j] += want;
-          if (!pin[i]) fx[i] -= want;
-        } else {
-          if (!pin[j]) fy[j] += want;
-          if (!pin[i]) fy[i] -= want;
-        }
-      };
-      if (grow === "right") apply("x", a.x + span);
-      else if (grow === "left") apply("x", a.x - span);
-      else if (grow === "down") apply("y", a.y + span);
-      else if (grow === "up") apply("y", a.y - span);
-    }
-  }
+  applyEdgeSprings(
+    edges,
+    index,
+    list,
+    pin,
+    degree,
+    maxDeg,
+    s.prio,
+    rest,
+    link,
+    grow,
+    bias,
+    fx,
+    fy,
+  );
 
   let maxV = 0;
   for (let i = 0; i < n; i++) {
@@ -1169,6 +1279,7 @@ export function runQuietTicksGrouped(
   hh = 24,
   pad = GROUP_BLOB_PAD,
   regions?: readonly ForcePad[] | null,
+  nodePull?: ReadonlyMap<string, number> | null,
 ): number {
   let energy = 0;
   for (let i = 0; i < ticks; i++) {
@@ -1188,6 +1299,7 @@ export function runQuietTicksGrouped(
       hh,
       pad,
       regions,
+      nodePull,
     );
     if (energy < FORCE_SLEEP_ENERGY) break;
   }
@@ -1220,6 +1332,7 @@ export function stepForcesByPads(
   edgeKey = "",
   regions?: readonly ForcePad[] | null,
   projectOf?: Map<string, string> | null,
+  nodePull?: ReadonlyMap<string, number> | null,
 ): number {
   const s = scratch ?? createForceScratch();
   const cache = syncPadCache(
@@ -1247,6 +1360,7 @@ export function stepForcesByPads(
       grow,
       padScratch(s, sl.key),
       edgeKey,
+      nodePull,
     );
     sl.energy = e;
     sl.awake = e >= FORCE_SLEEP_ENERGY || held;
@@ -1268,6 +1382,7 @@ export function runQuietTicksByPads(
   edgeKey = "",
   regions?: readonly ForcePad[] | null,
   projectOf?: Map<string, string> | null,
+  nodePull?: ReadonlyMap<string, number> | null,
 ): number {
   const s = scratch ?? createForceScratch();
   const cache = syncPadCache(
@@ -1294,6 +1409,7 @@ export function runQuietTicksByPads(
       grow,
       padScratch(s, sl.key),
       edgeKey,
+      nodePull,
     );
     sl.energy = e;
     sl.awake = e >= FORCE_SLEEP_ENERGY;

@@ -119,7 +119,7 @@ export function drawEdges(
     const lineEndY = end.y - uy * cut;
 
     ctx.save();
-    ctx.globalAlpha = edge.opacity * veil;
+    ctx.globalAlpha *= edge.opacity * veil;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     ctx.lineWidth = edge.width;

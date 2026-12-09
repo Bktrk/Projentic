@@ -244,6 +244,11 @@ export interface GraphRenderer {
   setOverlay(overlay: GraphOverlay): void;
   /** Swap resolved theme colors (after `resolveTheme()`). */
   setTheme(theme: Theme): void;
+  /**
+   * Fade Step cards, edges, and System boxes, leaving the dot grid.
+   * Optional: canvas eases this inside its paint loop.
+   */
+  setSceneHidden?(hidden: boolean): void;
   /** Mark dirty; draw on the next animation frame if needed. */
   invalidate(): void;
   /** World-space hit test. Pin beats node; skip `clickable === false`. */
