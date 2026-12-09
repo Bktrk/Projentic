@@ -97,6 +97,8 @@ import {
   FOCUS_FIT_PAD,
   drawnNodePos,
   processHopBounds,
+  idsDrawnCenter,
+  depthCardOffset,
   type FocusFitMeta,
   type FocusFitPt,
 } from "@/lib/graph-focus-fit";
@@ -1178,6 +1180,14 @@ export function GraphView({ active = true }: { active?: boolean }) {
     camTo: { x: number; y: number; k: number };
     veil: { id: string; from: number; to: number }[];
     nodeVeil: { id: string; from: number; to: number }[];
+    /** Process hop: drawn nodes the camera keeps centered while they settle. */
+    followIds: string[] | null;
+    /** Painted-card offset for each follow id (depth layers). */
+    followOffsets: { x: number; y: number }[] | null;
+    /** Fade and zoom finished; only the follow is still running. */
+    settled: boolean;
+    /** Follow frames in a row where the camera did not need to move. */
+    still: number;
   } | null>(null);
   const startGraphFocusEaseRef = useRef<
     (groupId: string | null, projectId: string | null) => object
@@ -3197,6 +3207,21 @@ export function GraphView({ active = true }: { active?: boolean }) {
   nodeByIdRef.current = nodeById;
   edgeCountRef.current = visibleEdges.length;
 
+  const sceneCardOffsets = () => {
+    const out = new Map<string, { x: number; y: number }>();
+    const scene = canvasSceneRef.current;
+    if (!scene) return out;
+    for (let i = 0; i < scene.nodes.length; i++) {
+      const sn = scene.nodes[i];
+      if (sn.depthScale === 1 && sn.depthTy === 0) continue;
+      out.set(
+        sn.id,
+        depthCardOffset({ scale: sn.depthScale, ty: sn.depthTy }, NODE_W, NODE_H),
+      );
+    }
+    return out;
+  };
+
   const processHopFitFromScene = (groupId: string) => {
     packApiRef.current.syncPackProjectOf();
     const painted = packApiRef.current.paintPositions();
@@ -3223,14 +3248,21 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const members = groupSubtreeIds(groupsRef.current, groupId);
     const projectId =
       groupsRef.current.find((g) => g.id === groupId)?.projectId ?? null;
+    // Aim at where cards are painted: depth layers shrink cards from their
+    // top-left and drop them, so the body point is not the card center.
+    const offsetOf = sceneCardOffsets();
     const drawn: FocusFitPt[] = [];
+    const push = (id: string, x: number, y: number) => {
+      const o = offsetOf.get(id);
+      drawn.push({ id, x: x + (o?.x ?? 0), y: y + (o?.y ?? 0) });
+    };
     if (painted.size > 0) {
-      for (const body of painted.values()) drawn.push(body);
+      for (const body of painted.values()) push(body.id, body.x, body.y);
     } else {
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
         const d = drawnNodePos(n, packApiRef.current.shiftOf(n.id));
-        drawn.push({ id: n.id, x: d.x, y: d.y });
+        push(n.id, d.x, d.y);
       }
     }
     return processHopBounds(drawn, metaOf, {
@@ -3310,6 +3342,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
       },
       veil,
       nodeVeil,
+      followIds: null as string[] | null,
+      followOffsets: null as { x: number; y: number }[] | null,
+      settled: false,
+      still: 0,
     };
     focusEaseRef.current = ease;
     zoomTargetRef.current = null;
@@ -3430,10 +3466,21 @@ export function GraphView({ active = true }: { active?: boolean }) {
             });
           }
         }
+        const groupFit =
+          w >= 2 && h >= 2 && live.groupId
+            ? processHopFitFromScene(live.groupId)
+            : null;
+        live.followIds = groupFit?.ids ?? null;
+        if (live.followIds) {
+          const offsetOf = sceneCardOffsets();
+          live.followOffsets = live.followIds.map(
+            (id) => offsetOf.get(id) ?? { x: 0, y: 0 },
+          );
+        }
         const b =
           w >= 2 && h >= 2
             ? live.groupId
-              ? (processHopFitFromScene(live.groupId)?.box ?? null)
+              ? (groupFit?.box ?? null)
               : boundsForProject()
             : null;
         live.camFrom = {
@@ -3448,16 +3495,34 @@ export function GraphView({ active = true }: { active?: boolean }) {
       }
       const t = live.dur <= 0 ? 1 : Math.min(1, (now - live.t0) / live.dur);
       const eased = t >= 1 ? 1 : easeOutCubic(t);
-      for (let i = 0; i < live.nodeVeil.length; i++) {
-        const v = live.nodeVeil[i];
-        nodeFocusOpacityRef.current.set(v.id, v.from + (v.to - v.from) * eased);
+      if (!live.settled) {
+        for (let i = 0; i < live.nodeVeil.length; i++) {
+          const v = live.nodeVeil[i];
+          nodeFocusOpacityRef.current.set(v.id, v.from + (v.to - v.from) * eased);
+        }
+        for (let i = 0; i < live.veil.length; i++) {
+          const v = live.veil[i];
+          focusOpacityRef.current.set(v.id, v.from + (v.to - v.from) * eased);
+        }
+        applyVeil();
       }
-      for (let i = 0; i < live.veil.length; i++) {
-        const v = live.veil[i];
-        focusOpacityRef.current.set(v.id, v.from + (v.to - v.from) * eased);
+      // The sim keeps nudging nodes (and the column pack shifts whole
+      // Systems) after the hop starts, so a target frozen at t0 drifts off
+      // center. Re-aim at the Process's current drawn center every frame,
+      // keeping the zoom picked at t0.
+      const follow =
+        live.camera && live.followIds
+          ? idsDrawnCenter(
+              packApiRef.current.paintPositions(),
+              live.followIds,
+              live.followOffsets,
+            )
+          : null;
+      if (follow) {
+        live.camTo.x = w / 2 - follow.x * live.camTo.k;
+        live.camTo.y = h / 2 - follow.y * live.camTo.k;
       }
-      applyVeil();
-      if (live.camera) {
+      if (live.camera && !live.settled) {
         panRef.current.x = live.camFrom.x + (live.camTo.x - live.camFrom.x) * eased;
         panRef.current.y = live.camFrom.y + (live.camTo.y - live.camFrom.y) * eased;
         scaleRef.current = live.camFrom.k + (live.camTo.k - live.camFrom.k) * eased;
@@ -3467,9 +3532,29 @@ export function GraphView({ active = true }: { active?: boolean }) {
         live.raf = requestAnimationFrame(tick);
         return;
       }
-      const stillOwnsCamera = live.camera;
+      if (!live.settled) {
+        live.settled = true;
+        if (live.camera) endCameraGestureSoon();
+      }
+      // After the ease: keep the focused Process centered while it settles.
+      // Any pan, zoom, or drag releases the camera (camera = false) and ends this.
+      if (follow && live.camera && focusedGroupIdRef.current === live.groupId) {
+        const dx = live.camTo.x - panRef.current.x;
+        const dy = live.camTo.y - panRef.current.y;
+        if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) {
+          panRef.current.x = live.camTo.x;
+          panRef.current.y = live.camTo.y;
+          writeCameraDom();
+          live.still = 0;
+        } else {
+          live.still += 1;
+        }
+        if (simRunningRef.current || live.still < 30) {
+          live.raf = requestAnimationFrame(tick);
+          return;
+        }
+      }
       if (focusEaseRef.current?.token === token) focusEaseRef.current = null;
-      if (stillOwnsCamera) endCameraGestureSoon();
     };
 
     ease.raf = requestAnimationFrame(tick);
@@ -3712,7 +3797,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
     focusedGroupPaint,
     groupSubtree,
   ]);
-  canvasSceneRef.current = canvasScene;
+  // Point the ref at the scene the renderer actually holds (set in the layout
+  // effect below), not at whatever this render built. In dev StrictMode a
+  // render's memo can differ from the committed one, and the focus veil then
+  // wrote opacity into a scene nobody draws.
 
   const graphReady = !!projectId && groups.length > 0;
 
@@ -3748,6 +3836,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const r = rendererRef.current;
     if (!r) return;
     r.setTheme(resolveTheme());
+    canvasSceneRef.current = canvasScene;
     r.setScene(canvasScene);
     r.setGridMass(gridMassRef.current);
     // Republish the packed positions. Raw bodies are the layout inside each

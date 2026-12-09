@@ -1,9 +1,11 @@
 /**
  * Process-hop camera fit. Run with `npm test` from ui/.
  */
-import { NODE_H, NODE_W } from "./graph-render/graph-geometry";
+import { NODE_H, NODE_W, depthVisualRect } from "./graph-render/graph-geometry";
 import {
+  depthCardOffset,
   drawnNodePos,
+  idsDrawnCenter,
   processHopBounds,
   type FocusFitMeta,
   type FocusFitPt,
@@ -170,7 +172,41 @@ const tests: [string, () => void][] = [
     "hidden Steps fall back to the visible System box",
     testHiddenStepsFallBackToVisibleSystem,
   ],
+  ["depth offset lands on the painted card center", testDepthOffsetMatchesPaintedCard],
+  ["follow center tracks drifting nodes", testFollowCenterTracksMovedNodes],
 ];
+
+function testDepthOffsetMatchesPaintedCard() {
+  const depth = { scale: 0.84, ty: 16 };
+  const o = depthCardOffset(depth, NODE_W, NODE_H);
+  const vis = depthVisualRect(100, 200, depth);
+  assertClose(100 + o.x, vis.cx, "x lands on the painted card center", 1e-9);
+  assertClose(200 + o.y, vis.cy, "y lands on the painted card center", 1e-9);
+  const flat = depthCardOffset(null, NODE_W, NODE_H);
+  assert(flat.x === 0 && flat.y === 0, "no depth → no offset");
+}
+
+function testFollowCenterTracksMovedNodes() {
+  const drawn = new Map([
+    ["a", { x: 0, y: 0 }],
+    ["b", { x: 200, y: 100 }],
+    ["c", { x: 9999, y: 9999 }],
+  ]);
+  const c1 = idsDrawnCenter(drawn, ["a", "b"]);
+  assert(c1, "has a center");
+  assertClose(c1.x, 100, "center x");
+  assertClose(c1.y, 50, "center y");
+  drawn.get("a")!.y = 40;
+  drawn.get("b")!.y = 140;
+  const c2 = idsDrawnCenter(drawn, ["a", "b"], [
+    { x: -10, y: 5 },
+    { x: -10, y: 5 },
+  ]);
+  assert(c2, "has a center after the nodes drift");
+  assertClose(c2.x, 90, "follows drift + depth offset x");
+  assertClose(c2.y, 95, "follows drift + depth offset y");
+  assert(idsDrawnCenter(drawn, ["missing"]) === null, "no drawn ids → null");
+}
 
 let failed = 0;
 for (const [name, fn] of tests) {
