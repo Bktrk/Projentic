@@ -94,6 +94,13 @@ import {
   type PackState,
 } from "@/lib/graph-frames";
 import {
+  FOCUS_FIT_PAD,
+  drawnNodePos,
+  processHopBounds,
+  type FocusFitMeta,
+  type FocusFitPt,
+} from "@/lib/graph-focus-fit";
+import {
   NODE_H,
   NODE_W,
   depthTransform,
@@ -1160,6 +1167,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const syncHoverRef = useRef<() => void>(() => {});
   const focusEaseRef = useRef<{
     raf: number;
+    token: object;
+    groupId: string | null;
+    projectId: string | null;
     camera: boolean;
     t0: number;
     started: number;
@@ -1169,6 +1179,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
     veil: { id: string; from: number; to: number }[];
     nodeVeil: { id: string; from: number; to: number }[];
   } | null>(null);
+  const startGraphFocusEaseRef = useRef<
+    (groupId: string | null, projectId: string | null) => object
+  >(() => ({}));
   /** Camera-only ease for the hopper (no React setState in rAF). */
   const hopperCamRef = useRef<{
     raf: number;
@@ -2688,7 +2701,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const focusGroupInPlace = (groupId: string) => {
     clearTaskSelection();
     setGraphFocus(null);
+    focusedGroupIdRef.current = groupId;
+    groupSubtreeRef.current = groupSubtreeIds(groupsRef.current, groupId);
     setGraphGroupFocus(groupId);
+    startGraphFocusEaseRef.current(groupId, null);
   };
   hopToProcessRef.current = focusGroupInPlace;
 
@@ -3181,6 +3197,286 @@ export function GraphView({ active = true }: { active?: boolean }) {
   nodeByIdRef.current = nodeById;
   edgeCountRef.current = visibleEdges.length;
 
+  const processHopFitFromScene = (groupId: string) => {
+    packApiRef.current.syncPackProjectOf();
+    const painted = packApiRef.current.paintPositions();
+    const projectOf = packProjectOfRef.current;
+    const nodes = nodesRef.current;
+    const visibleIds = new Set<string>();
+    const meta = new Map<string, FocusFitMeta>();
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      visibleIds.add(n.id);
+      meta.set(n.id, {
+        groupId: n.task?.groupId ?? n.group?.id ?? null,
+        projectId: n.task?.projectId ?? n.group?.projectId ?? null,
+        step: !!n.task,
+      });
+    }
+    const metaOf = (id: string): FocusFitMeta | undefined => {
+      const hit = meta.get(id);
+      if (hit) return hit;
+      const pid = projectOf.get(id);
+      if (!pid) return undefined;
+      return { groupId: null, projectId: pid, step: false };
+    };
+    const members = groupSubtreeIds(groupsRef.current, groupId);
+    const projectId =
+      groupsRef.current.find((g) => g.id === groupId)?.projectId ?? null;
+    const drawn: FocusFitPt[] = [];
+    if (painted.size > 0) {
+      for (const body of painted.values()) drawn.push(body);
+    } else {
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        const d = drawnNodePos(n, packApiRef.current.shiftOf(n.id));
+        drawn.push({ id: n.id, x: d.x, y: d.y });
+      }
+    }
+    return processHopBounds(drawn, metaOf, {
+      memberGroupIds: members,
+      projectId,
+      visibleIds,
+      pad: FOCUS_FIT_PAD,
+      hw: NODE_W / 2,
+      hh: NODE_H / 2,
+    });
+  };
+
+  const startGraphFocusEase = (
+    groupId: string | null,
+    projectId: string | null,
+  ) => {
+    const prevEase = focusEaseRef.current;
+    if (prevEase?.raf) cancelAnimationFrame(prevEase.raf);
+    const hopper = hopperCamRef.current;
+    if (hopper?.raf) cancelAnimationFrame(hopper.raf);
+    hopperCamRef.current = null;
+
+    const subtree = groupId
+      ? groupSubtreeIds(groupsRef.current, groupId)
+      : null;
+    const groupProject = groupId
+      ? (groupsRef.current.find((g) => g.id === groupId)?.projectId ?? null)
+      : null;
+    const veil = layerProjectsRef.current.map((p) => ({
+      id: p.id,
+      from: focusOpacityRef.current.get(p.id) ?? 1,
+      to: groupId
+        ? p.id === groupProject
+          ? 1
+          : 0
+        : graphFocusTarget(p.id, projectId),
+    }));
+    const nodeVeil: { id: string; from: number; to: number }[] = [];
+    if (groupId && subtree) {
+      for (const n of nodesRef.current) {
+        const pid = n.task?.projectId ?? n.group?.projectId ?? "";
+        const gid = n.task?.groupId ?? n.group?.id ?? "";
+        nodeVeil.push({
+          id: n.id,
+          from:
+            nodeFocusOpacityRef.current.get(n.id) ??
+            focusOpacityRef.current.get(pid) ??
+            1,
+          to: subtree.has(gid) ? 1 : 0,
+        });
+      }
+    } else {
+      nodeFocusOpacityRef.current.clear();
+    }
+    const reduce =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const token = {};
+    const ease = {
+      raf: 0,
+      token,
+      groupId,
+      projectId,
+      camera: true,
+      t0: 0,
+      started: performance.now(),
+      dur: reduce ? 0 : FOCUS_FADE_MS,
+      camFrom: {
+        x: panRef.current.x,
+        y: panRef.current.y,
+        k: scaleRef.current || 1,
+      },
+      camTo: {
+        x: panRef.current.x,
+        y: panRef.current.y,
+        k: scaleRef.current || 1,
+      },
+      veil,
+      nodeVeil,
+    };
+    focusEaseRef.current = ease;
+    zoomTargetRef.current = null;
+    zoomAnchorRef.current = null;
+    panTargetRef.current = null;
+    if (panEaseRafRef.current) {
+      cancelAnimationFrame(panEaseRafRef.current);
+      panEaseRafRef.current = 0;
+    }
+    if (cameraRafRef.current) {
+      cancelAnimationFrame(cameraRafRef.current);
+      cameraRafRef.current = 0;
+    }
+    if (gestureEndTimerRef.current) {
+      clearTimeout(gestureEndTimerRef.current);
+      gestureEndTimerRef.current = 0;
+    }
+
+    const applyVeil = () => {
+      const scene = canvasSceneRef.current;
+      if (!scene) return;
+      packApiRef.current.syncPackProjectOf();
+      const projectOf = packProjectOfRef.current;
+      const taskOf = taskProjectMapRef.current;
+      const groupOn = !!focusedGroupIdRef.current;
+      const opOf = (id: string) => {
+        if (groupOn) return nodeFocusOpacityRef.current.get(id) ?? 0;
+        const pid = taskOf.get(id) ?? projectOf.get(id);
+        if (!pid) return 1;
+        return focusOpacityRef.current.get(pid) ?? 1;
+      };
+      for (let i = 0; i < scene.nodes.length; i++) {
+        scene.nodes[i].groupOpacity = opOf(scene.nodes[i].id);
+      }
+      for (let i = 0; i < scene.edges.length; i++) {
+        const edge = scene.edges[i];
+        edge.groupOpacity = Math.min(opOf(edge.from), opOf(edge.to));
+      }
+      for (let i = 0; i < scene.regions.length; i++) {
+        const region = scene.regions[i];
+        region.groupOpacity = focusOpacityRef.current.get(region.projectId) ?? 1;
+      }
+      rendererRef.current?.invalidate();
+    };
+
+    const boundsForProject = () => {
+      const projectOnly = projectId;
+      packApiRef.current.syncPackProjectOf();
+      const painted = packApiRef.current.paintPositions();
+      const projectOf = packProjectOfRef.current;
+      const pts: { x: number; y: number }[] = [];
+      if (painted.size > 0) {
+        for (const body of painted.values()) {
+          const n = nodeByIdRef.current.get(body.id);
+          const pid =
+            projectOf.get(body.id) ??
+            n?.task?.projectId ??
+            n?.group?.projectId ??
+            null;
+          if (projectOnly && pid !== projectOnly) continue;
+          pts.push(body);
+        }
+      }
+      if (!pts.length) {
+        const nodes = nodesRef.current;
+        for (let i = 0; i < nodes.length; i++) {
+          const n = nodes[i];
+          const pid = n.task?.projectId ?? n.group?.projectId ?? null;
+          if (projectOnly && pid !== projectOnly) continue;
+          pts.push(drawnNodePos(n, packApiRef.current.shiftOf(n.id)));
+        }
+      }
+      if (!pts.length) return null;
+      return nodesWorldBounds(pts, FOCUS_FIT_PAD);
+    };
+
+    const tick = (now: number) => {
+      const live = focusEaseRef.current;
+      if (!live || live.token !== token) return;
+      refreshContainerRect();
+      const w = containerRectRef.current.width;
+      const h = containerRectRef.current.height;
+      if (live.t0 === 0) {
+        const waitingViewport = w < 2 || h < 2 || nodesRef.current.length === 0;
+        if (live.groupId && !waitingViewport) {
+          const fit = processHopFitFromScene(live.groupId);
+          if (fit?.source !== "process") {
+            const members = groupSubtreeIds(groupsRef.current, live.groupId);
+            const hasStepCards = nodesRef.current.some(
+              (n) => n.task && members.has(n.task.groupId ?? ""),
+            );
+            if (hasStepCards && now - live.started < 1500) {
+              live.raf = requestAnimationFrame(tick);
+              return;
+            }
+          }
+        }
+        if (waitingViewport && now - live.started < 1500) {
+          live.raf = requestAnimationFrame(tick);
+          return;
+        }
+        if (
+          live.groupId &&
+          live.nodeVeil.length === 0 &&
+          nodesRef.current.length > 0
+        ) {
+          const members = groupSubtreeIds(groupsRef.current, live.groupId);
+          for (const n of nodesRef.current) {
+            const pid = n.task?.projectId ?? n.group?.projectId ?? "";
+            const gid = n.task?.groupId ?? n.group?.id ?? "";
+            live.nodeVeil.push({
+              id: n.id,
+              from:
+                nodeFocusOpacityRef.current.get(n.id) ??
+                focusOpacityRef.current.get(pid) ??
+                1,
+              to: members.has(gid) ? 1 : 0,
+            });
+          }
+        }
+        const b =
+          w >= 2 && h >= 2
+            ? live.groupId
+              ? (processHopFitFromScene(live.groupId)?.box ?? null)
+              : boundsForProject()
+            : null;
+        live.camFrom = {
+          x: panRef.current.x,
+          y: panRef.current.y,
+          k: scaleRef.current || 1,
+        };
+        live.camTo = b ? fitCameraToBounds(b, w, h) : live.camFrom;
+        if (!b) live.camera = false;
+        live.t0 = now;
+        if (live.camera) beginCameraGesture();
+      }
+      const t = live.dur <= 0 ? 1 : Math.min(1, (now - live.t0) / live.dur);
+      const eased = t >= 1 ? 1 : easeOutCubic(t);
+      for (let i = 0; i < live.nodeVeil.length; i++) {
+        const v = live.nodeVeil[i];
+        nodeFocusOpacityRef.current.set(v.id, v.from + (v.to - v.from) * eased);
+      }
+      for (let i = 0; i < live.veil.length; i++) {
+        const v = live.veil[i];
+        focusOpacityRef.current.set(v.id, v.from + (v.to - v.from) * eased);
+      }
+      applyVeil();
+      if (live.camera) {
+        panRef.current.x = live.camFrom.x + (live.camTo.x - live.camFrom.x) * eased;
+        panRef.current.y = live.camFrom.y + (live.camTo.y - live.camFrom.y) * eased;
+        scaleRef.current = live.camFrom.k + (live.camTo.k - live.camFrom.k) * eased;
+        writeCameraDom();
+      }
+      if (t < 1) {
+        live.raf = requestAnimationFrame(tick);
+        return;
+      }
+      const stillOwnsCamera = live.camera;
+      if (focusEaseRef.current?.token === token) focusEaseRef.current = null;
+      if (stillOwnsCamera) endCameraGestureSoon();
+    };
+
+    ease.raf = requestAnimationFrame(tick);
+    return token;
+  };
+  startGraphFocusEaseRef.current = startGraphFocusEase;
+
   const easeCameraToProject = useCallback(
     (projectId: string) => {
       const live = hopperCamRef.current;
@@ -3241,11 +3537,11 @@ export function GraphView({ active = true }: { active?: boolean }) {
           for (const n of nodesRef.current) {
             const pid = n.task?.projectId ?? n.group?.projectId ?? null;
             if (pid !== projectId) continue;
-            pts.push(n);
+            pts.push(drawnNodePos(n, packApiRef.current.shiftOf(n.id)));
           }
         }
         if (!pts.length) return null;
-        return nodesWorldBounds(pts, 80);
+        return nodesWorldBounds(pts, FOCUS_FIT_PAD);
       };
 
       const tick = (now: number) => {
@@ -3566,222 +3862,17 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const lastFocusSig = useRef<string | undefined>(undefined);
   useEffect(() => {
     const sig = `${focusedProjectId ?? ""}\n${focusedGroupId ?? ""}`;
-    const prevFocus = lastFocusSig.current;
+    const empty = focusedProjectId == null && focusedGroupId == null;
+    if (lastFocusSig.current === undefined && empty) {
+      lastFocusSig.current = sig;
+      return;
+    }
+    if (lastFocusSig.current === sig && empty) return;
     lastFocusSig.current = sig;
-    if (prevFocus === sig) return;
-    if (prevFocus === undefined && focusedProjectId == null && focusedGroupId == null) return;
-    const prevEase = focusEaseRef.current;
-    if (prevEase?.raf) cancelAnimationFrame(prevEase.raf);
-    const hopper = hopperCamRef.current;
-    if (hopper?.raf) cancelAnimationFrame(hopper.raf);
-    hopperCamRef.current = null;
-
-    const subtree = focusedGroupId
-      ? groupSubtreeIds(groupsRef.current, focusedGroupId)
-      : null;
-    const groupProject = focusedGroupId
-      ? (groupsRef.current.find((g) => g.id === focusedGroupId)?.projectId ?? null)
-      : null;
-    const veil = layerProjectsRef.current.map((p) => ({
-      id: p.id,
-      from: focusOpacityRef.current.get(p.id) ?? 1,
-      to: focusedGroupId
-        ? p.id === groupProject
-          ? 1
-          : 0
-        : graphFocusTarget(p.id, focusedProjectId),
-    }));
-    const nodeVeil: { id: string; from: number; to: number }[] = [];
-    if (focusedGroupId && subtree) {
-      for (const n of nodesRef.current) {
-        const pid = n.task?.projectId ?? n.group?.projectId ?? "";
-        const gid = n.task?.groupId ?? n.group?.id ?? "";
-        nodeVeil.push({
-          id: n.id,
-          from:
-            nodeFocusOpacityRef.current.get(n.id) ??
-            focusOpacityRef.current.get(pid) ??
-            1,
-          to: subtree.has(gid) ? 1 : 0,
-        });
-      }
-    } else {
-      nodeFocusOpacityRef.current.clear();
-    }
-    const reduce =
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const ease = {
-      raf: 0,
-      camera: true,
-      t0: 0,
-      started: performance.now(),
-      dur: reduce ? 0 : FOCUS_FADE_MS,
-      camFrom: {
-        x: panRef.current.x,
-        y: panRef.current.y,
-        k: scaleRef.current || 1,
-      },
-      camTo: {
-        x: panRef.current.x,
-        y: panRef.current.y,
-        k: scaleRef.current || 1,
-      },
-      veil,
-      nodeVeil,
-    };
-    focusEaseRef.current = ease;
-    zoomTargetRef.current = null;
-    zoomAnchorRef.current = null;
-    panTargetRef.current = null;
-    if (panEaseRafRef.current) {
-      cancelAnimationFrame(panEaseRafRef.current);
-      panEaseRafRef.current = 0;
-    }
-    if (cameraRafRef.current) {
-      cancelAnimationFrame(cameraRafRef.current);
-      cameraRafRef.current = 0;
-    }
-    if (gestureEndTimerRef.current) {
-      clearTimeout(gestureEndTimerRef.current);
-      gestureEndTimerRef.current = 0;
-    }
-
-    const applyVeil = () => {
-      const scene = canvasSceneRef.current;
-      if (!scene) return;
-      packApiRef.current.syncPackProjectOf();
-      const projectOf = packProjectOfRef.current;
-      const taskOf = taskProjectMapRef.current;
-      const groupOn = !!focusedGroupIdRef.current;
-      const opOf = (id: string) => {
-        if (groupOn) return nodeFocusOpacityRef.current.get(id) ?? 0;
-        const pid = taskOf.get(id) ?? projectOf.get(id);
-        if (!pid) return 1;
-        return focusOpacityRef.current.get(pid) ?? 1;
-      };
-      for (let i = 0; i < scene.nodes.length; i++) {
-        scene.nodes[i].groupOpacity = opOf(scene.nodes[i].id);
-      }
-      for (let i = 0; i < scene.edges.length; i++) {
-        const edge = scene.edges[i];
-        edge.groupOpacity = Math.min(opOf(edge.from), opOf(edge.to));
-      }
-      for (let i = 0; i < scene.regions.length; i++) {
-        const region = scene.regions[i];
-        region.groupOpacity = focusOpacityRef.current.get(region.projectId) ?? 1;
-      }
-      rendererRef.current?.invalidate();
-    };
-
-    const boundsFor = () => {
-      const groupId = focusedGroupId;
-      const projectOnly = groupId ? null : focusedProjectId;
-      const members = groupId ? groupSubtreeIds(groupsRef.current, groupId) : null;
-      const keep = (pid: string | null | undefined, gid: string | null | undefined) => {
-        if (members) return members.has(gid ?? "");
-        if (projectOnly) return pid === projectOnly;
-        return true;
-      };
-      packApiRef.current.syncPackProjectOf();
-      const painted = packApiRef.current.paintPositions();
-      const projectOf = packProjectOfRef.current;
-      const pts: { x: number; y: number }[] = [];
-      if (painted.size > 0) {
-        for (const body of painted.values()) {
-          const n = nodeByIdRef.current.get(body.id);
-          const pid = projectOf.get(body.id) ?? n?.task?.projectId ?? n?.group?.projectId ?? null;
-          const gid = n?.task?.groupId ?? n?.group?.id ?? null;
-          if (!keep(pid, gid)) continue;
-          pts.push(body);
-        }
-      }
-      if (!pts.length) {
-        const nodes = nodesRef.current;
-        for (let i = 0; i < nodes.length; i++) {
-          const n = nodes[i];
-          const pid = n.task?.projectId ?? n.group?.projectId ?? null;
-          const gid = n.task?.groupId ?? n.group?.id ?? null;
-          if (!keep(pid, gid)) continue;
-          pts.push(n);
-        }
-      }
-      if (!pts.length) return null;
-      return nodesWorldBounds(pts, 80);
-    };
-
-    const tick = (now: number) => {
-      const live = focusEaseRef.current;
-      if (!live) return;
-      refreshContainerRect();
-      const w = containerRectRef.current.width;
-      const h = containerRectRef.current.height;
-      if (live.t0 === 0) {
-        const waiting = w < 2 || h < 2 || nodesRef.current.length === 0;
-        if (waiting && now - live.started < 1500) {
-          live.raf = requestAnimationFrame(tick);
-          return;
-        }
-        if (
-          focusedGroupId &&
-          live.nodeVeil.length === 0 &&
-          nodesRef.current.length > 0
-        ) {
-          const members = groupSubtreeIds(groupsRef.current, focusedGroupId);
-          for (const n of nodesRef.current) {
-            const pid = n.task?.projectId ?? n.group?.projectId ?? "";
-            const gid = n.task?.groupId ?? n.group?.id ?? "";
-            live.nodeVeil.push({
-              id: n.id,
-              from:
-                nodeFocusOpacityRef.current.get(n.id) ??
-                focusOpacityRef.current.get(pid) ??
-                1,
-              to: members.has(gid) ? 1 : 0,
-            });
-          }
-        }
-        const b = w >= 2 && h >= 2 ? boundsFor() : null;
-        live.camFrom = {
-          x: panRef.current.x,
-          y: panRef.current.y,
-          k: scaleRef.current || 1,
-        };
-        live.camTo = b ? fitCameraToBounds(b, w, h) : live.camFrom;
-        if (!b) live.camera = false;
-        live.t0 = now;
-        if (live.camera) beginCameraGesture();
-      }
-      const t = live.dur <= 0 ? 1 : Math.min(1, (now - live.t0) / live.dur);
-      const eased = t >= 1 ? 1 : easeOutCubic(t);
-      for (let i = 0; i < live.nodeVeil.length; i++) {
-        const v = live.nodeVeil[i];
-        nodeFocusOpacityRef.current.set(v.id, v.from + (v.to - v.from) * eased);
-      }
-      for (let i = 0; i < live.veil.length; i++) {
-        const v = live.veil[i];
-        focusOpacityRef.current.set(v.id, v.from + (v.to - v.from) * eased);
-      }
-      applyVeil();
-      if (live.camera) {
-        panRef.current.x = live.camFrom.x + (live.camTo.x - live.camFrom.x) * eased;
-        panRef.current.y = live.camFrom.y + (live.camTo.y - live.camFrom.y) * eased;
-        scaleRef.current = live.camFrom.k + (live.camTo.k - live.camFrom.k) * eased;
-        writeCameraDom();
-      }
-      if (t < 1) {
-        live.raf = requestAnimationFrame(tick);
-        return;
-      }
-      const stillOwnsCamera = live.camera;
-      focusEaseRef.current = null;
-      if (stillOwnsCamera) endCameraGestureSoon();
-    };
-
-    ease.raf = requestAnimationFrame(tick);
+    const token = startGraphFocusEase(focusedGroupId, focusedProjectId);
     return () => {
       const live = focusEaseRef.current;
-      if (live?.raf) cancelAnimationFrame(live.raf);
+      if (live?.token === token && live.raf) cancelAnimationFrame(live.raf);
     };
   }, [focusedProjectId, focusedGroupId]);
 
