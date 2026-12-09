@@ -19,6 +19,8 @@ export const PACK_GAP = 48;
 export const FRAME_SEPARATE_RATE = 0.2;
 /** Stop easing a frame once every edge is within this many world px. */
 export const FRAME_SETTLE_EPS = 0.1;
+/** Column line-up spring stiffness (rad/s); ~0.5s to settle, soft start. */
+export const PACK_SPRING_OMEGA = 9;
 
 export type FrameBox = { minX: number; minY: number; maxX: number; maxY: number };
 
@@ -133,6 +135,9 @@ export type PackShift = {
   tx: number;
   ty: number;
   seen: boolean;
+  /** Spring velocity (world px/s) so a re-line-up starts soft instead of jumping. */
+  vx?: number;
+  vy?: number;
 };
 
 /** Reused across frames so packing does not allocate in the sim loop. */
@@ -385,7 +390,7 @@ export function stepProjectPack(
 
   const dt = graphEaseDt(nowMs, state.lastMs);
   state.lastMs = nowMs;
-  const k = graphEaseK(dt);
+  const w = PACK_SPRING_OMEGA;
   const live = state.live;
   live.clear();
   let cursorY = state.originY;
@@ -404,12 +409,21 @@ export function stepProjectPack(
     s.tx = tx;
     s.ty = ty;
     s.seen = true;
-    s.x += (s.tx - s.x) * k;
-    s.y += (s.ty - s.y) * k;
+    // Critically damped spring: zero start velocity, no overshoot.
+    let vx = s.vx ?? 0;
+    let vy = s.vy ?? 0;
+    vx += (w * w * (s.tx - s.x) - 2 * w * vx) * dt;
+    vy += (w * w * (s.ty - s.y) - 2 * w * vy) * dt;
+    s.x += vx * dt;
+    s.y += vy * dt;
+    s.vx = vx;
+    s.vy = vy;
     const left = Math.max(Math.abs(s.tx - s.x), Math.abs(s.ty - s.y));
-    if (left < FRAME_SETTLE_EPS) {
+    if (left < FRAME_SETTLE_EPS && Math.hypot(vx, vy) < 1) {
       s.x = s.tx;
       s.y = s.ty;
+      s.vx = 0;
+      s.vy = 0;
     } else if (left > maxLeft) {
       maxLeft = left;
     }

@@ -382,7 +382,7 @@ function testPackSlidesWhenBoxGrows() {
       const full = s.shifts.get("B")!.ty - before;
       moved = s.shifts.get("B")!.y - before;
       assert(full > 200, "the slot moves by the growth");
-      assert(moved > 20 && moved < full - 20, `resize eases the next box (step ${moved} of ${full})`);
+      assert(moved > 0 && moved < full * 0.1, `resize starts soft (spring), it does not jump (step ${moved} of ${full})`);
     }
     if (left < 0.5 && t > 2) break;
   }
@@ -409,7 +409,7 @@ function testPackSlidesWhenProjectLeaves() {
       const full = Math.abs(s.shifts.get("B")!.ty - yBefore);
       const stepped = Math.abs(s.shifts.get("B")!.y - yBefore);
       assert(full > 40, "the column closes up");
-      assert(stepped > 10 && stepped < full - 10, "turning a project off eases the rest");
+      assert(stepped > 0 && stepped < full * 0.1, "turning a project off eases the rest (soft start)");
     }
     if (left < 0.5 && t > 2) break;
   }
