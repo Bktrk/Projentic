@@ -171,7 +171,7 @@ export const PRIORITY_PULL_CUTOFF = 0.05;
 /** Rest-length shrink: `rest * (1 - REST * w)`. */
 export const PRIORITY_PULL_REST = 0.35;
 /** Stiffness gain: `link * (1 + STIFF * w)`. */
-export const PRIORITY_PULL_STIFF = 1.2;
+export const PRIORITY_PULL_STIFF = 0.45;
 
 /**
  * Per-node pull field: seed is normalized priority 0–1, then max over
