@@ -59,7 +59,12 @@ import {
   buildLegendRows,
 } from "@/components/views/graph-group-legend";
 import { GraphFpsOverlay, noteGraphSimTick } from "@/components/views/graph-fps-overlay";
-import { groupChildren, groupPath, groupSubtreeIds } from "@/lib/group-tree";
+import {
+  flattenGroupTree,
+  groupChildren,
+  groupPath,
+  groupSubtreeIds,
+} from "@/lib/group-tree";
 import { wheelHeldAfter, wheelMode } from "@/lib/graph-wheel";
 import { pointerStartsMarquee } from "@/lib/graph-pointer";
 import {
@@ -131,6 +136,7 @@ import {
   sceneEdgeVisible,
 } from "@/lib/graph-render/scene-links";
 import {
+  getGraphFocus,
   graphFocusTarget,
   setGraphFocus,
   setGraphGroupFocus,
@@ -1875,7 +1881,28 @@ export function GraphView({ active = true }: { active?: boolean }) {
     stepSiblingIndex >= 0 && stepSiblingIndex < stepSiblings.length - 1
       ? stepSiblings[stepSiblingIndex + 1]!
       : null;
-  const stepMode = !!selectedTask;
+  const focusedGroup =
+    focusedGroupId
+      ? (groups.find((g) => g.id === focusedGroupId) ?? null)
+      : null;
+  const processSiblings = useMemo(() => {
+    if (!focusedGroupProjectId) return [] as TaskGroup[];
+    return flattenGroupTree(groups, focusedGroupProjectId);
+  }, [focusedGroupProjectId, groups]);
+  const processIndex = focusedGroupId
+    ? processSiblings.findIndex((g) => g.id === focusedGroupId)
+    : -1;
+  const processPrev =
+    processIndex > 0 ? processSiblings[processIndex - 1]! : null;
+  const processNext =
+    processIndex >= 0 && processIndex < processSiblings.length - 1
+      ? processSiblings[processIndex + 1]!
+      : null;
+  const hopperKind: "step" | "process" | "system" = selectedTask
+    ? "step"
+    : focusedGroupId
+      ? "process"
+      : "system";
   const [hopperProjectId, setHopperProjectId] = useState<string | null>(null);
   const hopperIds = useMemo(
     () => layerProjects.map((p) => p.id),
@@ -1903,19 +1930,43 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (!pid) return;
     if (layerProjects.some((p) => p.id === pid)) setHopperProjectId(pid);
   }, [selectedTask?.projectId, layerProjects]);
+  useEffect(() => {
+    if (!focusedProjectId) return;
+    if (layerProjects.some((p) => p.id === focusedProjectId)) {
+      setHopperProjectId(focusedProjectId);
+    }
+  }, [focusedProjectId, layerProjects]);
+  useEffect(() => {
+    if (!focusedGroupId) return;
+    const g = groups.find((x) => x.id === focusedGroupId);
+    if (g && layerProjects.some((p) => p.id === g.projectId)) {
+      setHopperProjectId(g.projectId);
+    }
+  }, [focusedGroupId, groups, layerProjects]);
   const stepPagerNavRef = useRef({
     open: true,
-    mode: "system" as "system" | "step",
+    mode: "system" as "system" | "process" | "step",
     prevId: null as string | null,
     nextId: null as string | null,
   });
   stepPagerNavRef.current = {
     open: true,
-    mode: stepMode ? "step" : "system",
-    prevId: stepMode ? (stepPagerPrev?.id ?? null) : hopperPrevId,
-    nextId: stepMode ? (stepPagerNext?.id ?? null) : hopperNextId,
+    mode: hopperKind,
+    prevId:
+      hopperKind === "step"
+        ? (stepPagerPrev?.id ?? null)
+        : hopperKind === "process"
+          ? (processPrev?.id ?? null)
+          : hopperPrevId,
+    nextId:
+      hopperKind === "step"
+        ? (stepPagerNext?.id ?? null)
+        : hopperKind === "process"
+          ? (processNext?.id ?? null)
+          : hopperNextId,
   };
   const hopToSystemRef = useRef<(id: string) => void>(() => {});
+  const hopToProcessRef = useRef<(id: string) => void>(() => {});
 
   const gridMass = useMemo(() => {
     const m = new Map<string, number>();
@@ -2635,9 +2686,11 @@ export function GraphView({ active = true }: { active?: boolean }) {
   }, [wakeSim, paintNow]);
 
   const focusGroupInPlace = (groupId: string) => {
+    clearTaskSelection();
     setGraphFocus(null);
     setGraphGroupFocus(groupId);
   };
+  hopToProcessRef.current = focusGroupInPlace;
 
   const findHits = useMemo(() => {
     const q = findQ.trim().toLowerCase();
@@ -2753,13 +2806,17 @@ export function GraphView({ active = true }: { active?: boolean }) {
         const id = stepPagerNavRef.current.prevId;
         if (!id) return;
         e.preventDefault();
-        if (stepPagerNavRef.current.mode === "step") focusStepRef.current(id);
+        const mode = stepPagerNavRef.current.mode;
+        if (mode === "step") focusStepRef.current(id);
+        else if (mode === "process") hopToProcessRef.current(id);
         else hopToSystemRef.current(id);
       } else if (e.key === "ArrowRight") {
         const id = stepPagerNavRef.current.nextId;
         if (!id) return;
         e.preventDefault();
-        if (stepPagerNavRef.current.mode === "step") focusStepRef.current(id);
+        const mode = stepPagerNavRef.current.mode;
+        if (mode === "step") focusStepRef.current(id);
+        else if (mode === "process") hopToProcessRef.current(id);
         else hopToSystemRef.current(id);
       }
     };
@@ -3244,10 +3301,12 @@ export function GraphView({ active = true }: { active?: boolean }) {
   );
   const hopToSystem = useCallback(
     (id: string) => {
+      clearTaskSelection();
+      setGraphGroupFocus(null);
       setHopperProjectId(id);
       easeCameraToProject(id);
     },
-    [easeCameraToProject],
+    [clearTaskSelection, easeCameraToProject],
   );
   hopToSystemRef.current = hopToSystem;
 
@@ -4314,6 +4373,26 @@ export function GraphView({ active = true }: { active?: boolean }) {
     }
     if (d && Math.hypot(e.clientX - d.px, e.clientY - d.py) < 4) {
       clearTaskSelection();
+      const world = clientToWorld(e.clientX, e.clientY);
+      const regions = projectRegionsRef.current;
+      let headerId: string | null = null;
+      for (let i = regions.length - 1; i >= 0; i--) {
+        const r = regions[i];
+        if (
+          world.x >= r.minX &&
+          world.x <= r.maxX &&
+          world.y >= r.minY &&
+          world.y <= r.minY + REGION_LABEL_H
+        ) {
+          headerId = r.projectId;
+          break;
+        }
+      }
+      if (headerId) {
+        setGraphGroupFocus(null);
+        setGraphFocus(getGraphFocus() === headerId ? null : headerId);
+        setHopperProjectId(headerId);
+      }
     }
     if (!useSvgRenderer) updateCanvasHover(e.clientX, e.clientY);
   };
@@ -4662,54 +4741,98 @@ export function GraphView({ active = true }: { active?: boolean }) {
         presence="top"
         open
         label={
-          stepMode
+          hopperKind === "step"
             ? (selectedTask?.name ?? "")
-            : (hopperProject?.name ?? "")
+            : hopperKind === "process"
+              ? (focusedGroup?.name ?? "")
+              : (hopperProject?.name ?? "")
         }
         color={
-          stepMode
+          hopperKind === "step"
             ? null
-            : hopperProject
-              ? projectColor(hopperProject, layerFolders)
-              : null
+            : hopperKind === "process"
+              ? focusedGroup
+                ? groupColor(focusedGroup.id, groups)
+                : null
+              : hopperProject
+                ? projectColor(hopperProject, layerFolders)
+                : null
         }
         ariaLabel={
-          stepMode ? "Steps in this process" : "Systems"
+          hopperKind === "step"
+            ? "Steps in this process"
+            : hopperKind === "process"
+              ? "Processes in this system"
+              : "Systems"
         }
-        prevAriaLabel={stepMode ? "Previous step" : "Previous System"}
-        nextAriaLabel={stepMode ? "Next step" : "Next System"}
+        prevAriaLabel={
+          hopperKind === "step"
+            ? "Previous step"
+            : hopperKind === "process"
+              ? "Previous Process"
+              : "Previous System"
+        }
+        nextAriaLabel={
+          hopperKind === "step"
+            ? "Next step"
+            : hopperKind === "process"
+              ? "Next Process"
+              : "Next System"
+        }
         items={
-          stepMode
+          hopperKind === "step"
             ? stepSiblings.map((t) => ({ id: t.id, label: t.name }))
-            : layerProjects.map((p) => ({
-                id: p.id,
-                label: p.name,
-                color: projectColor(p, layerFolders),
-              }))
+            : hopperKind === "process"
+              ? processSiblings.map((g) => ({
+                  id: g.id,
+                  label: g.name,
+                  color: groupColor(g.id, groups),
+                }))
+              : layerProjects.map((p) => ({
+                  id: p.id,
+                  label: p.name,
+                  color: projectColor(p, layerFolders),
+                }))
         }
-        currentId={stepMode ? (selectedTask?.id ?? null) : currentHopperId}
+        currentId={
+          hopperKind === "step"
+            ? (selectedTask?.id ?? null)
+            : hopperKind === "process"
+              ? focusedGroupId
+              : currentHopperId
+        }
         onPick={
-          stepMode
+          hopperKind === "step"
             ? (id) => focusStep(id)
-            : (id) => hopToSystem(id)
+            : hopperKind === "process"
+              ? (id) => focusGroupInPlace(id)
+              : (id) => hopToSystem(id)
         }
         onPrev={
-          stepMode
+          hopperKind === "step"
             ? stepPagerPrev
               ? () => focusStep(stepPagerPrev.id)
               : null
-            : hopperPrevId
-              ? () => hopToSystem(hopperPrevId)
-              : null
+            : hopperKind === "process"
+              ? processPrev
+                ? () => focusGroupInPlace(processPrev.id)
+                : null
+              : hopperPrevId
+                ? () => hopToSystem(hopperPrevId)
+                : null
         }
         onNext={
-          stepMode
+          hopperKind === "step"
             ? stepPagerNext
               ? () => focusStep(stepPagerNext.id)
               : null
-            : hopperNextId
-              ? () => hopToSystem(hopperNextId)
-              : null
+            : hopperKind === "process"
+              ? processNext
+                ? () => focusGroupInPlace(processNext.id)
+                : null
+              : hopperNextId
+                ? () => hopToSystem(hopperNextId)
+                : null
         }
       />
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-[11px] text-muted-foreground sm:px-4">
@@ -5046,6 +5169,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
             hiddenIds={hiddenGroupIds}
             isEffectivelyHidden={isEffectivelyHidden}
             onToggle={toggleHiddenGroup}
+            selectedId={focusedGroupId}
+            onSelect={focusGroupInPlace}
           />
         ) : null}
 

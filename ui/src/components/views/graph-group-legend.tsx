@@ -16,6 +16,10 @@ type Props = {
   /** True if this group or an ancestor is hidden. */
   isEffectivelyHidden: (groupId: string) => boolean;
   onToggle: (groupId: string) => void;
+  /** Currently focused process (graph group focus). */
+  selectedId?: string | null;
+  /** Name click focuses this process. Color chip still hides. */
+  onSelect?: (groupId: string) => void;
 };
 
 function buildFilteredRows(
@@ -47,6 +51,8 @@ export function GraphGroupLegend({
   hiddenIds,
   isEffectivelyHidden,
   onToggle,
+  selectedId = null,
+  onSelect,
 }: Props) {
   const [collapsed, setCollapsed] = useState(true);
   const [query, setQuery] = useState("");
@@ -184,35 +190,44 @@ export function GraphGroupLegend({
                 const hidden = isEffectivelyHidden(g.id);
                 const selfHidden = hiddenIds.has(g.id);
                 const color = groupColor(g.id, allGroups);
+                const selected = selectedId === g.id;
+                const hideTitle = selfHidden
+                  ? "Show " + g.name
+                  : hidden
+                    ? g.name + " (hidden via parent)"
+                    : "Hide " + g.name + " and children";
                 return (
-                  <button
+                  <div
                     key={g.id}
-                    type="button"
-                    title={
-                      selfHidden
-                        ? "Show " + g.name
-                        : hidden
-                          ? g.name + " (hidden via parent)"
-                          : "Hide " + g.name + " and children"
-                    }
-                    onClick={() => onToggle(g.id)}
                     style={{ paddingLeft: 6 + g.depth * 10 }}
                     className={cn(
-                      "flex w-full items-center gap-2 rounded-md py-1 pr-1.5 text-left text-[11px] transition-opacity hover:bg-foreground/10",
+                      "flex w-full items-center gap-2 rounded-md py-1 pr-1.5 text-[11px] transition-opacity hover:bg-foreground/10",
                       hidden && "opacity-40",
+                      selected && "bg-foreground/10",
                     )}
                   >
                     {g.depth > 0 ? (
                       <span className="w-2 shrink-0 text-muted-foreground/50">└</span>
                     ) : null}
-                    <span
+                    <button
+                      type="button"
+                      title={hideTitle}
+                      aria-label={hideTitle}
+                      onClick={() => onToggle(g.id)}
                       className="h-2.5 w-2.5 shrink-0 rounded-sm border border-border"
                       style={{ background: color }}
                     />
-                    <MiddleTruncate className="min-w-0 flex-1 text-foreground/90">
-                      {g.name}
-                    </MiddleTruncate>
-                  </button>
+                    <button
+                      type="button"
+                      title={g.name}
+                      onClick={() => (onSelect ? onSelect(g.id) : onToggle(g.id))}
+                      className="min-w-0 flex-1 rounded-sm text-left outline-none hover:text-foreground focus-visible:bg-foreground/10"
+                    >
+                      <MiddleTruncate className="min-w-0 text-foreground/90">
+                        {g.name}
+                      </MiddleTruncate>
+                    </button>
+                  </div>
                 );
               })
             )}

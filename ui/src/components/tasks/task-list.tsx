@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { TaskRow } from "./task-row";
 import { useStore } from "@/lib/store";
 import {
@@ -41,7 +41,11 @@ import { GroupMenu } from "@/components/groups/group-menu";
 import { openOutlineLocal } from "@/lib/local-files";
 import { importFailMessage } from "@/lib/save-io";
 import { useOutlineTaskDrag } from "@/lib/outline-task-drag";
-import { peekOutlineReveal, takeOutlineReveal } from "@/components/tasks/outline-reveal";
+import {
+  peekOutlineReveal,
+  requestOutlineReveal,
+  takeOutlineReveal,
+} from "@/components/tasks/outline-reveal";
 import { markWatchedMemoryClean } from "@/lib/watched-file";
 import { cn } from "@/lib/utils";
 
@@ -64,7 +68,10 @@ export function TaskList({ search = "" }: { search?: string }) {
   const layerProjects = useOnLayerProjects();
   const openGroupGraph = useStore((s) => s.openGroupGraph);
   const setView = useStore((s) => s.setView);
+  const selectTask = useStore((s) => s.selectTask);
   const selectTasks = useStore((s) => s.selectTasks);
+  const clearTaskSelection = useStore((s) => s.clearTaskSelection);
+  const selectedTaskId = useStore((s) => s.selectedTaskId);
   const selectedTaskIds = useStore((s) => s.selectedTaskIds);
   const outlineNudgeGroups = useStore((s) => s.outlineNudgeGroups);
   const importSave = useStore((s) => s.importSave);
@@ -102,6 +109,8 @@ export function TaskList({ search = "" }: { search?: string }) {
   );
   const [forcedOpen, setForcedOpen] = useState<Set<string>>(() => new Set());
   const [hopperProjectId, setHopperProjectId] = useState<string | null>(null);
+  const [hopperGroupId, setHopperGroupId] = useState<string | null>(null);
+  const revealGroupTimer = useRef(0);
   const groupById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
   const groupIsCollapsed = (id: string) => {
     if (forcedOpen.has(id)) return false;
@@ -342,6 +351,77 @@ export function TaskList({ search = "" }: { search?: string }) {
     [filtered],
   );
 
+  const selectedTask = useMemo(() => {
+    if (selectedTaskIds.length !== 1 || !selectedTaskId) return null;
+    return tasks.find((t) => t.id === selectedTaskId) ?? null;
+  }, [selectedTaskId, selectedTaskIds.length, tasks]);
+  const hopperGroup =
+    hopperGroupId && groupById.has(hopperGroupId)
+      ? (groupById.get(hopperGroupId) ?? null)
+      : null;
+  const hopperKind: "step" | "process" | "system" = selectedTask
+    ? "step"
+    : hopperGroup
+      ? "process"
+      : "system";
+  const stepSiblings = useMemo(() => {
+    if (!selectedTask?.groupId) return [] as Task[];
+    return tasks.filter((t) => t.groupId === selectedTask.groupId);
+  }, [selectedTask, tasks]);
+  const processSiblings = useMemo(() => {
+    const pid = hopperGroup?.projectId;
+    if (!pid) return [] as ReturnType<typeof flattenGroupTree>;
+    return flattenGroupTree(groups, pid);
+  }, [hopperGroup, groups]);
+
+  useEffect(() => {
+    if (!selectedTask) return;
+    if (selectedTask.projectId) setHopperProjectId(selectedTask.projectId);
+    if (selectedTask.groupId) setHopperGroupId(selectedTask.groupId);
+  }, [selectedTask]);
+
+  useEffect(
+    () => () => window.clearTimeout(revealGroupTimer.current),
+    [],
+  );
+
+  const hopToProcess = (id: string) => {
+    const g = groupById.get(id);
+    if (!g) return;
+    clearTaskSelection();
+    setHopperGroupId(id);
+    setHopperProjectId(g.projectId);
+    const open = new Set<string>([g.projectId]);
+    let current = g.parentId ?? null;
+    while (current) {
+      open.add(current);
+      current = groupById.get(current)?.parentId ?? null;
+    }
+    setForcedOpen((prev) => {
+      const next = new Set(prev);
+      for (const x of open) next.add(x);
+      return next;
+    });
+    window.clearTimeout(revealGroupTimer.current);
+    revealGroupTimer.current = window.setTimeout(() => {
+      const el = document.querySelector(
+        `[data-outline-group="${CSS.escape(id)}"]`,
+      );
+      if (!(el instanceof HTMLElement)) return;
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 400);
+  };
+
+  const hopToOutlineStep = (id: string) => {
+    selectTask(id);
+    requestOutlineReveal(id);
+  };
+
+  const hopToOutlineSystem = (id: string) => {
+    setHopperProjectId(id);
+    setHopperGroupId(null);
+  };
+
   const renderRows = (list: Task[]) =>
     list.map((task) => (
       <TaskRow
@@ -370,10 +450,14 @@ export function TaskList({ search = "" }: { search?: string }) {
         >
         <div className="min-h-0 overflow-hidden">
         <div
+          data-outline-group={g.id}
           data-drop-group={dragEnabled ? g.id : undefined}
           className={cn(
             "mb-4 rounded-lg transition-colors",
             isGroupDropTarget(g.id) && "bg-primary/5 ring-1 ring-primary/30",
+            hopperKind === "process" &&
+              hopperGroupId === g.id &&
+              "bg-primary/5 ring-1 ring-primary/30",
             "data-[drop-over]:bg-primary/5 data-[drop-over]:ring-1 data-[drop-over]:ring-primary/30",
           )}
           style={{ marginLeft: g.depth * 12 }}
@@ -387,6 +471,7 @@ export function TaskList({ search = "" }: { search?: string }) {
             onToggle={() => {
               setOneGroupFold(g.id, !groupIsCollapsed(g.id));
             }}
+            onSelect={() => hopToProcess(g.id)}
             className="mb-1 px-2"
           >
             <Button
@@ -509,11 +594,19 @@ export function TaskList({ search = "" }: { search?: string }) {
   const isEmpty = filtered.length === 0;
   const hopperIds = layerProjects.map((p) => p.id);
   const shownProjectId =
-    hopperProjectId && hopperIds.includes(hopperProjectId)
-      ? hopperProjectId
-      : projectId && hopperIds.includes(projectId)
-        ? projectId
-        : (hopperIds[0] ?? null);
+    hopperKind === "process" &&
+    hopperGroup &&
+    hopperIds.includes(hopperGroup.projectId)
+      ? hopperGroup.projectId
+      : hopperKind === "step" &&
+          selectedTask &&
+          hopperIds.includes(selectedTask.projectId)
+        ? selectedTask.projectId
+        : hopperProjectId && hopperIds.includes(hopperProjectId)
+          ? hopperProjectId
+          : projectId && hopperIds.includes(projectId)
+            ? projectId
+            : (hopperIds[0] ?? null);
   const shownProject =
     (shownProjectId
       ? layerProjects.find((p) => p.id === shownProjectId)
@@ -523,6 +616,24 @@ export function TaskList({ search = "" }: { search?: string }) {
   const hopperNextId =
     hopperIndex >= 0 && hopperIndex < hopperIds.length - 1
       ? hopperIds[hopperIndex + 1]!
+      : null;
+  const stepSiblingIndex = selectedTask
+    ? stepSiblings.findIndex((t) => t.id === selectedTask.id)
+    : -1;
+  const stepPagerPrev =
+    stepSiblingIndex > 0 ? stepSiblings[stepSiblingIndex - 1]! : null;
+  const stepPagerNext =
+    stepSiblingIndex >= 0 && stepSiblingIndex < stepSiblings.length - 1
+      ? stepSiblings[stepSiblingIndex + 1]!
+      : null;
+  const processIndex = hopperGroup
+    ? processSiblings.findIndex((g) => g.id === hopperGroup.id)
+    : -1;
+  const processPrev =
+    processIndex > 0 ? processSiblings[processIndex - 1]! : null;
+  const processNext =
+    processIndex >= 0 && processIndex < processSiblings.length - 1
+      ? processSiblings[processIndex + 1]!
       : null;
   const shownTasks = shownProject
     ? sorted.filter((t) => t.projectId === shownProject.id)
@@ -571,30 +682,102 @@ export function TaskList({ search = "" }: { search?: string }) {
         </EmptyState>
       ) : (
         <>
-          {shownProject ? (
+          {shownProject || hopperKind !== "system" ? (
             <HopPager
               presence="top"
-              label={shownProject.name}
-              color={projectColor(shownProject, layerFolders)}
-              ariaLabel="Systems"
-              prevAriaLabel="Previous System"
-              nextAriaLabel="Next System"
-              items={layerProjects.map((p) => ({
-                id: p.id,
-                label: p.name,
-                color: projectColor(p, layerFolders),
-              }))}
-              currentId={shownProject.id}
-              onPick={(id) => setHopperProjectId(id)}
+              label={
+                hopperKind === "step"
+                  ? (selectedTask?.name ?? "")
+                  : hopperKind === "process"
+                    ? (hopperGroup?.name ?? "")
+                    : (shownProject?.name ?? "")
+              }
+              color={
+                hopperKind === "step"
+                  ? null
+                  : hopperKind === "process"
+                    ? hopperGroup
+                      ? groupColor(hopperGroup.id, groups)
+                      : null
+                    : shownProject
+                      ? projectColor(shownProject, layerFolders)
+                      : null
+              }
+              ariaLabel={
+                hopperKind === "step"
+                  ? "Steps in this process"
+                  : hopperKind === "process"
+                    ? "Processes in this system"
+                    : "Systems"
+              }
+              prevAriaLabel={
+                hopperKind === "step"
+                  ? "Previous step"
+                  : hopperKind === "process"
+                    ? "Previous Process"
+                    : "Previous System"
+              }
+              nextAriaLabel={
+                hopperKind === "step"
+                  ? "Next step"
+                  : hopperKind === "process"
+                    ? "Next Process"
+                    : "Next System"
+              }
+              items={
+                hopperKind === "step"
+                  ? stepSiblings.map((t) => ({ id: t.id, label: t.name }))
+                  : hopperKind === "process"
+                    ? processSiblings.map((g) => ({
+                        id: g.id,
+                        label: g.name,
+                        color: groupColor(g.id, groups),
+                      }))
+                    : layerProjects.map((p) => ({
+                        id: p.id,
+                        label: p.name,
+                        color: projectColor(p, layerFolders),
+                      }))
+              }
+              currentId={
+                hopperKind === "step"
+                  ? (selectedTask?.id ?? null)
+                  : hopperKind === "process"
+                    ? (hopperGroup?.id ?? null)
+                    : (shownProject?.id ?? null)
+              }
+              onPick={
+                hopperKind === "step"
+                  ? (id) => hopToOutlineStep(id)
+                  : hopperKind === "process"
+                    ? (id) => hopToProcess(id)
+                    : (id) => hopToOutlineSystem(id)
+              }
               onPrev={
-                hopperPrevId
-                  ? () => setHopperProjectId(hopperPrevId)
-                  : null
+                hopperKind === "step"
+                  ? stepPagerPrev
+                    ? () => hopToOutlineStep(stepPagerPrev.id)
+                    : null
+                  : hopperKind === "process"
+                    ? processPrev
+                      ? () => hopToProcess(processPrev.id)
+                      : null
+                    : hopperPrevId
+                      ? () => hopToOutlineSystem(hopperPrevId)
+                      : null
               }
               onNext={
-                hopperNextId
-                  ? () => setHopperProjectId(hopperNextId)
-                  : null
+                hopperKind === "step"
+                  ? stepPagerNext
+                    ? () => hopToOutlineStep(stepPagerNext.id)
+                    : null
+                  : hopperKind === "process"
+                    ? processNext
+                      ? () => hopToProcess(processNext.id)
+                      : null
+                    : hopperNextId
+                      ? () => hopToOutlineSystem(hopperNextId)
+                      : null
               }
             />
           ) : null}

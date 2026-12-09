@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { IconButton } from "@/components/ui/button";
 import { ColorDot } from "@/components/ui/color-dot";
@@ -64,6 +64,91 @@ function HopPagerPresence({
       }}
     >
       {children}
+    </div>
+  );
+}
+
+function HopPagerName({
+  color,
+  label,
+}: {
+  color?: string | null;
+  label: string;
+}) {
+  return (
+    <>
+      {color ? <ColorDot color={color} className="h-2 w-2" /> : null}
+      <MiddleTruncate
+        className="min-w-0 flex-1 text-center text-[12px] font-medium text-foreground"
+        title={label}
+      >
+        {label}
+      </MiddleTruncate>
+    </>
+  );
+}
+
+/** Crossfade the pill label when the selected kind or item changes. */
+function HopPagerLabelSwap({
+  swapKey,
+  color,
+  label,
+}: {
+  swapKey: string;
+  color?: string | null;
+  label: string;
+}) {
+  const [live, setLive] = useState({ swapKey, color, label });
+  const [leaving, setLeaving] = useState<{
+    swapKey: string;
+    color?: string | null;
+    label: string;
+  } | null>(null);
+  const liveRef = useRef(live);
+  liveRef.current = live;
+
+  useLayoutEffect(() => {
+    const prev = liveRef.current;
+    if (
+      swapKey === prev.swapKey &&
+      label === prev.label &&
+      (color ?? null) === (prev.color ?? null)
+    ) {
+      return;
+    }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setLive({ swapKey, color, label });
+      setLeaving(null);
+      return;
+    }
+    setLeaving(prev);
+    setLive({ swapKey, color, label });
+    const t = window.setTimeout(() => setLeaving(null), HOP_PAGER_MS);
+    return () => window.clearTimeout(t);
+  }, [swapKey, color, label]);
+
+  const fade = (name: "in" | "out") =>
+    ({
+      animation: `hop-label-${name} ${HOP_PAGER_MS}ms cubic-bezier(0.33, 1, 0.68, 1) both`,
+    }) as const;
+
+  return (
+    <div className="relative flex min-w-0 flex-1 items-center justify-center gap-1.5">
+      {leaving ? (
+        <div
+          className="pointer-events-none absolute inset-0 flex items-center justify-center gap-1.5"
+          style={fade("out")}
+          aria-hidden
+        >
+          <HopPagerName color={leaving.color} label={leaving.label} />
+        </div>
+      ) : null}
+      <div
+        className="flex min-w-0 flex-1 items-center justify-center gap-1.5"
+        style={leaving ? fade("in") : undefined}
+      >
+        <HopPagerName color={live.color} label={live.label} />
+      </div>
     </div>
   );
 }
@@ -156,15 +241,11 @@ export function HopPager({
   const labelClass =
     "flex min-w-0 flex-1 items-center justify-center gap-1.5 px-1.5";
   const name = (
-    <>
-      {color ? <ColorDot color={color} className="h-2 w-2" /> : null}
-      <MiddleTruncate
-        className="min-w-0 flex-1 text-center text-[12px] font-medium text-foreground"
-        title={label}
-      >
-        {label}
-      </MiddleTruncate>
-    </>
+    <HopPagerLabelSwap
+      swapKey={`${currentId ?? ""}:${label}:${color ?? ""}`}
+      color={color}
+      label={label}
+    />
   );
 
   const onMenuKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {

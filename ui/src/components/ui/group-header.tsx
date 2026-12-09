@@ -11,6 +11,7 @@ export function GroupHeader({
   collapsed,
   canCollapse,
   onToggle,
+  onSelect,
   children,
   className,
 }: {
@@ -20,10 +21,13 @@ export function GroupHeader({
   collapsed?: boolean;
   canCollapse?: boolean;
   onToggle?: () => void;
+  /** Name click selects this process. Chevron still folds when `onToggle` is set. */
+  onSelect?: () => void;
   children?: ReactNode;
   className?: string;
 }) {
   const foldable = !!canCollapse && !!onToggle;
+  const nameSelects = !!onSelect;
 
   return (
     <div className={cn("flex items-center gap-1.5 px-1", className)}>
@@ -48,13 +52,14 @@ export function GroupHeader({
         <span className="inline-block w-5 shrink-0" />
       ) : null}
       <ColorDot color={color} />
-      {foldable ? (
+      {foldable || nameSelects ? (
         <button
           type="button"
           className="min-w-0 flex-1 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
           onClick={(e) => {
             e.stopPropagation();
-            onToggle();
+            if (onSelect) onSelect();
+            else onToggle?.();
           }}
         >
           <MiddleTruncate>{name}</MiddleTruncate>

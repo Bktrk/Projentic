@@ -78,6 +78,7 @@ function GraphNavTree({ onNavigate }: { onNavigate: () => void }) {
   const folders = useStore((s) => s.layerFolders ?? []);
   const setView = useStore((s) => s.setView);
   const setSidebarOpen = useStore((s) => s.setSidebarOpen);
+  const clearTaskSelection = useStore((s) => s.clearTaskSelection);
   const { expanded, toggle } = useStoredExpanded(GRAPH_TREE_STORAGE_KEY);
 
   const nodes = useMemo(
@@ -117,6 +118,7 @@ function GraphNavTree({ onNavigate }: { onNavigate: () => void }) {
       onSelect={(id) => {
         const node = byId.get(id);
         if (!node) return;
+        clearTaskSelection();
         if (node.kind === "project") {
           // Focus only. setActiveProject swaps settings and remounts the layout.
           setGraphGroupFocus(null);
