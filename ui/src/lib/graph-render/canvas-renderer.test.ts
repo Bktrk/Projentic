@@ -4,6 +4,12 @@
  */
 import { createCanvasRenderer } from "./canvas-renderer";
 import { SCENE_HIDE_MS } from "../graph-ease";
+import {
+  LOD_FULL_K,
+  LOD_HIT_MIN_SCREEN_PX,
+  LOD_SQUARE_RX_SCREEN_PX,
+  LOD_SQUARE_SCREEN_PX,
+} from "./draw-nodes";
 import type { SceneEdge, SceneNode, SceneRegion, Theme } from "./types";
 import type { ForceBody } from "../graph-forces";
 
@@ -634,9 +640,58 @@ function testRectFrameWrapsAndEases() {
   assertClose(prev, shrunk, "ends on the wrap");
 }
 
+function testZoomLodSquaresAndHitFloor() {
+  const { renderer, clock, ctx } = mountedRenderer();
+  renderer.setTheme(theme);
+  renderer.setScene({ nodes: [node("a")], edges: [], regions: [] });
+  renderer.setPositions(new Map([["a", body("a", 40, 40)]]));
+
+  renderer.setCamera({ x: 0, y: 0, k: LOD_FULL_K });
+  clock.flush(16);
+  const card = ctx.ops.filter((o) => o.op === "roundRect").pop();
+  assert(card, "card at k=0.5");
+  assertEqual(card!.w, 152, "full card width");
+  assertEqual(card!.h, 48, "full card height");
+  assert(
+    ctx.ops.some((o) => o.op === "fillText" && o.text === "a"),
+    "label at k=0.5",
+  );
+  assertEqual(renderer.hitTest(40, 40)?.id, "a", "center hits");
+  assertEqual(renderer.hitTest(40 - 70, 40)?.id, "a", "card edge hits at k=0.5");
+
+  ctx.ops.length = 0;
+  const k = 0.25;
+  renderer.setCamera({ x: 0, y: 0, k });
+  clock.flush(32);
+  assert(
+    !ctx.ops.some((o) => o.op === "fillText" && o.text === "a"),
+    "no node label in square mode",
+  );
+  const sq = ctx.ops.find((o) => o.op === "roundRect");
+  assert(sq, "square drawn");
+  assertClose(sq!.w as number, LOD_SQUARE_SCREEN_PX / k, "square world w");
+  assertClose(sq!.h as number, LOD_SQUARE_SCREEN_PX / k, "square world h");
+  assertClose(sq!.r as number, LOD_SQUARE_RX_SCREEN_PX / k, "rx ~2 screen px");
+  assertEqual(renderer.hitTest(40, 40)?.id, "a", "square center hits");
+  assertEqual(renderer.hitTest(40 - 70, 40), null, "old card edge misses");
+  const floorHalf = LOD_HIT_MIN_SCREEN_PX / k / 2;
+  const drawnHalf = LOD_SQUARE_SCREEN_PX / k / 2;
+  assertEqual(
+    renderer.hitTest(40 + (drawnHalf + floorHalf) / 2, 40)?.id,
+    "a",
+    "hit floor is larger than the square",
+  );
+  assertEqual(
+    renderer.hitTest(40 + floorHalf + 2, 40),
+    null,
+    "past the hit floor misses",
+  );
+}
+
 const tests: [string, () => void][] = [
   ["hide-all-Systems fades cards and boxes, leaves the dot grid", testHideSystemsFadesSceneLeavesGrid],
   ["rect frames grow immediately and ease shrink", testRectFrameWrapsAndEases],
+  ["zoom lod: full card at 0.5, square at low k, hit floor", testZoomLodSquaresAndHitFloor],
   ["setters only mark dirty (no sync paint)", testSettersDoNotPaintSync],
   ["invalidate coalesces to one rAF", testInvalidateCoalesces],
   ["idle invalidate is zero work", testIdleZeroWork],

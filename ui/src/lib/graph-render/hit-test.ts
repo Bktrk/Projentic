@@ -1,3 +1,4 @@
+import { lodHitSize, nodeLodT } from "./draw-nodes";
 import {
   NODE_H,
   NODE_W,
@@ -161,22 +162,55 @@ function isHitCandidate(node: SceneNode): boolean {
   return node.clickable && node.depthOp >= CLICKABLE_DEPTH_OP;
 }
 
+const lodHitScratch: { hw: number; hh: number; rx: number } = {
+  hw: 0,
+  hh: 0,
+  rx: 0,
+};
+
 /**
  * World-space hit. Topmost (last drawn) candidate wins; its pin (when
  * pinned) beats its card. Skip `!clickable` and `depthOp < 0.15`.
+ * `k` is camera zoom: hit rect matches the drawn lod size, with a ~16
+ * screen-px floor so zoomed-out squares stay easy to grab.
  */
-export function hitTest(index: HitIndex, wx: number, wy: number): Hit {
+export function hitTest(
+  index: HitIndex,
+  wx: number,
+  wy: number,
+  k = 1,
+): Hit {
   const key = bucketKey(cellOf(wx, index.cellSize), cellOf(wy, index.cellSize));
   const bucket = index.buckets.get(key);
   if (!bucket) return null;
+  const lod = nodeLodT(k);
+  const hit = lodHitScratch;
   for (let i = bucket.length - 1; i >= 0; i--) {
     const entry = index.entries[bucket[i]];
     const node = entry.node;
     if (!isHitCandidate(node)) continue;
-    const local = toCard(wx, wy, entry.vis, node.depthScale);
-    if (!local) continue;
-    if (node.pinned && pinHits(local)) return { kind: "pin", id: node.id };
-    if (nodeHits(local)) return { kind: "node", id: node.id };
+    if (lod <= 0) {
+      const local = toCard(wx, wy, entry.vis, node.depthScale);
+      if (!local) continue;
+      if (node.pinned && pinHits(local)) return { kind: "pin", id: node.id };
+      if (nodeHits(local)) return { kind: "node", id: node.id };
+      continue;
+    }
+    lodHitSize(node.depthScale, k, lod, hit);
+    const vis = entry.vis;
+    if (
+      pointInRoundedRect(
+        wx,
+        wy,
+        vis.cx - hit.hw,
+        vis.cy - hit.hh,
+        hit.hw * 2,
+        hit.hh * 2,
+        hit.rx,
+      )
+    ) {
+      return { kind: "node", id: node.id };
+    }
   }
   return null;
 }

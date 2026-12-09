@@ -90,17 +90,127 @@ function drawLabelStrike(
   ctx.fillRect(x, y - offset - thickness / 2, textMetrics.width, thickness);
 }
 
+/** Zoom at and above this is a full card (same as today). */
+export const LOD_FULL_K = 0.5;
+/** Zoom at and below this is a solid square; between this and `LOD_FULL_K` morphs. */
+export const LOD_SQUARE_K = 0.35;
+/** Square size in CSS pixels (world = this / k). Mid of the 10–14px range. */
+export const LOD_SQUARE_SCREEN_PX = 12;
+/** Square corner radius in CSS pixels (world = this / k). */
+export const LOD_SQUARE_RX_SCREEN_PX = 2;
+/** Minimum hit square in CSS pixels so tiny squares stay easy to grab. */
+export const LOD_HIT_MIN_SCREEN_PX = 16;
+
+/**
+ * Smoothstep 0 (full card) → 1 (square).
+ * 0 at k >= 0.5, 1 at k <= 0.35, continuous in between.
+ */
+export function nodeLodT(k: number): number {
+  const zoom = k > 0 ? k : 1;
+  if (zoom >= LOD_FULL_K) return 0;
+  if (zoom <= LOD_SQUARE_K) return 1;
+  const u = (LOD_FULL_K - zoom) / (LOD_FULL_K - LOD_SQUARE_K);
+  return u * u * (3 - 2 * u);
+}
+
+/** World-space square size at zoom k (ignores depth; uniform on screen). */
+export function lodSquareWorld(k: number): number {
+  const zoom = k > 0 ? k : 1;
+  return LOD_SQUARE_SCREEN_PX / zoom;
+}
+
+/** World-space square corner radius at zoom k. */
+export function lodSquareRxWorld(k: number): number {
+  const zoom = k > 0 ? k : 1;
+  return LOD_SQUARE_RX_SCREEN_PX / zoom;
+}
+
+export type LodHitSize = { hw: number; hh: number; rx: number };
+
+/**
+ * Hit half-extents at zoom k. Drawn size, then floored to ~16 screen px.
+ * Writes into `out` (no allocation). `lod` is `nodeLodT(k)`.
+ */
+export function lodHitSize(
+  depthScale: number,
+  k: number,
+  lod: number,
+  out: LodHitSize,
+): void {
+  const zoom = k > 0 ? k : 1;
+  const sc = depthScale || 1;
+  const sq = LOD_SQUARE_SCREEN_PX / zoom;
+  const sqRx = LOD_SQUARE_RX_SCREEN_PX / zoom;
+  const cardW = NODE_W * sc;
+  const cardH = NODE_H * sc;
+  const w = cardW + (sq - cardW) * lod;
+  const h = cardH + (sq - cardH) * lod;
+  const minHalf = LOD_HIT_MIN_SCREEN_PX / zoom / 2;
+  out.hw = w * 0.5 < minHalf ? minHalf : w * 0.5;
+  out.hh = h * 0.5 < minHalf ? minHalf : h * 0.5;
+  out.rx = CARD_RX * sc + (sqRx - CARD_RX * sc) * lod;
+}
+
+/**
+ * Solid squares, world space. No save/restore, no text, no per-node alloc.
+ * Cheaper than cards: one fillStyle + roundRect + fill per node.
+ */
+function drawNodeSquares(
+  ctx: CanvasRenderingContext2D,
+  nodes: SceneNode[],
+  pos: Map<string, { x: number; y: number }>,
+  zoom: number,
+): void {
+  const size = LOD_SQUARE_SCREEN_PX / zoom;
+  const rx = LOD_SQUARE_RX_SCREEN_PX / zoom;
+  const hw = size * 0.5;
+  const baseAlpha = ctx.globalAlpha;
+  let lastMul = 1;
+  let lastFill = "";
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    const veil = n.groupOpacity ?? 1;
+    if (n.depthOp <= 0 || veil <= 0 || n.rectOpacity <= 0) continue;
+    const p = pos.get(n.id);
+    if (!p) continue;
+    const sc = n.depthScale;
+    const cx = p.x - NODE_W / 2 + (NODE_W / 2) * sc;
+    const cy = p.y - NODE_H / 2 + n.depthTy + (NODE_H / 2) * sc;
+    const mul = veil * n.rectOpacity;
+    if (mul !== lastMul) {
+      ctx.globalAlpha = baseAlpha * mul;
+      lastMul = mul;
+    }
+    if (n.fill !== lastFill) {
+      ctx.fillStyle = n.fill;
+      lastFill = n.fill;
+    }
+    ctx.beginPath();
+    ctx.roundRect(cx - hw, cy - hw, size, size, rx);
+    ctx.fill();
+  }
+  if (lastMul !== 1) ctx.globalAlpha = baseAlpha;
+}
 
 /**
  * Paint node cards in array order (later = on top).
  * `pos` is ForceBody center, same as SVG `n.x`/`n.y`.
+ * `k` is camera zoom; at k >= 0.5 this matches the previous card draw exactly.
  */
 export function drawNodes(
   ctx: CanvasRenderingContext2D,
   nodes: SceneNode[],
   pos: Map<string, { x: number; y: number }>,
   theme: Theme,
+  k = 1,
 ): void {
+  const zoom = k > 0 ? k : 1;
+  const lod = nodeLodT(zoom);
+  if (lod >= 1) {
+    drawNodeSquares(ctx, nodes, pos, zoom);
+    return;
+  }
+
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i];
     const veil = n.groupOpacity ?? 1;
@@ -116,6 +226,22 @@ export function drawNodes(
     // Multiply so a parent scene alpha (hide-all-Systems) is inherited.
     if (veil !== 1) ctx.globalAlpha *= veil;
 
+    let rectX = 0;
+    let rectY = 0;
+    let rectW = NODE_W;
+    let rectH = NODE_H;
+    let rectRx = CARD_RX;
+    if (lod > 0) {
+      const sc = n.depthScale || 1;
+      const sqLocal = LOD_SQUARE_SCREEN_PX / zoom / sc;
+      rectW = NODE_W + (sqLocal - NODE_W) * lod;
+      rectH = NODE_H + (sqLocal - NODE_H) * lod;
+      rectX = (NODE_W - rectW) * 0.5;
+      rectY = (NODE_H - rectH) * 0.5;
+      rectRx =
+        CARD_RX + (LOD_SQUARE_RX_SCREEN_PX / zoom / sc - CARD_RX) * lod;
+    }
+
     ctx.save();
     ctx.globalAlpha *= n.rectOpacity;
     ctx.fillStyle = n.fill;
@@ -123,10 +249,13 @@ export function drawNodes(
     ctx.lineWidth = n.strokeWidth;
     ctx.setLineDash([]);
     ctx.beginPath();
-    ctx.roundRect(0, 0, NODE_W, NODE_H, CARD_RX);
+    ctx.roundRect(rectX, rectY, rectW, rectH, rectRx);
     ctx.fill();
+    if (lod > 0) ctx.globalAlpha *= 1 - lod;
     ctx.stroke();
     ctx.restore();
+
+    if (lod > 0) ctx.globalAlpha *= 1 - lod;
 
     ctx.fillStyle = n.badgeFill;
     ctx.beginPath();

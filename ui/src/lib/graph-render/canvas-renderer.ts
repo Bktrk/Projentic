@@ -278,7 +278,7 @@ export function createCanvasRenderer(
     if (sceneAlpha > 0) {
       drawRegions(g, scene.regions, theme, k);
       drawEdges(g, scene.edges, nodesById, pos, theme);
-      drawNodes(g, scene.nodes, pos, theme);
+      drawNodes(g, scene.nodes, pos, theme, k);
     }
     g.restore();
     drawMarquee(g, overlay.marquee ?? null, theme, k);
@@ -353,7 +353,7 @@ export function createCanvasRenderer(
     invalidate,
     hitTest(wx: number, wy: number): Hit {
       if (sceneHide) return null;
-      return hitIndexTest(ensureHitIndex(), wx, wy);
+      return hitIndexTest(ensureHitIndex(), wx, wy, cam.k || 1);
     },
     nodesInRect(
       minX: number,
