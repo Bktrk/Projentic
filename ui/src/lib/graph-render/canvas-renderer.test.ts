@@ -6,6 +6,13 @@ import { createCanvasRenderer } from "./canvas-renderer";
 import type { SceneEdge, SceneNode, SceneRegion, Theme } from "./types";
 import type { ForceBody } from "../graph-forces";
 
+if (typeof globalThis.Path2D === "undefined") {
+  (globalThis as unknown as { Path2D: new () => Path2D }).Path2D = class {
+    moveTo() {}
+    arc() {}
+  } as unknown as new () => Path2D;
+}
+
 function fail(msg: string): never {
   throw new Error(msg);
 }
@@ -148,8 +155,8 @@ function recordingCtx() {
     stroke() {
       ops.push({ op: "stroke" });
     },
-    fill() {
-      ops.push({ op: "fill" });
+    fill(path?: Path2D) {
+      ops.push(path ? { op: "fill", path: true } : { op: "fill" });
     },
     fillText(text: string, x: number, y: number) {
       ops.push({ op: "fillText", text, x, y });

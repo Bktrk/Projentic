@@ -2198,14 +2198,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
     setSimRunning(true);
   }, []);
 
-  // Pads fall asleep after quiet ticks, and the rAF loop only starts when
-  // `simRunning` is already true. First show and switching back both need a
-  // wake or the graph sits still until Reset / a drag.
-  useEffect(() => {
-    if (!active || !isForce) return;
-    wakeSim();
-  }, [active, isForce, wakeSim]);
-
   const applyDragEase = useCallback((now: number): boolean => {
     const drag = dragNode.current;
     if (!drag?.moved) return true;
