@@ -44,9 +44,6 @@ const DepsView = lazy(() =>
 const NotesView = lazy(() =>
   import("@/components/views/notes-view").then((m) => ({ default: m.NotesView })),
 );
-const GalleryView = lazy(() =>
-  import("@/components/views/gallery-view").then((m) => ({ default: m.GalleryView })),
-);
 const AgentJobsView = lazy(() =>
   import("@/components/views/agent-jobs-view").then((m) => ({ default: m.AgentJobsView })),
 );
@@ -332,7 +329,6 @@ export function App() {
     (selectedTaskIds.length > 0 || !!selectedTaskId) &&
     view !== "notes" &&
     view !== "settings" &&
-    view !== "gallery" &&
     view !== "agent-jobs" &&
     view !== "checklists" &&
     view !== "test" &&
@@ -376,7 +372,6 @@ export function App() {
                         )}
                         {pane("deps", <LazyPane><DepsView /></LazyPane>)}
                         {pane("notes", <LazyPane><NotesView /></LazyPane>)}
-                        {pane("gallery", <LazyPane><GalleryView /></LazyPane>)}
                         {pane("agent-jobs", <LazyPane><AgentJobsView /></LazyPane>)}
                         {pane("settings", <LazyPane><SettingsView /></LazyPane>)}
                         {pane("test", <LazyPane><TestView /></LazyPane>)}

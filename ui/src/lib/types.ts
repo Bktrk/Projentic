@@ -19,7 +19,6 @@ export type ViewType =
   | "checklists"
   | "calendar"
   | "notes"
-  | "gallery"
   | "agent-jobs"
   | "settings"
   | "test";
@@ -84,13 +83,12 @@ export const DEFAULT_NAV_ORDER: ViewType[] = [
   "graph",
   "deps",
   "notes",
-  "gallery",
   "agent-jobs",
   "settings",
   "test",
 ];
 
-/** Board, Checklists, and Calendar now open as Planning. */
+/** Board, Checklists, and Calendar open as Planning. Gallery opens as Notes. */
 export function coerceNavView(
   view: string | null | undefined,
   fallback: ViewType = "list",
@@ -103,6 +101,7 @@ export function coerceNavView(
   ) {
     return "planning";
   }
+  if (view === "gallery") return "notes";
   if (view && (DEFAULT_NAV_ORDER as readonly string[]).includes(view)) {
     return view as ViewType;
   }
@@ -127,6 +126,7 @@ export function mergeNavOrder(order?: readonly string[] | null): ViewType[] {
       placePlanning();
       continue;
     }
+    if (id === "gallery") continue;
     if (!DEFAULT_NAV_ORDER.includes(id as ViewType) || seen.has(id as ViewType)) continue;
     seen.add(id as ViewType);
     out.push(id as ViewType);

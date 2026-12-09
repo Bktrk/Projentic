@@ -263,7 +263,6 @@ export function SettingsView() {
                   graph: "Graph",
                   deps: "Relationships",
                   notes: "Notes",
-                  gallery: "Gallery",
                   "agent-jobs": "Agent jobs",
                   settings: "Settings",
                   test: "Test",

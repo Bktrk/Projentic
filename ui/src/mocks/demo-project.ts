@@ -24,6 +24,7 @@ const VIEW_ALIASES: Record<string, ViewType> = {
   relationship: "deps",
   "agent jobs": "agent-jobs",
   agents: "agent-jobs",
+  gallery: "notes",
 };
 
 /** `?view=planning` (or a nav label such as Outline) selects that view after load. */
