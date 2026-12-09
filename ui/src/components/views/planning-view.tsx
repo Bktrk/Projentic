@@ -162,8 +162,18 @@ const DayCell = memo(function DayCell({
   return (
     <div
       data-drop-day={key}
+      role="button"
+      tabIndex={0}
+      onClick={() => onOpenDay?.(key)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpenDay?.(key);
+        }
+      }}
       className={cn(
-        "flex min-h-[4.5rem] flex-col rounded-lg border bg-card px-1 py-1 data-[drop-over]:border-primary data-[drop-over]:bg-primary/10 data-[drop-over]:ring-1 data-[drop-over]:ring-primary/30",
+        "flex min-h-[4.5rem] cursor-pointer flex-col rounded-lg border bg-card px-1 py-1 data-[drop-over]:border-primary data-[drop-over]:bg-primary/10 data-[drop-over]:ring-1 data-[drop-over]:ring-primary/30",
+        "transition-colors hover:border-primary/40 hover:bg-secondary/30",
         today ? "border-primary" : "border-border",
         !inMonth && "opacity-40",
         focusedWeek && inMonth && !today && "bg-secondary/40",

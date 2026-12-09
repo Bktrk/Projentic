@@ -56,6 +56,17 @@ import { peekOutlineReveal, takeOutlineReveal } from "@/components/tasks/outline
 import { markWatchedMemoryClean } from "@/lib/watched-file";
 import { cn } from "@/lib/utils";
 
+/** Per-id collapse overlay. Collapse-all writes every id; toggling one writes only that id. */
+function foldIds(
+  prev: Map<string, boolean>,
+  ids: Iterable<string>,
+  collapsed: boolean,
+): Map<string, boolean> {
+  const next = new Map(prev);
+  for (const id of ids) next.set(id, collapsed);
+  return next;
+}
+
 export function TaskList({ search = "" }: { search?: string }) {
   const projectId = useStore((s) => s.activeProjectId);
   const tags = useLayerTags();
@@ -96,26 +107,22 @@ export function TaskList({ search = "" }: { search?: string }) {
     () => new Set(collapsedProjectIds),
     [collapsedProjectIds],
   );
-  const [projectFold, setProjectFold] = useState<"open" | "closed" | null>(null);
-  const [groupFold, setGroupFold] = useState<"open" | "closed" | null>(null);
-  const [projectGroupFold, setProjectGroupFold] = useState<
-    Map<string, "open" | "closed">
-  >(() => new Map());
+  const [projectFoldById, setProjectFoldById] = useState<Map<string, boolean>>(
+    () => new Map(),
+  );
+  const [groupFoldById, setGroupFoldById] = useState<Map<string, boolean>>(
+    () => new Map(),
+  );
   const [forcedOpen, setForcedOpen] = useState<Set<string>>(() => new Set());
   const groupById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
   const groupIsCollapsed = (id: string) => {
     if (forcedOpen.has(id)) return false;
-    const local = projectGroupFold.get(groupById.get(id)?.projectId ?? "");
-    if (local === "closed") return true;
-    if (local === "open") return false;
-    if (groupFold === "closed") return true;
-    if (groupFold === "open") return false;
+    if (groupFoldById.has(id)) return groupFoldById.get(id)!;
     return collapsedGroups.has(id);
   };
   const projectIsCollapsed = (id: string) => {
     if (forcedOpen.has(id)) return false;
-    if (projectFold === "closed") return true;
-    if (projectFold === "open") return false;
+    if (projectFoldById.has(id)) return projectFoldById.get(id)!;
     return collapsedProjects.has(id);
   };
   const dropForced = (ids: Iterable<string>) => {
@@ -128,6 +135,16 @@ export function TaskList({ search = "" }: { search?: string }) {
       }
       return next ?? prev;
     });
+  };
+  const setOneGroupFold = (id: string, collapsed: boolean) => {
+    dropForced([id]);
+    setGroupFoldById((prev) => foldIds(prev, [id], collapsed));
+    if (collapsedGroups.has(id) !== collapsed) toggleCollapsedGroup(id);
+  };
+  const setOneProjectFold = (id: string, collapsed: boolean) => {
+    dropForced([id]);
+    setProjectFoldById((prev) => foldIds(prev, [id], collapsed));
+    if (collapsedProjects.has(id) !== collapsed) toggleCollapsedProject(id);
   };
   const projectsClosed =
     layerProjects.length > 0 &&
@@ -386,14 +403,7 @@ export function TaskList({ search = "" }: { search?: string }) {
             canCollapse={canCollapse}
             collapsed={isCollapsed}
             onToggle={() => {
-              setGroupFold(null);
-              setProjectGroupFold((prev) => {
-                if (!prev.has(g.projectId)) return prev;
-                const next = new Map(prev);
-                next.delete(g.projectId);
-                return next;
-              });
-              toggleCollapsedGroup(g.id);
+              setOneGroupFold(g.id, !groupIsCollapsed(g.id));
             }}
             className="mb-1 px-2"
           >
@@ -583,8 +593,11 @@ export function TaskList({ search = "" }: { search?: string }) {
               variant="outline"
               className="h-7"
               onClick={() => {
-                dropForced(layerProjects.map((p) => p.id));
-                setProjectFold(projectsClosed ? "open" : "closed");
+                const ids = layerProjects.map((p) => p.id);
+                dropForced(ids);
+                setProjectFoldById((prev) =>
+                  foldIds(prev, ids, !projectsClosed),
+                );
               }}
             >
               {projectsClosed ? "Expand systems" : "Collapse systems"}
@@ -594,9 +607,9 @@ export function TaskList({ search = "" }: { search?: string }) {
               variant="outline"
               className="h-7"
               onClick={() => {
-                setProjectGroupFold(new Map());
-                dropForced(groups.map((g) => g.id));
-                setGroupFold(groupsClosed ? "open" : "closed");
+                const ids = groups.map((g) => g.id);
+                dropForced(ids);
+                setGroupFoldById((prev) => foldIds(prev, ids, !groupsClosed));
               }}
             >
               {groupsClosed ? "Expand processes" : "Collapse processes"}
@@ -635,8 +648,7 @@ export function TaskList({ search = "" }: { search?: string }) {
                         type="button"
                         className="flex h-6 w-5 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground"
                         onClick={() => {
-                          setProjectFold(null);
-                          toggleCollapsedProject(project.id);
+                          setOneProjectFold(project.id, !isCollapsed);
                         }}
                         aria-expanded={!isCollapsed}
                         aria-label={
@@ -673,8 +685,7 @@ export function TaskList({ search = "" }: { search?: string }) {
                         type="button"
                         className="min-w-0 flex-1 text-left text-sm font-semibold tracking-tight text-foreground hover:text-foreground/90"
                         onClick={() => {
-                          setProjectFold(null);
-                          toggleCollapsedProject(project.id);
+                          setOneProjectFold(project.id, !isCollapsed);
                         }}
                       >
                         <MiddleTruncate>{project.name}</MiddleTruncate>
@@ -693,16 +704,13 @@ export function TaskList({ search = "" }: { search?: string }) {
                                   : "Collapse processes"
                               }
                               onClick={() => {
+                                const mine = groups
+                                  .filter((g) => g.projectId === project.id)
+                                  .map((g) => g.id);
                                 const closed = projectGroupsClosed(project.id);
-                                setProjectGroupFold((prev) => {
-                                  const next = new Map(prev);
-                                  next.set(project.id, closed ? "open" : "closed");
-                                  return next;
-                                });
-                                dropForced(
-                                  groups
-                                    .filter((g) => g.projectId === project.id)
-                                    .map((g) => g.id),
+                                dropForced(mine);
+                                setGroupFoldById((prev) =>
+                                  foldIds(prev, mine, !closed),
                                 );
                               }}
                             >
