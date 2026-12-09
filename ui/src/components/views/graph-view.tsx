@@ -138,6 +138,30 @@ const CX = 400;
 const CY = 300;
 const SCALE_MIN = 0.25;
 const SCALE_MAX = 2.4;
+/** Dot-grid world spacing at zoom 1. Screen size is this times scale (then LOD). */
+const GRAPH_GRID_BASE = 24;
+/** Double world spacing while screen pitch is below this, so zoom-out never turns to noise. */
+const GRAPH_GRID_MIN = 12;
+
+/** Imperative pan/zoom write for the CSS dot grid. Not React state — same path as the camera. */
+function writeGraphDotGrid(
+  el: HTMLElement | null,
+  panX: number,
+  panY: number,
+  scale: number,
+) {
+  if (!el) return;
+  const k = scale || 1;
+  let spacing = GRAPH_GRID_BASE * k;
+  while (spacing < GRAPH_GRID_MIN) spacing *= 2;
+  const span = GRAPH_GRID_MIN;
+  const alpha = spacing >= span * 2 ? 1 : Math.max(0, (spacing - span) / span);
+  el.style.setProperty("--graph-grid-x", `${panX}px`);
+  el.style.setProperty("--graph-grid-y", `${panY}px`);
+  el.style.setProperty("--graph-grid-size", `${spacing}px`);
+  el.style.setProperty("--graph-grid-alpha", String(alpha));
+}
+
 /** Sidebar project focus: fade the other boxes and ease the camera. Off the React frame path. */
 const FOCUS_FADE_MS = 300;
 const HOVER_FADE_MS = 180;
@@ -1105,6 +1129,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const panEaseRafRef = useRef(0);
   const scaleRef = useRef(1);
   const cameraGRef = useRef<SVGGElement | null>(null);
+  const graphGridRef = useRef<HTMLDivElement | null>(null);
   const zoomSliderRef = useRef<HTMLInputElement | null>(null);
   const cameraRafRef = useRef(0);
   const zoomTargetRef = useRef<number | null>(null);
@@ -1156,6 +1181,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     } else {
       rendererRef.current?.setCamera({ x: p.x, y: p.y, k: sc });
     }
+    writeGraphDotGrid(graphGridRef.current, p.x, p.y, sc);
     syncHoverRef.current();
     const sl = zoomSliderRef.current;
     if (sl) sl.value = String(sc);
@@ -4568,6 +4594,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
             onToggle={toggleHiddenGroup}
           />
         ) : null}
+
+        <div ref={graphGridRef} aria-hidden className="graph-dot-grid" />
 
         {watermarkName ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">

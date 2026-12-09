@@ -48,6 +48,35 @@
   }
 }
 
+/* Graph view: camera-locked dot-grid paper. Pan/zoom via CSS vars, not React. */
+.graph-dot-grid {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+}
+.graph-dot-grid::before,
+.graph-dot-grid::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--app-muted) 22%, transparent) 0.7px,
+    transparent 1.1px
+  );
+  background-repeat: repeat;
+  background-position: var(--graph-grid-x, 0px) var(--graph-grid-y, 0px);
+}
+.graph-dot-grid::before {
+  background-size: var(--graph-grid-size, 24px) var(--graph-grid-size, 24px);
+  opacity: var(--graph-grid-alpha, 1);
+}
+.graph-dot-grid::after {
+  background-size: calc(var(--graph-grid-size, 24px) * 2)
+    calc(var(--graph-grid-size, 24px) * 2);
+  opacity: calc(1 - var(--graph-grid-alpha, 1));
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
