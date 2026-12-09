@@ -25,9 +25,6 @@
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition:
-    opacity var(--ui-dur) var(--ui-ease),
-    visibility 0s linear var(--ui-dur);
 }
 
 .view-pane[data-active="true"] {
@@ -35,9 +32,6 @@
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transition:
-    opacity var(--ui-dur) var(--ui-ease),
-    visibility 0s linear 0s;
 }
 
 @keyframes view-reveal {

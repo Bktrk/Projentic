@@ -100,6 +100,7 @@ import {
   clearColorCache,
   resolveColor,
   resolveTheme,
+  subscribeSettledThemeColors,
 } from "@/lib/graph-render/colors";
 import type {
   GraphScene,
@@ -2884,6 +2885,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
     return displayColor(raw, appearanceTheme === "light" ? "light" : "dark");
   }, [focusedGroupId, groupShades, appearanceTheme]);
 
+  // Token transitions and the ink/paper view-transition snapshot both leave
+  // getComputedStyle on the previous theme for a moment. Resample once that
+  // motion ends so box fills, borders, labels, and group-shade mixes match.
   useEffect(() => {
     if (useSvgRenderer) return;
     const bump = () => {
@@ -2893,9 +2897,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const mo = new MutationObserver(bump);
     mo.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["style", "data-theme", "data-accent", "data-chrome"],
+      attributeFilter: ["style", "data-theme", "data-accent", "data-chrome", "data-studio"],
     });
-    return () => mo.disconnect();
+    const unsubscribe = subscribeSettledThemeColors(bump);
+    return () => {
+      mo.disconnect();
+      unsubscribe();
+    };
   }, [useSvgRenderer]);
 
   const canvasScene = useMemo(() => {

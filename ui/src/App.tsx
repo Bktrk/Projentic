@@ -38,39 +38,28 @@ import {
   type ComponentType,
   type ReactNode,
 } from "react";
-import { preloadIdleViews } from "@/components/layout/view-preload";
+import { preloadIdleViews, viewEntry } from "@/components/layout/view-preload";
 
-const PlanningView = lazy(() =>
-  import("@/components/views/planning-view").then((m) => ({ default: m.PlanningView })),
-);
-const GraphView = lazy(() =>
-  import("@/components/views/graph-view").then((m) => ({
-    default: m.GraphView as ComponentType<{ active: boolean }>,
-  })),
-);
-const DepsView = lazy(() =>
-  import("@/components/views/deps-view").then((m) => ({ default: m.DepsView })),
-);
-const NotesView = lazy(() =>
-  import("@/components/views/notes-view").then((m) => ({ default: m.NotesView })),
-);
-const AgentJobsView = lazy(() =>
-  import("@/components/views/agent-jobs-view").then((m) => ({ default: m.AgentJobsView })),
-);
-const SettingsView = lazy(() =>
-  import("@/components/views/settings-view").then((m) => ({ default: m.SettingsView })),
-);
-const TestView = lazy(() =>
-  import("@/components/views/test-view").then((m) => ({ default: m.TestView })),
-);
 const TaskDetail = lazy(() =>
   import("@/components/tasks/task-detail").then((m) => ({ default: m.TaskDetail })),
 );
 
-function LazyPane({ children }: { children: ReactNode }) {
+function LazyPane({
+  children,
+  instant = false,
+}: {
+  children: ReactNode;
+  instant?: boolean;
+}) {
   return (
     <Suspense fallback={<div className="min-h-0 min-w-0 flex-1" aria-hidden />}>
-      <div className="view-reveal flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div
+        className={
+          instant
+            ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            : "view-reveal flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        }
+      >
         {children}
       </div>
     </Suspense>
@@ -84,6 +73,15 @@ import {
   SIDE_PANEL_RAIL_MAX_REM,
   type ViewType,
 } from "@/lib/types";
+
+/** Renders a preloaded view immediately. Suspends only when the chunk is still in flight. */
+function PreloadedView({ id, ...props }: { id: ViewType } & Record<string, unknown>) {
+  const entry = viewEntry(id);
+  if (entry.status === "pending") throw entry.promise;
+  if (entry.status === "error") throw entry.error;
+  const Comp = entry.module?.default as ComponentType<Record<string, unknown>>;
+  return <Comp {...props} />;
+}
 
 function useWorkspaceRefresh(ready: boolean) {
   useEffect(() => {
@@ -380,18 +378,18 @@ export function App() {
                     ) : (
                       <div className="view-stage">
                         {pane("list", <TaskList />)}
-                        {pane("planning", <LazyPane><PlanningView /></LazyPane>)}
+                        {pane("planning", <LazyPane instant><PreloadedView id="planning" /></LazyPane>)}
                         {pane(
                           "graph",
-                          <LazyPane>
-                            <GraphView active={view === "graph"} />
+                          <LazyPane instant>
+                            <PreloadedView id="graph" active={view === "graph"} />
                           </LazyPane>,
                         )}
-                        {pane("deps", <LazyPane><DepsView /></LazyPane>)}
-                        {pane("notes", <LazyPane><NotesView /></LazyPane>)}
-                        {pane("agent-jobs", <LazyPane><AgentJobsView /></LazyPane>)}
-                        {pane("settings", <LazyPane><SettingsView /></LazyPane>)}
-                        {pane("test", <LazyPane><TestView /></LazyPane>)}
+                        {pane("deps", <LazyPane instant><PreloadedView id="deps" /></LazyPane>)}
+                        {pane("notes", <LazyPane instant><PreloadedView id="notes" /></LazyPane>)}
+                        {pane("agent-jobs", <LazyPane instant><PreloadedView id="agent-jobs" /></LazyPane>)}
+                        {pane("settings", <LazyPane instant><PreloadedView id="settings" /></LazyPane>)}
+                        {pane("test", <LazyPane instant><PreloadedView id="test" /></LazyPane>)}
                       </div>
                     )}
                   </main>
