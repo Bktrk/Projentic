@@ -5,6 +5,7 @@
  * Warp is a sum of wide Gaussian pulls, capped so neighbors never cross.
  */
 import type { ForceBody } from "../graph-forces";
+import { NODE_H, NODE_W } from "./graph-geometry";
 import type { Cam, Theme } from "./types";
 
 /** Dot-grid world spacing at zoom 1. Screen size is this times scale (then LOD). */
@@ -49,14 +50,18 @@ export function pickGridWells(
   positions: Map<string, ForceBody>,
   mass: Map<string, number>,
   maxWells = GRAPH_GRID_MAX_WELLS,
+  depth?: Map<string, { depthTy: number; depthScale: number }>,
 ): GridWell[] {
   const wells: GridWell[] = [];
   for (const [id, b] of positions) {
     const m = mass.get(id) ?? 0;
     if (m < 0.04) continue;
+    // Match draw-nodes: translate(x - W/2, y - H/2 + ty) scale(s).
+    const d = depth?.get(id);
+    const ds = d?.depthScale ?? 1;
     wells.push({
-      x: b.x,
-      y: b.y,
+      x: b.x - NODE_W / 2 + (NODE_W * ds) / 2,
+      y: b.y - NODE_H / 2 + (d?.depthTy ?? 0) + (NODE_H * ds) / 2,
       mass: m,
     });
   }

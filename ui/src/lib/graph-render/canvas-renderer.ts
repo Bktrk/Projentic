@@ -227,7 +227,7 @@ export function createCanvasRenderer(
       cam,
       cssW,
       cssH,
-      pickGridWells(positions, gridMass),
+      pickGridWells(positions, gridMass, undefined, nodesById),
       theme,
     );
     drawRegions(g, scene.regions, theme, k);
