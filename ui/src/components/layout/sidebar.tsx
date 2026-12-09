@@ -19,9 +19,9 @@ import { SidebarTree, useStoredExpanded, type SidebarTreeItem } from "./sidebar-
 import {
   GRAPH_TREE_STORAGE_KEY,
   buildGraphSidebarTree,
-  sidebarTreeActiveId,
   type SidebarTreeNode,
 } from "@/lib/sidebar-tree";
+import { getGraphFocus, setGraphFocus, useGraphFocus } from "@/components/views/graph-focus";
 import { ExportProjectDialog } from "@/components/export-project-dialog";
 import { useStore } from "@/lib/store";
 import { useLayerTasks } from "@/lib/selectors";
@@ -52,18 +52,26 @@ function mapGraphTreeItems(nodes: SidebarTreeNode[]): SidebarTreeItem[] {
   }));
 }
 
+/** Leave a group/ego slice so the mounted graph can show every project box. No-op when already there. */
+function revealGraphOverview() {
+  const s = useStore.getState();
+  if (s.graphScopeGroupId) s.setGraphScopeGroupId(null);
+  else if (s.graphEgoTaskId) s.setGraphEgoTaskId(null);
+  if (!s.graphShowAll) s.setGraphShowAll(true);
+}
+
 function GraphNavTree({ onNavigate }: { onNavigate: () => void }) {
   const view = useStore((s) => s.activeView);
   const projectId = useStore((s) => s.activeProjectId);
   const groupId = useStore((s) => s.graphScopeGroupId);
+  const egoId = useStore((s) => s.graphEgoTaskId);
+  const focusId = useGraphFocus();
   const projects = useStore((s) => s.projects);
   const groups = useStore((s) => s.groups);
   const folders = useStore((s) => s.layerFolders ?? []);
   const setView = useStore((s) => s.setView);
   const setActiveProject = useStore((s) => s.setActiveProject);
   const openGroupGraph = useStore((s) => s.openGroupGraph);
-  const setGraphScopeGroupId = useStore((s) => s.setGraphScopeGroupId);
-  const setGraphEgoTaskId = useStore((s) => s.setGraphEgoTaskId);
   const setSidebarOpen = useStore((s) => s.setSidebarOpen);
   const { expanded, toggle } = useStoredExpanded(GRAPH_TREE_STORAGE_KEY);
 
@@ -93,24 +101,23 @@ function GraphNavTree({ onNavigate }: { onNavigate: () => void }) {
       items={mapGraphTreeItems(nodes)}
       expanded={expanded}
       onToggle={toggle}
-      activeId={sidebarTreeActiveId({
-        viewIsGraph: view === "graph",
-        projectId,
-        groupId,
-      })}
-      rootActive={view === "graph"}
-      onSelectRoot={onNavigate}
+      activeId={view === "graph" ? (focusId ?? groupId) : null}
+      rootActive={view === "graph" && !focusId && !groupId && !egoId}
+      onSelectRoot={() => {
+        setGraphFocus(null);
+        revealGraphOverview();
+        onNavigate();
+      }}
       onSelect={(id) => {
         const node = byId.get(id);
         if (!node) return;
         if (node.kind === "project") {
-          if (projectId !== node.id) setActiveProject(node.id);
-          else {
-            setGraphScopeGroupId(null);
-            setGraphEgoTaskId(null);
-          }
+          // Focus only. setActiveProject swaps settings and remounts the layout.
+          setGraphFocus(getGraphFocus() === node.id ? null : node.id);
+          revealGraphOverview();
           setView("graph");
         } else {
+          setGraphFocus(null);
           if (projectId !== node.projectId) setActiveProject(node.projectId);
           openGroupGraph(node.id);
         }

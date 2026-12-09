@@ -109,6 +109,7 @@ import {
   outsideLinkCounts,
   sceneEdgeVisible,
 } from "@/lib/graph-render/scene-links";
+import { graphFocusTarget, useGraphFocus } from "@/components/views/graph-focus";
 import { cn } from "@/lib/utils";
 import {
   ArrowLeft,
@@ -141,6 +142,30 @@ const CX = 400;
 const CY = 300;
 const SCALE_MIN = 0.25;
 const SCALE_MAX = 2.4;
+/** Sidebar project focus: fade the other boxes and ease the camera. Off the React frame path. */
+const FOCUS_FADE_MS = 300;
+const FOCUS_FADE_CSS = `opacity ${FOCUS_FADE_MS}ms cubic-bezier(0.33, 1, 0.68, 1)`;
+
+function easeOutCubic(t: number) {
+  const u = 1 - t;
+  return 1 - u * u * u;
+}
+
+function fitCameraToBounds(
+  b: { minX: number; minY: number; maxX: number; maxY: number },
+  w: number,
+  h: number,
+) {
+  const bw = Math.max(1, b.maxX - b.minX);
+  const bh = Math.max(1, b.maxY - b.minY);
+  const midX = (b.minX + b.maxX) / 2;
+  const midY = (b.minY + b.maxY) / 2;
+  const k = Math.min(
+    SCALE_MAX,
+    Math.max(SCALE_MIN, Math.min((w * 0.92) / bw, (h * 0.92) / bh)),
+  );
+  return { x: w / 2 - midX * k, y: h / 2 - midY * k, k };
+}
 /** Skip a node DOM write when position moved by this many px or less. */
 const PAINT_POS_EPS = 0.01;
 /** Keep the camera-moving flag this long after wheel / slider / pan / pinch ends. */
@@ -638,6 +663,10 @@ type SceneBuildInput = {
   taskProjectMap: Map<string, string>;
   /** Light studio sheet. Fills stay opaque so they don't gray out. */
   paper: boolean;
+  /** Project box the camera is focused on. Null shows every box. */
+  focusProjectId: string | null;
+  /** Current animated veil for a project (1 when unset). Read from a ref, not React state. */
+  veilOf: (projectId: string | null) => number;
 };
 
 function buildCanvasScene(input: SceneBuildInput): GraphScene {
@@ -665,6 +694,8 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
     const nodeOpacity = onFocusFloor
       ? 1
       : Math.min(faded ? 0.72 : 1, depthOp);
+    const pid = n.task?.projectId ?? n.group?.projectId ?? null;
+    const veil = input.veilOf(pid);
     const cardFill = graphCardFill(input.paper);
     const tintMix = input.paper ? (faded ? "8%" : "12%") : faded ? "12%" : "22%";
     const fillCss = !input.paper && n.projectTint
@@ -715,11 +746,14 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
       depthOp,
       depthScale: depth.scale,
       depthTy: depth.ty,
-      clickable: !input.depthActive || depthOp >= 0.15,
+      clickable:
+        (input.focusProjectId == null || !pid || pid === input.focusProjectId) &&
+        (!input.depthActive || depthOp >= 0.15),
       fill: resolveColor(fillCss),
       strokeColor: resolveColor(strokeCss),
       strokeWidth,
       rectOpacity: nodeOpacity,
+      groupOpacity: veil,
       badgeFill: n.badgeColor ?? "#6b7280",
       labelFill: resolveColor(labelCss),
       labelSize: 12,
@@ -808,6 +842,10 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
               ? 0.85
               : 0.95,
     );
+    const edgeVeil = Math.min(
+      input.veilOf(input.taskProjectMap.get(e.from) ?? null),
+      input.veilOf(input.taskProjectMap.get(e.to) ?? null),
+    );
     edges.push({
       from: e.from,
       to: e.to,
@@ -821,6 +859,7 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
       faded: edgeFaded,
       depthOp,
       opacity,
+      groupOpacity: edgeVeil,
       dash: e.kind === "mayUtilize" ? [7, 5] : null,
       arrowFill: resolveColor(
         input.hasSel ? (leaving ? outShadeCss : inShadeCss) : outShadeCss,
@@ -852,6 +891,7 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
         stroke: resolveColor(input.paper ? PAPER_RULE : strokeCss),
         strokeWidth: input.paper ? 1 : 1.5,
         opacity: input.paper ? 1 : 0.85,
+        groupOpacity: input.veilOf(r.projectId),
         rx: 12,
         dotFill: resolveColor(tint ?? "var(--app-accent)"),
         labelFill: resolveColor(
@@ -884,6 +924,7 @@ function positionsForPaint(
 
 export function GraphView({ active = true }: { active?: boolean }) {
   const paintId = useId().replace(/:/g, "");
+  const focusedProjectId = useGraphFocus();
   const projectId = useStore((s) => s.activeProjectId);
   const layerProjects = useOnLayerProjects();
   const allProjects = useStore((s) => s.projects);
@@ -980,6 +1021,28 @@ export function GraphView({ active = true }: { active?: boolean }) {
   }, []);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const panRef = useRef({ x: 0, y: 0 });
+  const focusedProjectIdRef = useRef<string | null>(focusedProjectId);
+  focusedProjectIdRef.current = focusedProjectId;
+  /** Animated per-project veil. The rAF writes this; React only sees the target. */
+  const focusOpacityRef = useRef(new Map<string, number>());
+  const focusEaseRef = useRef<{
+    raf: number;
+    camera: boolean;
+    t0: number;
+    started: number;
+    dur: number;
+    camFrom: { x: number; y: number; k: number };
+    camTo: { x: number; y: number; k: number };
+    veil: { id: string; from: number; to: number }[];
+  } | null>(null);
+  const releaseFocusCameraRef = useRef(() => {});
+  const canvasSceneRef = useRef<GraphScene | null>(null);
+  const focusFadeCss = useRef(
+    typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? "none"
+      : FOCUS_FADE_CSS,
+  );
   const panTargetRef = useRef<{ x: number; y: number } | null>(null);
   const panReleasedRef = useRef(false);
   const panEaseLastTRef = useRef(0);
@@ -2803,6 +2866,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
 
   const canvasScene = useMemo(() => {
     if (useSvgRenderer) return null;
+    const veilOf = (projectId: string | null) => {
+      if (!projectId) return 1;
+      return focusOpacityRef.current.get(projectId) ?? 1;
+    };
     return buildCanvasScene({
       visibleNodes,
       allVisibleEdges,
@@ -2823,6 +2890,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
       tintByProjectId,
       taskProjectMap,
       paper: appearanceTheme === "light",
+      focusProjectId: focusedProjectId,
+      veilOf,
     });
   }, [
     useSvgRenderer,
@@ -2851,7 +2920,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
     appearanceTint,
     appearanceGlass,
     appearanceBright,
+    focusedProjectId,
   ]);
+  canvasSceneRef.current = canvasScene;
 
   const graphReady = !!projectId && groups.length > 0;
 
@@ -2963,6 +3034,11 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const didFitZoom = useRef(false);
   useEffect(() => {
     if (size.w < 2 || size.h < 2 || !visibleNodes.length) return;
+    // A project focus eases the camera itself. An instant fit here would snap.
+    if (focusedProjectIdRef.current) {
+      didFitZoom.current = true;
+      return;
+    }
     if (didFitZoom.current) return;
     const b = nodesWorldBounds(packedFitNodes(visibleNodes, layerProjects), 80);
     const bw = Math.max(1, b.maxX - b.minX);
@@ -2985,6 +3061,159 @@ export function GraphView({ active = true }: { active?: boolean }) {
     flushCamera();
   }, [size.w, size.h, visibleNodes.length, flushCamera, visibleNodes, layerProjects]);
 
+  const lastFocusEaseId = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const prevFocus = lastFocusEaseId.current;
+    lastFocusEaseId.current = focusedProjectId;
+    if (prevFocus === focusedProjectId) return;
+    if (prevFocus === undefined && focusedProjectId == null) return;
+    const prevEase = focusEaseRef.current;
+    if (prevEase?.raf) cancelAnimationFrame(prevEase.raf);
+
+    const veil = layerProjectsRef.current.map((p) => ({
+      id: p.id,
+      from: focusOpacityRef.current.get(p.id) ?? 1,
+      to: graphFocusTarget(p.id, focusedProjectId),
+    }));
+    const reduce =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const ease = {
+      raf: 0,
+      camera: true,
+      t0: 0,
+      started: performance.now(),
+      dur: reduce ? 0 : FOCUS_FADE_MS,
+      camFrom: {
+        x: panRef.current.x,
+        y: panRef.current.y,
+        k: scaleRef.current || 1,
+      },
+      camTo: {
+        x: panRef.current.x,
+        y: panRef.current.y,
+        k: scaleRef.current || 1,
+      },
+      veil,
+    };
+    focusEaseRef.current = ease;
+    zoomTargetRef.current = null;
+    zoomAnchorRef.current = null;
+    panTargetRef.current = null;
+    if (panEaseRafRef.current) {
+      cancelAnimationFrame(panEaseRafRef.current);
+      panEaseRafRef.current = 0;
+    }
+    if (cameraRafRef.current) {
+      cancelAnimationFrame(cameraRafRef.current);
+      cameraRafRef.current = 0;
+    }
+    if (gestureEndTimerRef.current) {
+      clearTimeout(gestureEndTimerRef.current);
+      gestureEndTimerRef.current = 0;
+    }
+
+    const applyVeil = () => {
+      const scene = canvasSceneRef.current;
+      if (!scene) return;
+      packApiRef.current.syncPackProjectOf();
+      const projectOf = packProjectOfRef.current;
+      const taskOf = taskProjectMapRef.current;
+      const opOf = (id: string) => {
+        const pid = taskOf.get(id) ?? projectOf.get(id);
+        if (!pid) return 1;
+        return focusOpacityRef.current.get(pid) ?? 1;
+      };
+      for (let i = 0; i < scene.nodes.length; i++) {
+        scene.nodes[i].groupOpacity = opOf(scene.nodes[i].id);
+      }
+      for (let i = 0; i < scene.edges.length; i++) {
+        const edge = scene.edges[i];
+        edge.groupOpacity = Math.min(opOf(edge.from), opOf(edge.to));
+      }
+      for (let i = 0; i < scene.regions.length; i++) {
+        const region = scene.regions[i];
+        region.groupOpacity = focusOpacityRef.current.get(region.projectId) ?? 1;
+      }
+      rendererRef.current?.invalidate();
+    };
+
+    const boundsFor = (projectId: string | null) => {
+      packApiRef.current.syncPackProjectOf();
+      const painted = packApiRef.current.paintPositions();
+      const projectOf = packProjectOfRef.current;
+      const pts: { x: number; y: number }[] = [];
+      if (painted.size > 0) {
+        for (const body of painted.values()) {
+          if (projectId && projectOf.get(body.id) !== projectId) continue;
+          pts.push(body);
+        }
+      }
+      if (!pts.length) {
+        const nodes = nodesRef.current;
+        for (let i = 0; i < nodes.length; i++) {
+          const n = nodes[i];
+          const pid = n.task?.projectId ?? n.group?.projectId ?? null;
+          if (projectId && pid !== projectId) continue;
+          pts.push(n);
+        }
+      }
+      if (!pts.length) return null;
+      return nodesWorldBounds(pts, 80);
+    };
+
+    const tick = (now: number) => {
+      const live = focusEaseRef.current;
+      if (!live) return;
+      refreshContainerRect();
+      const w = containerRectRef.current.width;
+      const h = containerRectRef.current.height;
+      if (live.t0 === 0) {
+        const waiting = w < 2 || h < 2 || nodesRef.current.length === 0;
+        if (waiting && now - live.started < 1500) {
+          live.raf = requestAnimationFrame(tick);
+          return;
+        }
+        const b = w >= 2 && h >= 2 ? boundsFor(focusedProjectId) : null;
+        live.camFrom = {
+          x: panRef.current.x,
+          y: panRef.current.y,
+          k: scaleRef.current || 1,
+        };
+        live.camTo = b ? fitCameraToBounds(b, w, h) : live.camFrom;
+        if (!b) live.camera = false;
+        live.t0 = now;
+        if (live.camera) beginCameraGesture();
+      }
+      const t = live.dur <= 0 ? 1 : Math.min(1, (now - live.t0) / live.dur);
+      const eased = t >= 1 ? 1 : easeOutCubic(t);
+      for (let i = 0; i < live.veil.length; i++) {
+        const v = live.veil[i];
+        focusOpacityRef.current.set(v.id, v.from + (v.to - v.from) * eased);
+      }
+      applyVeil();
+      if (live.camera) {
+        panRef.current.x = live.camFrom.x + (live.camTo.x - live.camFrom.x) * eased;
+        panRef.current.y = live.camFrom.y + (live.camTo.y - live.camFrom.y) * eased;
+        scaleRef.current = live.camFrom.k + (live.camTo.k - live.camFrom.k) * eased;
+        writeCameraDom();
+      }
+      if (t < 1) {
+        live.raf = requestAnimationFrame(tick);
+        return;
+      }
+      const stillOwnsCamera = live.camera;
+      focusEaseRef.current = null;
+      if (stillOwnsCamera) endCameraGestureSoon();
+    };
+
+    ease.raf = requestAnimationFrame(tick);
+    return () => {
+      const live = focusEaseRef.current;
+      if (live?.raf) cancelAnimationFrame(live.raf);
+    };
+  }, [focusedProjectId]);
+
   const hopGroup = useCallback(
     (dir: -1 | 1) => {
       if (!rootGroups.length) return;
@@ -3001,6 +3230,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
   );
 
   const zoomTo = useCallback((next: number, origin?: { x: number; y: number }) => {
+    releaseFocusCameraRef.current();
     zoomTargetRef.current = null;
     zoomAnchorRef.current = null;
     let cx: number;
@@ -3083,6 +3313,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
         if (!n.task) continue;
         const p = bodiesRef.current.get(n.id) ?? n;
         const off = packApiRef.current.shiftOf(n.id);
+        if (focusedProjectIdRef.current) {
+          const pid = n.task.projectId;
+          if (pid && pid !== focusedProjectIdRef.current) continue;
+        }
         if (
           rectsOverlap(
             p.x + off.x - NODE_W / 2,
@@ -3107,7 +3341,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
       const ids = r?.nodesInRect(x, y, x + w, y + h) ?? [];
       for (const id of ids) {
         const n = nodeByIdRef.current.get(id);
-        if (n?.task) m.hit.add(id);
+        if (!n?.task) continue;
+        const focus = focusedProjectIdRef.current;
+        if (focus && n.task.projectId !== focus) continue;
+        m.hit.add(id);
       }
     }
     selectTasks([...new Set([...m.base, ...m.hit])]);
@@ -3145,6 +3382,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
   };
 
   const onBgPointerDown = (e: React.PointerEvent) => {
+    releaseFocusCameraRef.current();
     // Always drop wheel-routing held refs on click (unstick). Marquee uses Shift.
     altHeldRef.current = false;
     ctrlHeldRef.current = false;
@@ -3217,6 +3455,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (Math.hypot(dx, dy) > 2) {
       if (!drag.moved) {
         dragEaseLastTRef.current = 0;
+        releaseFocusCameraRef.current();
         wakeSim();
       }
       drag.moved = true;
@@ -3476,6 +3715,19 @@ export function GraphView({ active = true }: { active?: boolean }) {
     }
   };
 
+  releaseFocusCameraRef.current = () => {
+    const ease = focusEaseRef.current;
+    if (ease) ease.camera = false;
+    if (gestureEndTimerRef.current) {
+      clearTimeout(gestureEndTimerRef.current);
+      gestureEndTimerRef.current = 0;
+    }
+    if (cameraGesturingRef.current) {
+      cameraGesturingRef.current = false;
+      if (useSvgRenderer) setPaintEdgesPlain(paintCacheRef.current, false);
+    }
+  };
+
   const onGraphPointerDown = (e: React.PointerEvent) => {
     if (useSvgRenderer) {
       onBgPointerDown(e);
@@ -3604,6 +3856,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
       case "zoom": {
         // Shift, pinch, or no depth. Shift+wheel often remaps to deltaX
         // (deltaY=0) on Linux/WebKit/Chromium.
+        releaseFocusCameraRef.current();
         const pixels = wheelDeltaPx(e);
         if (pixels !== 0) {
           markCameraMoving();
@@ -4194,7 +4447,14 @@ export function GraphView({ active = true }: { active?: boolean }) {
                     ? PAPER_RULE
                     : (tint ?? "var(--app-border, #2a2e38)");
                 return (
-                  <g key={r.projectId} pointerEvents="none">
+                  <g
+                    key={r.projectId}
+                    pointerEvents="none"
+                    style={{
+                      opacity: graphFocusTarget(r.projectId, focusedProjectId),
+                      transition: focusFadeCss.current,
+                    }}
+                  >
                     {groupPhysics ? (
                       <path
                         data-region-frame={r.projectId}
@@ -4295,8 +4555,16 @@ export function GraphView({ active = true }: { active?: boolean }) {
                       : "color-mix(in oklab, var(--app-accent) 28%, transparent)"
                   : baseColor;
                 const stroke = hasSel ? solidStroke : `url(#${gid})`;
+                const edgeVeil =
+                  graphFocusTarget(taskProjectMap.get(e.from), focusedProjectId) === 0 ||
+                  graphFocusTarget(taskProjectMap.get(e.to), focusedProjectId) === 0
+                    ? 0
+                    : 1;
                 return (
-                  <g key={`${e.from}->${e.to}:${e.kind ?? "dep"}`}>
+                  <g
+                    key={`${e.from}->${e.to}:${e.kind ?? "dep"}`}
+                    style={{ opacity: edgeVeil, transition: focusFadeCss.current }}
+                  >
                     {!hasSel && (
                       <defs>
                         <linearGradient
@@ -4417,6 +4685,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
                 const nodeOpacity = onFocusFloor
                   ? 1
                   : Math.min(faded ? 0.72 : 1, depthOp);
+                const nodeVeil = graphFocusTarget(
+                  n.task?.projectId ?? n.group?.projectId,
+                  focusedProjectId,
+                );
                 return (
                   <g
                     key={n.id}
@@ -4433,7 +4705,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
                     }}
                     style={{
                       cursor: "grab",
-                      pointerEvents: depthPointer ? undefined : "none",
+                      pointerEvents: depthPointer && nodeVeil > 0 ? undefined : "none",
+                      opacity: nodeVeil,
+                      transition: focusFadeCss.current,
                     }}
                   >
                     <rect

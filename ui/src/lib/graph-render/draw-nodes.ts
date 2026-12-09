@@ -102,7 +102,8 @@ export function drawNodes(
 ): void {
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i];
-    if (n.depthOp <= 0) continue;
+    const veil = n.groupOpacity ?? 1;
+    if (n.depthOp <= 0 || veil <= 0) continue;
     const p = pos.get(n.id);
     if (!p) continue;
 
@@ -110,9 +111,11 @@ export function drawNodes(
     // SVG: translate(x - w/2, y - h/2 + depthTy) scale(depthScale)
     ctx.translate(p.x - NODE_W / 2, p.y - NODE_H / 2 + n.depthTy);
     ctx.scale(n.depthScale, n.depthScale);
+    // Veil covers text and badge. rectOpacity still fades only the rect.
+    if (veil !== 1) ctx.globalAlpha = veil;
 
     ctx.save();
-    ctx.globalAlpha = n.rectOpacity;
+    ctx.globalAlpha = n.rectOpacity * veil;
     ctx.fillStyle = n.fill;
     ctx.strokeStyle = n.strokeColor;
     ctx.lineWidth = n.strokeWidth;

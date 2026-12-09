@@ -57,6 +57,11 @@ export type SceneNode = {
   strokeWidth: number;
   /** Opacity applied to the rect only — text and badge do not fade. */
   rectOpacity: number;
+  /**
+   * Project-focus veil, 0–1, multiplied over the whole card (rect, text, badge).
+   * Omit for 1. Does not change layout or z-order.
+   */
+  groupOpacity?: number;
   /** Badge dot fill (`badgeColor` or `#6b7280`). Drawn at (14, NODE_H/2) r=4.5. */
   badgeFill: string;
   /** Label fill: fg, fg@52% faded, or fg@28% done. Drawn at (26, NODE_H/2+4). */
@@ -118,6 +123,8 @@ export type SceneEdge = {
   depthOp: number;
   /** Final line+arrow group opacity (min of depthOp and faded/sel/kind caps). */
   opacity: number;
+  /** Project-focus veil, 0–1, multiplied into `opacity`. Omit for 1. */
+  groupOpacity?: number;
   /** Dash pattern in world px; `[7, 5]` for mayUtilize, otherwise solid. */
   dash: readonly [number, number] | null;
   /** Arrow fill (outShade, or leaving/arriving shade). Path `M0 1.2 L10 5 L0 8.8z`, 8×8, refX 9. */
@@ -155,6 +162,8 @@ export type SceneRegion = {
   strokeWidth: number;
   /** Frame opacity (0.85). */
   opacity: number;
+  /** Project-focus veil, 0–1, multiplied over the frame, dot, and label. Omit for 1. */
+  groupOpacity?: number;
   /** Rounded-rect corner radius (12). Ignored for blob. */
   rx: number;
   /** Tint dot fill. Drawn at (minX+14, minY+16) r=4. */
