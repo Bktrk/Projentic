@@ -48,7 +48,6 @@ const NAV: { id: ViewType; label: string; icon: React.ElementType }[] = [
   { id: "notes", label: "Notes", icon: NotebookPen },
   { id: "agent-jobs", label: "Agent jobs", icon: Bot },
   { id: "settings", label: "Settings", icon: Settings },
-  { id: "test", label: "Test", icon: BookOpen },
 ];
 
 function mapGraphTreeItems(nodes: SidebarTreeNode[]): SidebarTreeItem[] {

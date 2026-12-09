@@ -265,7 +265,6 @@ export function SettingsView() {
                   notes: "Notes",
                   "agent-jobs": "Agent jobs",
                   settings: "Settings",
-                  test: "Test",
                 };
                 return (
                   <SortableRow

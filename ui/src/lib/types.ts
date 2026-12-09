@@ -85,7 +85,6 @@ export const DEFAULT_NAV_ORDER: ViewType[] = [
   "notes",
   "agent-jobs",
   "settings",
-  "test",
 ];
 
 /** Board, Checklists, and Calendar open as Planning. Gallery opens as Notes. */
