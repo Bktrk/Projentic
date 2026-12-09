@@ -5,7 +5,6 @@
  * Warp is a sum of wide Gaussian pulls, capped so neighbors never cross.
  */
 import type { ForceBody } from "../graph-forces";
-import { NODE_H, NODE_W } from "./graph-geometry";
 import type { Cam, Theme } from "./types";
 
 /** Dot-grid world spacing at zoom 1. Screen size is this times scale (then LOD). */
@@ -43,7 +42,7 @@ export function graphGridLodAlpha(scale: number): number {
 }
 
 /**
- * Highest-mass wells, positions at card centers. `mass` is already 0–1.
+ * Highest-mass wells. Paint positions are already card centers. `mass` is already 0–1.
  * Skips near-zero masses so leaves barely tug the paper.
  */
 export function pickGridWells(
@@ -56,8 +55,8 @@ export function pickGridWells(
     const m = mass.get(id) ?? 0;
     if (m < 0.04) continue;
     wells.push({
-      x: b.x + NODE_W / 2,
-      y: b.y + NODE_H / 2,
+      x: b.x,
+      y: b.y,
       mass: m,
     });
   }
