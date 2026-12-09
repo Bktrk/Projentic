@@ -48,6 +48,7 @@ import {
   GROUP_BLOB_PAD,
   normalizeGroupPull,
 } from "@/lib/graph-group-physics";
+import { FloatPresence } from "@/components/views/graph-floating-panel";
 import { GraphForcePanel } from "@/components/views/graph-force-panel";
 import { GraphJostlePanel } from "@/components/views/graph-jostle-panel";
 import { GraphEdgePanel } from "@/components/views/graph-edge-panel";
@@ -4541,18 +4542,20 @@ export function GraphView({ active = true }: { active?: boolean }) {
             {reachTip}
           </div>
         )}
-        {isForce && showForces && (
+        <FloatPresence open={isForce && showForces}>
           <GraphForcePanel
             paramsRef={forceParamsRef}
             groupPhysicsRef={groupPhysicsRef}
             groupPullRef={groupPullRef}
             onWake={wakeSim}
           />
-        )}
-        {isForce && showJostle && (
+        </FloatPresence>
+        <FloatPresence open={isForce && showJostle}>
           <GraphJostlePanel paramsRef={jostleParamsRef} onJostle={jostle} />
-        )}
-        {showEdges && <GraphEdgePanel onEdgeStyle={onEdgeStyle} />}
+        </FloatPresence>
+        <FloatPresence open={showEdges}>
+          <GraphEdgePanel onEdgeStyle={onEdgeStyle} />
+        </FloatPresence>
         {(allMode || !!egoTaskId) ? (
           <GraphGroupLegend
             rows={legendRows}

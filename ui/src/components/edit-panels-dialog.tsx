@@ -463,6 +463,9 @@ export function useEditOutlineHotkey() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!isEscape(e)) return;
 
+      // Notes image lightbox is open: it closes itself and must win over Edit outline.
+      if (document.querySelector("[data-notes-lightbox]")) return;
+
       if (blockUntilKeyup.current) {
         e.preventDefault();
         e.stopPropagation();

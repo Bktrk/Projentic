@@ -37,6 +37,7 @@ import { Progress } from "@/components/ui/progress";
 import type { ViewType } from "@/lib/types";
 import { mergeNavOrder } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { preloadView } from "@/components/layout/view-preload";
 
 const NAV: { id: ViewType; label: string; icon: React.ElementType }[] = [
   { id: "list", label: "Outline", icon: CheckSquare },
@@ -176,6 +177,7 @@ export function Sidebar() {
       items={navItems}
       activeId={view}
       onNavigate={setView}
+      onIntent={preloadView}
       renderItem={(item, ctx) =>
         item.id === "graph" ? <GraphNavTree onNavigate={ctx.onNavigate} /> : undefined
       }
@@ -248,6 +250,8 @@ export function Sidebar() {
               setView("settings");
               closeMobile();
             }}
+            onPointerEnter={() => preloadView("settings")}
+            onFocus={() => preloadView("settings")}
             className={footerBtnClass(view === "settings")}
           >
             <Settings className="h-4 w-4 shrink-0 opacity-80" />

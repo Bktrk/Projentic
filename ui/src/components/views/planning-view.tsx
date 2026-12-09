@@ -293,6 +293,10 @@ function WeekFilmstrip({
 
   const nudge = (dir: -1 | 1) => {
     if (pendingDir.current) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      onAnchorRef.current(addWeeks(anchorRef.current, dir));
+      return;
+    }
     const w = viewRef.current?.clientWidth ?? viewW;
     if (w < 8) {
       onAnchorRef.current(addWeeks(anchorRef.current, dir));
@@ -394,7 +398,7 @@ function WeekFilmstrip({
   return (
     <div
       ref={viewRef}
-      className="cursor-grab overflow-hidden active:cursor-grabbing"
+      className="w-full cursor-grab overflow-hidden active:cursor-grabbing"
       style={{ touchAction: "pan-y" }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -406,9 +410,10 @@ function WeekFilmstrip({
         onTransitionEnd={onTransitionEnd}
         style={{
           width: width ? width * 3 : "300%",
-          transform: `translate3d(${(width ? -width : 0) + dragX}px, 0, 0)`,
+          transform: width
+            ? `translate3d(${-width + dragX}px, 0, 0)`
+            : `translate3d(calc(-33.333% + ${dragX}px), 0, 0)`,
           transition: easing ? `transform ${WEEK_MS}ms ${EASE}` : "none",
-          visibility: width ? "visible" : "hidden",
         }}
       >
         {weeks.map((start) => (
@@ -420,6 +425,104 @@ function WeekFilmstrip({
             {renderWeek(start)}
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+function prefersReducedMotion() {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/** Crossfade the day/week/month grid. The outgoing layer is taken out of flow so height still eases. */
+function SpanCrossfade({ fadeKey, children }: { fadeKey: string; children: ReactNode }) {
+  const prev = useRef<{ key: string; node: ReactNode }>({ key: fadeKey, node: children });
+  const [ghost, setGhost] = useState<null | { key: string; node: ReactNode }>(null);
+
+  useLayoutEffect(() => {
+    const snap = prev.current;
+    if (snap.key !== fadeKey) {
+      if (prefersReducedMotion()) setGhost(null);
+      else setGhost({ key: snap.key, node: snap.node });
+    }
+    prev.current = { key: fadeKey, node: children };
+  }, [fadeKey, children]);
+
+  useEffect(() => {
+    if (!ghost) return;
+    const t = window.setTimeout(() => setGhost(null), 280);
+    return () => window.clearTimeout(t);
+  }, [ghost]);
+
+  return (
+    <div className="relative">
+      {ghost ? (
+        <div
+          key={ghost.key}
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-0"
+          style={{ animation: `view-fade-out 260ms ${EASE} both` }}
+        >
+          {ghost.node}
+        </div>
+      ) : null}
+      <div key={fadeKey} style={ghost ? { animation: `view-reveal 260ms ${EASE} both` } : undefined}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Slide/fade a day or month the way the week filmstrip eases a week. */
+function CalendarSlide({
+  pageKey,
+  dirRef,
+  children,
+}: {
+  pageKey: string;
+  dirRef: { current: -1 | 0 | 1 };
+  children: ReactNode;
+}) {
+  const prev = useRef<{ key: string; node: ReactNode }>({ key: pageKey, node: children });
+  const [ghost, setGhost] = useState<null | { key: string; node: ReactNode; dir: -1 | 1 }>(null);
+
+  useLayoutEffect(() => {
+    const snap = prev.current;
+    if (snap.key !== pageKey) {
+      const dir = dirRef.current;
+      dirRef.current = 0;
+      if (!prefersReducedMotion() && (dir === 1 || dir === -1)) {
+        setGhost({ key: snap.key, node: snap.node, dir });
+      } else {
+        setGhost(null);
+      }
+    }
+    prev.current = { key: pageKey, node: children };
+  }, [pageKey, children, dirRef]);
+
+  useEffect(() => {
+    if (!ghost) return;
+    const t = window.setTimeout(() => setGhost(null), WEEK_MS + 40);
+    return () => window.clearTimeout(t);
+  }, [ghost]);
+
+  const enter = ghost ? (ghost.dir === 1 ? "cal-in-right" : "cal-in-left") : null;
+  const exit = ghost ? (ghost.dir === 1 ? "cal-out-left" : "cal-out-right") : null;
+
+  return (
+    <div className="relative overflow-hidden">
+      {ghost && exit ? (
+        <div
+          key={ghost.key}
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-0"
+          style={{ animation: `${exit} ${WEEK_MS}ms ${EASE} both` }}
+        >
+          {ghost.node}
+        </div>
+      ) : null}
+      <div key={pageKey} style={enter ? { animation: `${enter} ${WEEK_MS}ms ${EASE} both` } : undefined}>
+        {children}
       </div>
     </div>
   );
@@ -447,6 +550,7 @@ function PlanningCalendar({
   const innerRef = useRef<HTMLDivElement>(null);
   const [frameH, setFrameH] = useState<number | null>(null);
   const apiRef = useRef<{ nudge: (dir: -1 | 1) => void } | null>(null);
+  const slideDir = useRef<-1 | 0 | 1>(0);
 
   const anchor = weekStart(cursor);
   const cursorKey = format(cursor, "yyyy-MM-dd");
@@ -462,9 +566,13 @@ function PlanningCalendar({
   }, [span, cursorKey]);
 
   const shift = (dir: -1 | 1) => {
-    setCursor((d) =>
-      span === "day" ? addDays(d, dir) : span === "week" ? addWeeks(d, dir) : addMonths(d, dir),
-    );
+    if (span === "week") {
+      if (apiRef.current) apiRef.current.nudge(dir);
+      else setCursor((d) => addWeeks(d, dir));
+      return;
+    }
+    slideDir.current = dir;
+    setCursor((d) => (span === "day" ? addDays(d, dir) : addMonths(d, dir)));
   };
 
   const latestDue = useMemo(() => {
@@ -588,62 +696,71 @@ function PlanningCalendar({
         }}
       >
         <div ref={innerRef}>
-          {span === "week" && (
-            <WeekFilmstrip
-              anchor={anchor}
-              onAnchor={setCursor}
-              renderWeek={renderWeek}
-              apiRef={apiRef}
-            />
-          )}
-          {span === "day" && (
-            <div className="px-3 pb-3 sm:px-4">
-              <DayCell
-                day={cursor}
-                tasks={tasksByDate.get(cursorKey) ?? []}
-                groups={groups}
-                inMonth
-                compact={false}
-                focusedWeek
-                showWeekday
-                onFocus={onFocus}
-                onOpenDay={setOpenDay}
+          <SpanCrossfade fadeKey={span}>
+            {span === "week" && (
+              <WeekFilmstrip
+                anchor={anchor}
+                onAnchor={setCursor}
+                renderWeek={renderWeek}
+                apiRef={apiRef}
               />
-            </div>
-          )}
-          {span === "month" && (
-            <div>
-              <div className="mb-1 grid grid-cols-7 gap-1 px-3 sm:px-4">
-                {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
-                  <div
-                    key={d}
-                    className="px-1 text-center text-[10px] font-medium uppercase tracking-wide text-muted-foreground"
-                  >
-                    {d}
+            )}
+            {span === "day" && (
+              <CalendarSlide pageKey={cursorKey} dirRef={slideDir}>
+                <div className="px-3 pb-3 sm:px-4">
+                  <DayCell
+                    day={cursor}
+                    tasks={tasksByDate.get(cursorKey) ?? []}
+                    groups={groups}
+                    inMonth
+                    compact={false}
+                    focusedWeek
+                    showWeekday
+                    onFocus={onFocus}
+                    onOpenDay={setOpenDay}
+                  />
+                </div>
+              </CalendarSlide>
+            )}
+            {span === "month" && (
+              <CalendarSlide
+                pageKey={format(startOfMonth(cursor), "yyyy-MM")}
+                dirRef={slideDir}
+              >
+                <div>
+                  <div className="mb-1 grid grid-cols-7 gap-1 px-3 sm:px-4">
+                    {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
+                      <div
+                        key={d}
+                        className="px-1 text-center text-[10px] font-medium uppercase tracking-wide text-muted-foreground"
+                      >
+                        {d}
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-              <div className="grid grid-cols-7 gap-1 px-3 pb-3 sm:px-4">
-                {monthDays.map((day) => {
-                  const key = format(day, "yyyy-MM-dd");
-                  return (
-                    <DayCell
-                      key={key}
-                      day={day}
-                      tasks={tasksByDate.get(key) ?? []}
-                      groups={groups}
-                      inMonth={isSameMonth(day, cursor)}
-                      compact={false}
-                      focusedWeek={weekStart(day).getTime() === anchor.getTime()}
-                      showWeekday={false}
-                      onFocus={onFocus}
-                      onOpenDay={setOpenDay}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          )}
+                  <div className="grid grid-cols-7 gap-1 px-3 pb-3 sm:px-4">
+                    {monthDays.map((day) => {
+                      const key = format(day, "yyyy-MM-dd");
+                      return (
+                        <DayCell
+                          key={key}
+                          day={day}
+                          tasks={tasksByDate.get(key) ?? []}
+                          groups={groups}
+                          inMonth={isSameMonth(day, cursor)}
+                          compact={false}
+                          focusedWeek={weekStart(day).getTime() === anchor.getTime()}
+                          showWeekday={false}
+                          onFocus={onFocus}
+                          onOpenDay={setOpenDay}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              </CalendarSlide>
+            )}
+          </SpanCrossfade>
         </div>
       </div>
       {projectId && (

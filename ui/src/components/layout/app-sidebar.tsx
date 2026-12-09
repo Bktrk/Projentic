@@ -28,12 +28,15 @@ export function AppSidebar<Id extends string>({
   extras,
   footer,
   renderItem,
+  onIntent,
 }: {
   items: AppNavItem<Id>[];
   activeId: Id;
   onNavigate: (id: Id) => void;
   extras?: ReactNode;
   footer: ReactNode;
+  /** Hover or focus, before the click — used to warm a lazy view. */
+  onIntent?: (id: Id) => void;
   renderItem?: (
     item: AppNavItem<Id>,
     ctx: { active: boolean; onNavigate: () => void },
@@ -83,13 +86,22 @@ export function AppSidebar<Id extends string>({
                 setSidebarOpen(false);
               }
             };
+            const intent = () => onIntent?.(item.id);
             const custom = renderItem?.(item, { active, onNavigate: go });
-            if (custom) return <div key={item.id}>{custom}</div>;
+            if (custom) {
+              return (
+                <div key={item.id} onPointerEnter={intent} onFocus={intent}>
+                  {custom}
+                </div>
+              );
+            }
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={go}
+                onPointerEnter={intent}
+                onFocus={intent}
                 className={sidebarNavRowClass(active)}
               >
                 <Icon className="h-4 w-4 shrink-0 opacity-80" />

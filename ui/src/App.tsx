@@ -28,7 +28,17 @@ import { allowAppDataWrites } from "@/lib/desktop-storage";
 import { openRequestedView, seedBrowserWorkspace } from "@/mocks/demo-project";
 import { onWorkspaceSettled, workspaceSnapshot } from "./api";
 import { StoriesShell } from "@/components/stories/stories-shell";
-import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
+import { preloadIdleViews } from "@/components/layout/view-preload";
 
 const PlanningView = lazy(() =>
   import("@/components/views/planning-view").then((m) => ({ default: m.PlanningView })),
@@ -58,10 +68,15 @@ const TaskDetail = lazy(() =>
 );
 
 function LazyPane({ children }: { children: ReactNode }) {
-  return <Suspense fallback={null}>{children}</Suspense>;
+  return (
+    <Suspense fallback={<div className="min-h-0 min-w-0 flex-1" aria-hidden />}>
+      <div className="view-reveal flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {children}
+      </div>
+    </Suspense>
+  );
 }
 
-import { cn } from "@/lib/utils";
 import {
   SIDEBAR_RAIL_BASE_REM,
   SIDEBAR_RAIL_MAX_REM,
@@ -132,12 +147,6 @@ export function App() {
     () => typeof window !== "undefined" && window.location.pathname.startsWith("/stories"),
   );
   const pageTone = theme === "light" ? "paper" : "ink";
-  if (typeof document !== "undefined") {
-    const root = document.documentElement;
-    root.dataset.studio = pageTone;
-    root.dataset.theme = theme;
-    root.classList.toggle("dark", theme !== "light");
-  }
   useEditOutlineHotkey();
   useSaveHotkey();
   useUndoHotkey();
@@ -149,25 +158,15 @@ export function App() {
     void syncWatchedFilePaths(paths);
   }, [hydrated, boundSourcePathsSig]);
 
-  const [graphReady, setGraphReady] = useState(false);
   useEffect(() => {
     if (!hydrated) return;
-    let cancelled = false;
-    const arm = () => {
-      if (!cancelled) setGraphReady(true);
-    };
+    const arm = () => preloadIdleViews();
     if (typeof requestIdleCallback !== "undefined") {
-      const id = requestIdleCallback(arm, { timeout: 300 });
-      return () => {
-        cancelled = true;
-        cancelIdleCallback(id);
-      };
+      const id = requestIdleCallback(arm, { timeout: 400 });
+      return () => cancelIdleCallback(id);
     }
-    const t = window.setTimeout(arm, 150);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(t);
-    };
+    const t = window.setTimeout(arm, 200);
+    return () => window.clearTimeout(t);
   }, [hydrated]);
 
   const [seen, setSeen] = useState(() => new Set<ViewType>([view]));
@@ -180,30 +179,55 @@ export function App() {
     });
   }, [view]);
 
-  useEffect(() => {
+  const themePainted = useRef(false);
+  useLayoutEffect(() => {
     const root = document.documentElement;
-    root.dataset.theme = theme;
-    root.classList.toggle("dark", theme !== "light");
-    root.dataset.accent = customAccent ? "custom" : accent;
-    root.dataset.chrome = chromeStyle === "classic" ? "classic" : "sheet";
-    root.dataset.studio = pageTone;
-    root.style.backgroundColor = "";
-    root.style.setProperty("--side-panel-rail", `${sidePanelWidth}rem`);
-    const glass = Math.max(5, Math.min(100, Math.round(glassOpacity)));
-    root.style.setProperty("--app-glass", `${glass}%`);
-    root.style.setProperty("--app-glass-border", `${Math.max(18, Math.round(glass * 0.7))}%`);
-    root.style.setProperty("--app-glass-soft", `${Math.max(20, Math.round(glass * 0.85))}%`);
-    const id = requestAnimationFrame(() => {
-      if (isThemeStreaming()) return;
-      applyThemeColors({
-        theme,
-        accent,
-        customAccent,
-        tintStrength: tintStrength ?? 0,
-        brightness: brightness ?? 50,
-      });
-    });
-    return () => cancelAnimationFrame(id);
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const toneChanged =
+      themePainted.current &&
+      (root.dataset.theme !== theme || root.dataset.studio !== pageTone);
+
+    const apply = () => {
+      root.dataset.theme = theme;
+      root.classList.toggle("dark", theme !== "light");
+      root.dataset.accent = customAccent ? "custom" : accent;
+      root.dataset.chrome = chromeStyle === "classic" ? "classic" : "sheet";
+      root.dataset.studio = pageTone;
+      root.style.backgroundColor = "";
+      root.style.setProperty("--side-panel-rail", `${sidePanelWidth}rem`);
+      const glass = Math.max(5, Math.min(100, Math.round(glassOpacity)));
+      root.style.setProperty("--app-glass", `${glass}%`);
+      root.style.setProperty("--app-glass-border", `${Math.max(18, Math.round(glass * 0.7))}%`);
+      root.style.setProperty("--app-glass-soft", `${Math.max(20, Math.round(glass * 0.85))}%`);
+      if (!isThemeStreaming()) {
+        applyThemeColors({
+          theme,
+          accent,
+          customAccent,
+          tintStrength: tintStrength ?? 0,
+          brightness: brightness ?? 50,
+        });
+      }
+    };
+
+    const start = document.startViewTransition?.bind(document);
+    if (toneChanged && !reduce && !document.hidden && start) {
+      try {
+        start(() => {
+          // Final colors in the snapshot. The stylesheet variable transition
+          // would otherwise hold the old color for the new frame.
+          root.style.setProperty("transition", "none", "important");
+          apply();
+          void root.offsetWidth;
+          root.style.removeProperty("transition");
+        });
+      } catch {
+        apply();
+      }
+    } else {
+      apply();
+    }
+    themePainted.current = true;
   }, [theme, accent, customAccent, tintStrength, brightness, glassOpacity, chromeStyle, sidePanelWidth, pageTone]);
 
   useEffect(() => {
@@ -314,12 +338,7 @@ export function App() {
 
   const pane = (id: ViewType, node: ReactNode) =>
     id === view || seen.has(id) ? (
-      <div
-        className={cn(
-          "min-h-0 min-w-0 flex-1 flex-col overflow-hidden pt-[var(--top-overlay-h)]",
-          view === id ? "flex" : "hidden",
-        )}
-      >
+      <div className="view-pane" data-active={view === id ? "true" : "false"} inert={view === id ? undefined : true}>
         {node}
       </div>
     ) : null;
@@ -359,41 +378,38 @@ export function App() {
                         <EmptyProjectsState />
                       </div>
                     ) : (
-                      <>
+                      <div className="view-stage">
                         {pane("list", <TaskList />)}
                         {pane("planning", <LazyPane><PlanningView /></LazyPane>)}
                         {pane(
                           "graph",
-                          graphReady ? (
-                            <LazyPane>
-                              <GraphView active={view === "graph"} />
-                            </LazyPane>
-                          ) : null,
+                          <LazyPane>
+                            <GraphView active={view === "graph"} />
+                          </LazyPane>,
                         )}
                         {pane("deps", <LazyPane><DepsView /></LazyPane>)}
                         {pane("notes", <LazyPane><NotesView /></LazyPane>)}
                         {pane("agent-jobs", <LazyPane><AgentJobsView /></LazyPane>)}
                         {pane("settings", <LazyPane><SettingsView /></LazyPane>)}
                         {pane("test", <LazyPane><TestView /></LazyPane>)}
-                      </>
+                      </div>
                     )}
                   </main>
                   <BotsDock />
-                  {showDetail && (
-                    <BottomSheet
-                      className="z-[70]"
-                      label="Task details"
-                      onClose={() => {
-                        closeCalendarDetail();
-                        clearTaskSelection();
-                        selectTask(null);
-                      }}
-                    >
-                      <LazyPane>
-                        <TaskDetail />
-                      </LazyPane>
-                    </BottomSheet>
-                  )}
+                  <BottomSheet
+                    open={showDetail}
+                    className="z-[70]"
+                    label="Task details"
+                    onClose={() => {
+                      closeCalendarDetail();
+                      clearTaskSelection();
+                      selectTask(null);
+                    }}
+                  >
+                    <LazyPane>
+                      <TaskDetail />
+                    </LazyPane>
+                  </BottomSheet>
                 </div>
               </div>
             }

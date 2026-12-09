@@ -52,8 +52,7 @@ const FILTERS: readonly { value: NotesFilter; label: string }[] = [
   { value: "images", label: "Images" },
 ];
 
-const FILTER_EASE =
-  "transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]";
+const FILTER_ROW = "notes-filter-row";
 
 type RailRow = {
   key: string;
@@ -82,6 +81,18 @@ function ImagePane({
 }) {
   const [open, setOpen] = useState(false);
   const src = safeImageSrc(task.completionImage);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" && e.code !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      setOpen(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open]);
   if (!src) return null;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -117,7 +128,7 @@ function ImagePane({
         </p>
       </div>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-3xl gap-3 p-3 sm:p-4">
+        <DialogContent data-notes-lightbox="" className="max-w-3xl gap-3 p-3 sm:p-4">
           <DialogHeader className="pr-8">
             <DialogTitle>{task.name}</DialogTitle>
             <DialogDescription>
@@ -382,7 +393,7 @@ export function NotesView({ search = "" }: { search?: string }) {
         </div>
         <div className="flex-1 overflow-y-auto p-1.5">
           <div
-            className={cn("grid", FILTER_EASE)}
+            className={cn("grid", FILTER_ROW)}
             style={{
               gridTemplateRows: noteCount + imageCount === 0 ? "1fr" : "0fr",
               opacity: noteCount + imageCount === 0 ? 1 : 0,
@@ -430,7 +441,7 @@ export function NotesView({ search = "" }: { search?: string }) {
             return (
               <div
                 key={row.key}
-                className={cn("grid", FILTER_EASE)}
+                className={cn("grid", FILTER_ROW)}
                 style={{
                   gridTemplateRows: row.visible ? "1fr" : "0fr",
                   opacity: row.visible ? 1 : 0,
