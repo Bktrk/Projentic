@@ -151,6 +151,8 @@ function fillLayer(
   r: number,
   baseColor: string,
   layerAlpha: number,
+  /** Skip points that sit on the doubled lattice (they are drawn by the coarse pass). */
+  skipCoarse = false,
 ) {
   const i0 = Math.floor(minX / pitch) - 1;
   const i1 = Math.ceil(maxX / pitch) + 1;
@@ -161,9 +163,11 @@ function fillLayer(
   for (let i = i0; i <= i1; i++) {
     const gx = i * pitch;
     for (let j = j0; j <= j1; j++) {
+      if (skipCoarse && i % 2 === 0 && j % 2 === 0) continue;
       const gy = j * pitch;
-      const p = warpGridPoint(gx, gy, wells, pitch);
-      const heat = wells.length ? gridHeatAt(gx, gy, wells, pitch) : 0;
+      // Bend and heat use one world scale at every zoom, so LOD steps line up.
+      const p = warpGridPoint(gx, gy, wells, GRAPH_GRID_BASE);
+      const heat = wells.length ? gridHeatAt(gx, gy, wells, GRAPH_GRID_BASE) : 0;
       if (heat < HEAT_MIN) {
         base.moveTo(p.x + r, p.y);
         base.arc(p.x, p.y, r, 0, Math.PI * 2);
@@ -213,11 +217,14 @@ export function drawDotGrid(
   const r = DOT_R_PX / k;
   g.save();
   const baseColor = theme.muted || theme.fg;
-  if (alpha > 0.01) {
-    fillLayer(g, pitch, wells, minX, minY, maxX, maxY, r, baseColor, alpha);
-  }
-  if (alpha < 0.99) {
-    fillLayer(g, pitch * 2, wells, minX, minY, maxX, maxY, r, baseColor, 1 - alpha);
+  if (alpha >= 0.99) {
+    fillLayer(g, pitch, wells, minX, minY, maxX, maxY, r, baseColor, 1);
+  } else {
+    // Coarse dots stay solid; only the in-between dots fade, so no dot is drawn twice.
+    fillLayer(g, pitch * 2, wells, minX, minY, maxX, maxY, r, baseColor, 1);
+    if (alpha > 0.01) {
+      fillLayer(g, pitch, wells, minX, minY, maxX, maxY, r, baseColor, alpha, true);
+    }
   }
   g.restore();
 }
