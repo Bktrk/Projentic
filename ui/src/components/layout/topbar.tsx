@@ -44,8 +44,7 @@ export function Topbar({ railOpen = false }: { railOpen?: boolean }) {
     layerProjects.length > 0 ? (
       <>
         {layerProjects.map((p, i) => (
-          <span key={p.id} className="inline-flex min-w-0 items-center gap-2">
-            {i > 0 ? <span className="text-muted-foreground">,</span> : null}
+          <span key={p.id} className={`inline-flex min-w-0 items-center${i > 0 ? " ml-4" : ""}`}>
             <ProjectChoiceLabel name={p.name} color={projectColor(p, layerFolders)} />
           </span>
         ))}
