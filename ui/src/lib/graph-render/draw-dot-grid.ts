@@ -15,7 +15,7 @@ export const GRAPH_GRID_MIN = 12;
 /** Strongest wells kept per paint. */
 export const GRAPH_GRID_MAX_WELLS = 24;
 /** Max sag in world px at zoom 1 / pitch 24. */
-export const GRAPH_GRID_MAX_DISP = 34;
+export const GRAPH_GRID_MAX_DISP = 20;
 /** Screen-space dot radius matching the CSS radial-gradient (0.7–1.1px). */
 const DOT_R_PX = 0.85;
 
@@ -107,6 +107,39 @@ export function warpGridPoint(
   return { x: x + px, y: y + py };
 }
 
+/** Heat ramp for dots near high-priority Steps: base grey, then yellow, then red. */
+const HEAT_YELLOW = [222, 178, 48] as const;
+const HEAT_RED = [214, 72, 58] as const;
+const HEAT_BUCKETS = 8;
+const HEAT_MIN = 0.1;
+
+/** 0-1 priority heat at a lattice point: strongest nearby well wins. */
+export function gridHeatAt(
+  x: number,
+  y: number,
+  wells: readonly GridWell[],
+  pitch: number,
+): number {
+  let heat = 0;
+  for (let i = 0; i < wells.length; i++) {
+    const w = wells[i]!;
+    const dx = w.x - x;
+    const dy = w.y - y;
+    const sigma = pitch * (1.6 + 2.6 * Math.sqrt(w.mass));
+    const h = w.mass * Math.exp(-(dx * dx + dy * dy) / (2 * sigma * sigma));
+    if (h > heat) heat = h;
+  }
+  return heat;
+}
+
+function heatStyle(b: number): { color: string; alpha: number } {
+  // b in 1..HEAT_BUCKETS -> t in (0,1]
+  const t = b / HEAT_BUCKETS;
+  const u = t < 0.5 ? 0 : (t - 0.5) / 0.5;
+  const c = HEAT_YELLOW.map((v, i) => Math.round(v + (HEAT_RED[i]! - v) * u));
+  return { color: `rgb(${c[0]}, ${c[1]}, ${c[2]})`, alpha: 0.32 + 0.5 * t };
+}
+
 function fillLayer(
   g: CanvasRenderingContext2D,
   pitch: number,
@@ -116,22 +149,44 @@ function fillLayer(
   maxX: number,
   maxY: number,
   r: number,
+  baseColor: string,
+  layerAlpha: number,
 ) {
   const i0 = Math.floor(minX / pitch) - 1;
   const i1 = Math.ceil(maxX / pitch) + 1;
   const j0 = Math.floor(minY / pitch) - 1;
   const j1 = Math.ceil(maxY / pitch) + 1;
-  g.beginPath();
+  const base = new Path2D();
+  const hot: Path2D[] = [];
   for (let i = i0; i <= i1; i++) {
     const gx = i * pitch;
     for (let j = j0; j <= j1; j++) {
       const gy = j * pitch;
       const p = warpGridPoint(gx, gy, wells, pitch);
-      g.moveTo(p.x + r, p.y);
-      g.arc(p.x, p.y, r, 0, Math.PI * 2);
+      const heat = wells.length ? gridHeatAt(gx, gy, wells, pitch) : 0;
+      if (heat < HEAT_MIN) {
+        base.moveTo(p.x + r, p.y);
+        base.arc(p.x, p.y, r, 0, Math.PI * 2);
+        continue;
+      }
+      const b = Math.min(HEAT_BUCKETS, Math.max(1, Math.ceil(heat * HEAT_BUCKETS)));
+      const path = (hot[b] ??= new Path2D());
+      const rr = r * (1 + 0.5 * heat);
+      path.moveTo(p.x + rr, p.y);
+      path.arc(p.x, p.y, rr, 0, Math.PI * 2);
     }
   }
-  g.fill();
+  g.fillStyle = baseColor;
+  g.globalAlpha = layerAlpha * 0.22;
+  g.fill(base);
+  for (let b = 1; b <= HEAT_BUCKETS; b++) {
+    const path = hot[b];
+    if (!path) continue;
+    const st = heatStyle(b);
+    g.fillStyle = st.color;
+    g.globalAlpha = layerAlpha * st.alpha;
+    g.fill(path);
+  }
 }
 
 /**
@@ -157,17 +212,12 @@ export function drawDotGrid(
   const maxY = (cssH - cam.y) / k + pad;
   const r = DOT_R_PX / k;
   g.save();
-  g.fillStyle = theme.muted || theme.fg;
-  g.strokeStyle = "transparent";
-  g.lineWidth = 0;
-  // CSS mix is muted @ 22% over transparent.
+  const baseColor = theme.muted || theme.fg;
   if (alpha > 0.01) {
-    g.globalAlpha = alpha * 0.22;
-    fillLayer(g, pitch, wells, minX, minY, maxX, maxY, r);
+    fillLayer(g, pitch, wells, minX, minY, maxX, maxY, r, baseColor, alpha);
   }
   if (alpha < 0.99) {
-    g.globalAlpha = (1 - alpha) * 0.22;
-    fillLayer(g, pitch * 2, wells, minX, minY, maxX, maxY, r);
+    fillLayer(g, pitch * 2, wells, minX, minY, maxX, maxY, r, baseColor, 1 - alpha);
   }
   g.restore();
 }
