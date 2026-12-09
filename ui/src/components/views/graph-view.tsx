@@ -93,6 +93,7 @@ import {
 import { LABEL_MAX_WIDTH } from "@/lib/graph-render/draw-nodes";
 import { measureWithFont, middleEllipsis } from "@/lib/middle-ellipsis";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import { ProjectChoiceLabel } from "@/components/ui/project-choice";
 import {
   clearColorCache,
   resolveColor,
@@ -3895,7 +3896,11 @@ export function GraphView({ active = true }: { active?: boolean }) {
               <SelectContent>
                 {rootSections.map((sec) => (
                   <SelectGroup key={sec.project.id}>
-                    {sec.label ? <SelectLabel>{sec.label}</SelectLabel> : null}
+                    {sec.label ? (
+                      <SelectLabel>
+                        <ProjectChoiceLabel name={sec.label} color={projectColor(sec.project, layerFolders)} />
+                      </SelectLabel>
+                    ) : null}
                     {sec.roots.map((g) => (
                       <SelectItem key={g.id} value={g.id} className="text-xs">
                         <span className="inline-flex items-center gap-1.5">

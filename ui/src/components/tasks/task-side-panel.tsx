@@ -8,7 +8,8 @@ import {
   groupHasChildren,
   groupSubtreeIds,
 } from "@/lib/group-tree";
-import { groupColor, type Task } from "@/lib/types";
+import { groupColor, projectColor, type Task } from "@/lib/types";
+import { ProjectChoiceLabel } from "@/components/ui/project-choice";
 import { Button, IconButton } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { GroupHeader } from "@/components/ui/group-header";
@@ -61,6 +62,7 @@ export function TaskSidePanel({
   embedded?: boolean;
 }) {
   const layerProjects = useOnLayerProjects();
+  const layerFolders = useStore((s) => s.layerFolders ?? []);
   const groups = useLayerGroups();
   const selectTask = useStore((s) => s.selectTask);
   const selectTasks = useStore((s) => s.selectTasks);
@@ -371,8 +373,11 @@ export function TaskSidePanel({
         return (
           <div key={sec.project.id} className="mb-1">
             {sec.label ? (
-              <h2 className="mb-2 px-1 text-[11px] font-semibold tracking-tight text-foreground/90">
-                {sec.label}
+              <h2 className="mb-2 px-1 text-[11px] font-semibold tracking-tight">
+                <ProjectChoiceLabel
+                  name={sec.label}
+                  color={projectColor(sec.project, layerFolders)}
+                />
               </h2>
             ) : null}
 

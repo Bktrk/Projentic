@@ -10,7 +10,7 @@ import {
 } from "@/lib/checklists";
 import { isBlockedByDeps, canCompleteTask } from "@/lib/deps";
 import { buildDependentWeights, computePriority } from "@/lib/priority";
-import { groupColor } from "@/lib/types";
+import { groupColor, projectColor } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ColorDot } from "@/components/ui/color-dot";
@@ -198,6 +198,7 @@ export function ChecklistCard({
 export function ChecklistsView() {
   const projectId = useStore((s) => s.activeProjectId);
   const layerProjects = useOnLayerProjects();
+  const layerFolders = useStore((s) => s.layerFolders ?? []);
   const tasks = useLayerTasks();
   const groups = useStore((s) => s.groups);
   const customChecklists = useStore((s) => s.customChecklists);
@@ -322,11 +323,12 @@ export function ChecklistsView() {
         }));
         return {
           label: showLabels ? p.name : "",
+          color: projectColor(p, layerFolders),
           options: [...custom, ...auto],
         };
       })
       .filter((s) => s.options.length > 0);
-  }, [layerProjects, layerCustom, tasks, weights]);
+  }, [layerProjects, layerCustom, tasks, weights, layerFolders]);
 
   useEffect(() => {
     if (!pickedListId) return;

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ProjectChoiceLabel } from "@/components/ui/project-choice";
 import {
   Select,
   SelectContent,
@@ -14,7 +15,7 @@ import {
 export const HOP_NONE = "none";
 
 export type HopOption = { id: string; label: ReactNode };
-export type HopSection = { label: string; options: HopOption[] };
+export type HopSection = { label: string; options: HopOption[]; color?: string };
 
 export function HopSelect({
   value,
@@ -69,7 +70,13 @@ export function HopSelect({
             ? sections.map((s, i) => (
                 <SelectGroup key={`${s.label || "sec"}-${i}`}>
                   {showLabels && s.label ? (
-                    <SelectLabel>{s.label}</SelectLabel>
+                    <SelectLabel>
+                      {s.color ? (
+                        <ProjectChoiceLabel name={s.label} color={s.color} />
+                      ) : (
+                        s.label
+                      )}
+                    </SelectLabel>
                   ) : null}
                   {s.options.map((o) => (
                     <SelectItem key={o.id} value={o.id} className="text-xs">

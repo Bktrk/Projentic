@@ -2,6 +2,8 @@ import { useLayoutEffect, useState } from "react";
 import { Bot, Plus } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { useActiveProject, useOnLayerProjects, useProjectGroups } from "@/lib/selectors";
+import { projectColor } from "@/lib/types";
+import { ProjectChoiceLabel } from "@/components/ui/project-choice";
 import { Button } from "@/components/ui/button";
 import { AppTopbar } from "@/components/layout/app-topbar";
 import { ReportButton } from "@/components/report-dialog";
@@ -37,7 +39,20 @@ export function Topbar({ railOpen = false }: { railOpen?: boolean }) {
   const view = useStore((s) => s.activeView);
   const project = useActiveProject();
   const layerProjects = useOnLayerProjects();
-  const layerTitle = layerProjects.map((p) => p.name).filter(Boolean).join(", ");
+  const layerFolders = useStore((s) => s.layerFolders ?? []);
+  const layerTitle =
+    layerProjects.length > 0 ? (
+      <>
+        {layerProjects.map((p, i) => (
+          <span key={p.id} className="inline-flex min-w-0 items-center gap-2">
+            {i > 0 ? <span className="text-muted-foreground">,</span> : null}
+            <ProjectChoiceLabel name={p.name} color={projectColor(p, layerFolders)} />
+          </span>
+        ))}
+      </>
+    ) : (
+      project?.name
+    );
   const projectId = useStore((s) => s.activeProjectId);
   const createTask = useStore((s) => s.createTask);
   const createNote = useStore((s) => s.createNote);

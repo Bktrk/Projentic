@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { ColorDot } from "@/components/ui/color-dot";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { sidebarNavRowClass } from "@/components/layout/app-sidebar";
-import { colorChipStyle } from "@/lib/color";
+import { colorChipStyle, displayColor } from "@/lib/color";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { parseStoredExpanded, toggleExpanded } from "@/lib/sidebar-tree";
@@ -164,6 +164,7 @@ function TreeRow({
 }) {
   const theme = useStore((s) => s.settings.theme);
   const tint = color && active ? colorChipStyle(color, theme) : undefined;
+  const painted = color ? displayColor(color, theme === "light" ? "light" : "dark") : undefined;
   return (
     <div className="relative">
       <button
@@ -174,9 +175,15 @@ function TreeRow({
           e.preventDefault();
           onToggle();
         }}
-        className={cn(sidebarNavRowClass(active), "select-none", expandable && "pr-8")}
+        className={cn(
+          sidebarNavRowClass(active),
+          "select-none transition-[background-color,color] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]",
+          painted && "hover:bg-[color-mix(in_oklab,var(--project)_16%,transparent)]",
+          expandable && "pr-8",
+        )}
         style={{
           ...(depth > 0 ? { paddingLeft: `calc(0.625rem + ${depth * 1.625}rem)` } : {}),
+          ...(painted ? { ["--project" as string]: painted } : {}),
           ...tint,
         }}
       >

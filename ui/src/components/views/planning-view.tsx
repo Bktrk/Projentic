@@ -79,7 +79,13 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ColorDot } from "@/components/ui/color-dot";
 import { EmptyState } from "@/components/ui/empty-state";
-import { displayColor } from "@/lib/color";
+import {
+  PROJECT_CHOICE_EASE,
+  projectChoiceClass,
+  projectChoiceFill,
+  projectChoiceStyle,
+  useProjectPaint,
+} from "@/components/ui/project-choice";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
@@ -1033,12 +1039,6 @@ function checklistLabel(list: GoalChecklist): string {
 const MENU_EASE =
   "grid transition-[grid-template-rows] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]";
 
-function usePainted(color: string | undefined): string | undefined {
-  const theme = useStore((s) => s.settings.theme);
-  if (!color) return undefined;
-  return displayColor(color, theme === "light" ? "light" : "dark");
-}
-
 function ChecklistMenuRow({
   active,
   label,
@@ -1058,26 +1058,17 @@ function ChecklistMenuRow({
   edge?: boolean;
   onClick: () => void;
 }) {
-  const painted = usePainted(color);
+  const painted = useProjectPaint(color);
   return (
     <button
       type="button"
       data-active={active ? "true" : undefined}
       className={cn(
-        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-[background-color,border-color,color] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]",
-        painted
-          ? "hover:bg-[color-mix(in_oklab,var(--row)_16%,transparent)] data-[active=true]:bg-[color-mix(in_oklab,var(--row)_24%,transparent)]"
-          : "hover:bg-secondary data-[active=true]:bg-secondary",
-        edge && "border-l-2",
+        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs",
+        painted ? projectChoiceClass : "transition-colors hover:bg-secondary data-[active=true]:bg-secondary",
+        !edge && "border-l-0",
       )}
-      style={
-        painted
-          ? {
-              ["--row" as string]: painted,
-              borderLeftColor: edge ? painted : undefined,
-            }
-          : undefined
-      }
+      style={painted ? projectChoiceStyle(painted) : undefined}
       onClick={onClick}
     >
       {dot && color ? <ColorDot color={color} className="h-2.5 w-2.5" /> : null}
@@ -1149,8 +1140,8 @@ function ChecklistPicker({
     : projects.length === 1
       ? projects[0]
       : undefined;
-  const buttonPaint = usePainted(buttonProject?.color);
-  const drilledPaint = usePainted(drilled?.color);
+  const buttonPaint = useProjectPaint(buttonProject?.color);
+  const drilledPaint = useProjectPaint(drilled?.color);
 
   return (
     <div className="flex min-w-0 items-center">
@@ -1179,16 +1170,12 @@ function ChecklistPicker({
           <Button
             type="button"
             variant="outline"
-            className="h-7 min-w-0 flex-1 justify-between bg-card px-2.5 text-[11px] font-normal transition-[background-color,border-color,color] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]"
+            className={cn(
+              "h-7 min-w-0 flex-1 justify-between bg-card px-2.5 text-[11px] font-normal",
+              PROJECT_CHOICE_EASE,
+            )}
             aria-label="Checklist"
-            style={
-              buttonPaint
-                ? {
-                    borderColor: `color-mix(in oklab, ${buttonPaint} 42%, var(--border))`,
-                    background: `color-mix(in oklab, ${buttonPaint} 12%, var(--app-card))`,
-                  }
-                : undefined
-            }
+            style={projectChoiceFill(buttonPaint)}
           >
             {buttonProject ? (
               <ColorDot color={buttonProject.color} className="h-2.5 w-2.5" />
@@ -1249,18 +1236,18 @@ function ChecklistPicker({
               {several && drilled ? (
                 <button
                   type="button"
-                  className="mb-0.5 flex w-full items-center gap-1.5 rounded-md border-l-2 px-2 py-1.5 text-left text-xs transition-[background-color,border-color,color] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] hover:bg-[color-mix(in_oklab,var(--row)_16%,transparent)]"
+                  className={cn(
+                    "mb-0.5 flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs",
+                    projectChoiceClass,
+                  )}
                   aria-label="Back to projects"
-                  style={
-                    drilledPaint
-                      ? {
-                          ["--row" as string]: drilledPaint,
-                          color: drilledPaint,
-                          borderLeftColor: drilledPaint,
-                          background: `color-mix(in oklab, ${drilledPaint} 12%, transparent)`,
-                        }
-                      : undefined
-                  }
+                  style={{
+                    ...projectChoiceStyle(drilledPaint),
+                    color: drilledPaint,
+                    background: drilledPaint
+                      ? `color-mix(in oklab, ${drilledPaint} 12%, transparent)`
+                      : undefined,
+                  }}
                   onClick={() => setMenuProjectId(null)}
                 >
                   <ChevronLeft className="h-3.5 w-3.5 shrink-0" />

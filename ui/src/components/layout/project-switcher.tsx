@@ -18,6 +18,12 @@ import type { ProjectMode } from "@/lib/agent-mode";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Switch } from "@/components/ui/switch";
 import { ColorDot } from "@/components/ui/color-dot";
+import {
+  projectChoiceClass,
+  projectChoiceFill,
+  projectChoiceStyle,
+} from "@/components/ui/project-choice";
+import { displayColor } from "@/lib/color";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { HslColorControl } from "@/components/ui/hsl-color-control";
 import {
@@ -227,6 +233,7 @@ function clampMenuPos(x: number, y: number, w = 160, h = 120) {
 export function ProjectSwitcher() {
   const projects = useStore((s) => s.projects);
   const layerFolders = useStore((s) => s.layerFolders ?? []);
+  const theme = useStore((s) => s.settings.theme);
   const activeId = useStore((s) => s.activeProjectId);
   const setActive = useStore((s) => s.setActiveProject);
   const setProjectLayerOn = useStore((s) => s.setProjectLayerOn);
@@ -470,9 +477,14 @@ export function ProjectSwitcher() {
         <button
           type="button"
           tabIndex={altHeld ? -1 : 0}
+          data-active={p.id === activeId ? "true" : undefined}
           className={cn(
-            "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-secondary/80",
+            "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-left text-sm",
+            projectChoiceClass,
             altHeld && "pointer-events-none",
+          )}
+          style={projectChoiceStyle(
+            displayColor(projectColor(p, layerFolders), theme === "light" ? "light" : "dark"),
           )}
           onClick={(e) => {
             if (e.altKey || altHeld) return;
@@ -753,9 +765,17 @@ export function ProjectSwitcher() {
         type="button"
         onClick={() => setOpen((v) => !v)}
         className={cn(
-          "flex w-full items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-2 text-left transition-colors hover:bg-secondary/60",
+          "flex w-full items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-2 text-left",
+          "transition-[background-color,border-color] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] hover:bg-secondary/60",
           open && "ring-2 ring-ring/40",
         )}
+        style={
+          active
+            ? projectChoiceFill(
+                displayColor(projectColor(active, layerFolders), theme === "light" ? "light" : "dark"),
+              )
+            : undefined
+        }
       >
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground">
           {active ? (

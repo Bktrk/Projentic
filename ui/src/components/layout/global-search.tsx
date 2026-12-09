@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ElementType } from "react";
 import {
   CheckSquare,
   Layers,
@@ -18,6 +18,13 @@ import { Input } from "@/components/ui/input";
 import { markdownSnippet } from "@/lib/markdown-snippet";
 import { cn } from "@/lib/utils";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import {
+  projectChoiceClass,
+  projectChoiceStyle,
+  ProjectChoiceLabel,
+  useProjectPaint,
+} from "@/components/ui/project-choice";
+import { projectColor } from "@/lib/types";
 import { requestOutlineReveal } from "@/components/tasks/outline-reveal";
 
 type Hit =
@@ -36,6 +43,7 @@ const MAX_PER_PROJECT = 6;
 export function GlobalSearch() {
   const projectId = useStore((s) => s.activeProjectId);
   const layerProjects = useOnLayerProjects();
+  const layerFolders = useStore((s) => s.layerFolders ?? []);
   const tasks = useLayerTasks();
   const groups = useLayerGroups();
   const notes = useLayerNotes();
@@ -240,32 +248,39 @@ export function GlobalSearch() {
               {projectBlocks.map((block) => (
                 <div key={block.project.id} className="py-0.5">
                   {block.label ? (
-                    <p className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-foreground/80">
-                      {block.label}
+                    <p className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wide">
+                      <ProjectChoiceLabel
+                        name={block.label}
+                        color={projectColor(block.project, layerFolders)}
+                      />
                     </p>
                   ) : null}
                   <ResultSection
                     label="Tasks"
                     icon={CheckSquare}
                     hits={block.tasks}
+                    color={projectColor(block.project, layerFolders)}
                     onPick={go}
                   />
                   <ResultSection
                     label="Groups"
                     icon={Layers}
                     hits={block.groups}
+                    color={projectColor(block.project, layerFolders)}
                     onPick={go}
                   />
                   <ResultSection
                     label="Notes"
                     icon={NotebookPen}
                     hits={block.notes}
+                    color={projectColor(block.project, layerFolders)}
                     onPick={go}
                   />
                   <ResultSection
                     label="Tags"
                     icon={Tags}
                     hits={block.tags}
+                    color={projectColor(block.project, layerFolders)}
                     onPick={go}
                   />
                 </div>
@@ -282,13 +297,16 @@ function ResultSection({
   label,
   icon: Icon,
   hits,
+  color,
   onPick,
 }: {
   label: string;
-  icon: React.ElementType;
+  icon: ElementType;
   hits: Hit[];
+  color: string;
   onPick: (h: Hit) => void;
 }) {
+  const painted = useProjectPaint(color);
   if (!hits.length) return null;
   return (
     <div className="px-1 py-1">
@@ -303,9 +321,11 @@ function ResultSection({
               type="button"
               role="option"
               className={cn(
-                "flex w-full min-w-0 flex-col rounded-lg px-2.5 py-1.5 text-left transition-colors",
-                "hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none",
+                "flex w-full min-w-0 flex-col rounded-lg px-2.5 py-1.5 text-left",
+                projectChoiceClass,
+                "focus-visible:outline-none",
               )}
+              style={projectChoiceStyle(painted)}
               onClick={() => onPick(h)}
             >
               <MiddleTruncate className="text-xs font-medium text-foreground">

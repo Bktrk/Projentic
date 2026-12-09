@@ -5,7 +5,8 @@ import {
   ancestorDepIds,
   applyDependsOnKeepUtilize,
 } from "@/lib/deps";
-import type { Project, Task } from "@/lib/types";
+import { projectColor, type Project, type Task } from "@/lib/types";
+import { ProjectChoiceLabel } from "@/components/ui/project-choice";
 import { partitionByProject } from "@/lib/selectors";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -244,6 +245,7 @@ function RelationshipBox({
   multi: boolean;
 }) {
   const allTasks = useStore((s) => s.tasks);
+  const layerFolders = useStore((s) => s.layerFolders ?? []);
   const updateTask = useStore((s) => s.updateTask);
   const meta = BOX_META[kind];
   const linkedCount = tasks.filter((t) =>
@@ -252,13 +254,14 @@ function RelationshipBox({
 
   const sections = useMemo(() => {
     if (projects.length <= 1) {
-      return [{ label: "", tasks }];
+      return [{ label: "", color: "", tasks }];
     }
     return partitionByProject(tasks, projects).map(({ project, items }) => ({
       label: project.name,
+      color: projectColor(project, layerFolders),
       tasks: items,
     }));
-  }, [tasks, projects]);
+  }, [tasks, projects, layerFolders]);
 
   const onToggle = (other: Task) => {
     const freshCenters = centers.map(
@@ -307,9 +310,9 @@ function RelationshipBox({
           <ul className="space-y-0.5">
             {sections.map((sec) => (
               <li key={sec.label || "all"}>
-                {sec.label ? (
-                  <p className="px-1.5 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                    {sec.label}
+                {sec.label && sec.color ? (
+                  <p className="px-1.5 py-1 text-[10px] font-medium uppercase tracking-wide">
+                    <ProjectChoiceLabel name={sec.label} color={sec.color} />
                   </p>
                 ) : null}
                 <ul className="space-y-0.5">

@@ -5,7 +5,9 @@ import {
   useOnLayerProjects,
 } from "@/lib/selectors";
 import { flattenGroupTree } from "@/lib/group-tree";
-import { groupColor } from "@/lib/types";
+import { groupColor, projectColor } from "@/lib/types";
+import { useStore } from "@/lib/store";
+import { ProjectChoiceLabel } from "@/components/ui/project-choice";
 import { cn } from "@/lib/utils";
 import {
   Popover,
@@ -30,6 +32,7 @@ export function GroupSelect({
   className,
 }: GroupSelectProps) {
   const layerProjects = useOnLayerProjects();
+  const layerFolders = useStore((s) => s.layerFolders ?? []);
   const groups = useLayerGroups();
   const sections = useMemo(() => {
     const showLabels = layerProjects.length > 1;
@@ -74,8 +77,11 @@ export function GroupSelect({
             {sections.map((sec) => (
               <div key={sec.project.id}>
                 {sec.label ? (
-                  <p className="px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                    {sec.label}
+                  <p className="px-2 py-1 text-[10px] font-medium uppercase tracking-wide">
+                    <ProjectChoiceLabel
+                      name={sec.label}
+                      color={projectColor(sec.project, layerFolders)}
+                    />
                   </p>
                 ) : null}
                 {sec.flat.map((g) => {

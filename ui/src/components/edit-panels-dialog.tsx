@@ -23,6 +23,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import {
+  projectChoiceClass,
+  projectChoiceStyle,
+  useProjectPaint,
+} from "@/components/ui/project-choice";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { flattenGroupTree } from "@/lib/group-tree";
 import {
@@ -47,6 +52,36 @@ export interface EditPanelsDialogProps {
   initialPanel?: EditPanel;
   onTagCreated?: (tagId: string) => void;
   onGroupCreated?: (groupId: string) => void;
+}
+
+function EditProjectButton({
+  name,
+  color,
+  selected,
+  onSelect,
+}: {
+  name: string;
+  color: string;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const painted = useProjectPaint(color);
+  return (
+    <button
+      type="button"
+      data-active={selected ? "true" : undefined}
+      onClick={onSelect}
+      className={cn(
+        "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-sm",
+        projectChoiceClass,
+        selected ? "font-medium text-foreground" : "text-muted-foreground",
+      )}
+      style={projectChoiceStyle(painted)}
+    >
+      <MiddleTruncate className="min-w-0 flex-1">{name}</MiddleTruncate>
+      {selected && <Check className="h-3.5 w-3.5 shrink-0" style={{ color: painted }} />}
+    </button>
+  );
 }
 
 function ProjectPickRail({
@@ -129,14 +164,9 @@ function ProjectPickRail({
       <div className="min-h-0 flex-1 overflow-y-auto p-1">
         {projects.map((p) => {
           const selected = p.id === projectId;
+          const color = projectColor(p, layerFolders);
           return (
-            <div
-              key={p.id}
-              className={cn(
-                "flex items-center gap-1 rounded-lg px-1",
-                selected && "bg-secondary",
-              )}
-            >
+            <div key={p.id} className="flex items-center gap-1 rounded-lg px-1">
               <div
                 className="shrink-0"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -145,35 +175,26 @@ function ProjectPickRail({
                 {p.layerFolderId ? (
                   <span className="flex h-6 w-7 items-center justify-center">
                     <ColorDot
-                      color={projectColor(p, layerFolders)}
+                      color={color}
                       className="h-3.5 w-3.5"
                       title="Follows group color"
                     />
                   </span>
                 ) : (
                   <HslColorControl
-                    value={projectColor(p, layerFolders)}
+                    value={color}
                     onChange={(hex) => updateProject(p.id, { color: hex })}
                     title={`Color for ${p.name}`}
                     className="h-6 w-7"
                   />
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => onSelect(p.id)}
-                className={cn(
-                  "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-sm transition-colors",
-                  selected
-                    ? "font-medium text-foreground"
-                    : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
-                )}
-              >
-                <MiddleTruncate className="min-w-0 flex-1">{p.name}</MiddleTruncate>
-                {selected && (
-                  <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
-                )}
-              </button>
+              <EditProjectButton
+                name={p.name}
+                color={color}
+                selected={selected}
+                onSelect={() => onSelect(p.id)}
+              />
             </div>
           );
         })}
