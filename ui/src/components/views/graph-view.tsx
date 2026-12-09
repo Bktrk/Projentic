@@ -82,6 +82,7 @@ import {
   resetPackState,
   seedDriftByProject,
   separateProjects,
+  stepProjectPack,
   syncBodies,
   updateFrameTargets,
   type EasedFrame,
@@ -2432,6 +2433,21 @@ export function GraphView({ active = true }: { active?: boolean }) {
         }
         noteGraphSimTick();
       }
+      // Keep Systems lined up in their column (eased). Held during a drag so
+      // the dragged System doesn't slide under the cursor.
+      let packLeft = 0;
+      if (layeredAllModeRef.current && !dragNode.current) {
+        packApiRef.current.syncPackProjectOf();
+        packLeft = stepProjectPack(
+          packRef.current,
+          bodiesRef.current.values(),
+          packProjectOfRef.current,
+          packOrderRef.current,
+          NODE_W / 2,
+          NODE_H / 2,
+          now,
+        );
+      }
       paintNow();
       // Ease the last bit of motion so the velocity cutoff isn't a hard stop.
       if (!dragNode.current && energy < FORCE_SLEEP_ENERGY * 2.5) {
@@ -2442,7 +2458,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
           b.vy *= damp;
         }
       }
-      const asleep = energy < FORCE_SLEEP_ENERGY && !dragNode.current;
+      const asleep = energy < FORCE_SLEEP_ENERGY && packLeft < FORCE_SLEEP_ENERGY && !dragNode.current;
       if (asleep) {
         quietFrames.current += 1;
         if (quietFrames.current >= FORCE_SLEEP_FRAMES) {
