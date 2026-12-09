@@ -192,8 +192,8 @@ export function createCanvasRenderer(
   }
 
   /**
-   * Rect frames wrap their members: target = live bbox + pad + label strip,
-   * eased per paint. Returns true while any frame is still moving.
+   * Rect frames wrap their members: target = live bbox + pad + label strip.
+   * Grow is immediate; shrink eases. Returns true while any frame is still moving.
    */
   function applyRectFrames(now: number): boolean {
     const regions = scene.regions;

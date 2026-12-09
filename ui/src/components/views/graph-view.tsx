@@ -75,13 +75,13 @@ import {
 import {
   boxesInOrder,
   columnPackTargets,
+  commitProjectPack,
   createPackState,
   createSeparationScratch,
   easeFrame,
   resetPackState,
   seedDriftByProject,
   separateProjects,
-  stepProjectPack,
   syncBodies,
   updateFrameTargets,
   type EasedFrame,
@@ -530,7 +530,7 @@ type SvgRectFrames = {
   now: number;
 };
 
-/** Ease each `<rect>` frame toward its members' wrap. True while any still moves. */
+/** Wrap each `<rect>` frame around its members (grow now, ease shrink). True while any still moves. */
 function paintSvgRectFrames(
   cache: PaintCache,
   bodies: Map<string, ForceBody>,
@@ -691,15 +691,6 @@ function computeRegionsFromPositions(
     });
   }
   return regions;
-}
-
-function maxBodySpeed(bodies: Map<string, ForceBody>): number {
-  let maxV = 0;
-  for (const b of bodies.values()) {
-    const sp = Math.hypot(b.vx, b.vy);
-    if (sp > maxV) maxV = sp;
-  }
-  return maxV;
 }
 
 const RENDERER_STORAGE_KEY = "projentic.renderer";
@@ -2174,6 +2165,21 @@ export function GraphView({ active = true }: { active?: boolean }) {
         }
       }
     }
+    // Column pack is a layout step, not a per-tick force. Frozen shifts keep
+    // projects from sliding while the sim or a drag runs.
+    if (layeredAllModeRef.current) {
+      packApiRef.current.syncPackProjectOf();
+      if (!(wrapFrames && reused) || packRef.current.shifts.size === 0) {
+        commitProjectPack(
+          packRef.current,
+          bodies.values(),
+          packProjectOfRef.current,
+          packOrderRef.current,
+          NODE_W / 2,
+          NODE_H / 2,
+        );
+      }
+    }
     algoPosRef.current = snapshotBodies(bodies);
     setAlgoPos(algoPosRef.current);
     setLivePos(snapshotBodies(bodies));
@@ -2423,39 +2429,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
             taskProjectMapRef.current,
             priorityPullRef.current,
           );
-          // Order: force tick per pad → project separation → (paint) frame ease.
-          const shift = layeredAllModeRef.current
-            ? separateProjects(
-                bodiesRef.current,
-                taskProjectMapRef.current,
-                pinnedRef.current,
-                NODE_W / 2,
-                NODE_H / 2,
-                sepScratchRef.current,
-              )
-            : 0;
-          energy = Math.max(maxBodySpeed(bodiesRef.current), shift);
         }
         noteGraphSimTick();
       }
-      // Pack after the force tick so the shift matches the bounds that just
-      // settled, and a later scene paint cannot put the raw layout back.
-      let packLeft = 0;
-      if (layeredAllModeRef.current) {
-        packApiRef.current.syncPackProjectOf();
-        packLeft = stepProjectPack(
-          packRef.current,
-          bodiesRef.current.values(),
-          packProjectOfRef.current,
-          packOrderRef.current,
-          NODE_W / 2,
-          NODE_H / 2,
-          now,
-          undefined,
-          dragNode.current?.moved ? dragNode.current.id : null,
-        );
-      }
-      if (packLeft > energy) energy = packLeft;
       paintNow();
       // Ease the last bit of motion so the velocity cutoff isn't a hard stop.
       if (!dragNode.current && energy < FORCE_SLEEP_ENERGY * 2.5) {

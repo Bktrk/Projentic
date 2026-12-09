@@ -2,9 +2,10 @@
  * All Nodes project frames as wraps, not cages.
  *
  * A frame is a view of its members: the live member bbox in world space plus
- * `FRAME_PAD` and a `FRAME_LABEL_H` strip on top. It eases toward that target
- * every frame and never feeds back into the physics. Projects keep apart via
- * `separateProjects`, which runs after the force tick and nudges whole projects.
+ * `FRAME_PAD` and a `FRAME_LABEL_H` strip on top. It grows to that target on the
+ * same paint and eases only when shrinking, so members never poke out. Frames
+ * never feed back into the physics. Projects are packed once at layout
+ * (`commitProjectPack`); the sim must not nudge whole projects every tick.
  */
 import { GRAPH_EASE_TAU, graphEaseDt, graphEaseK } from "./graph-ease";
 
@@ -72,8 +73,9 @@ export function createEasedFrame(): EasedFrame {
 }
 
 /**
- * Ease `f.cur` toward `f.target` by `1 - exp(-dt/tau)` per edge.
- * The first call snaps (a frame appearing is not a jump). Returns true once settled.
+ * Cover `f.target`: grow each edge immediately (members never poke out) and
+ * ease shrinking edges by `1 - exp(-dt/tau)`. The first call snaps.
+ * Returns true once settled.
  */
 export function easeFrame(
   f: EasedFrame,
@@ -92,10 +94,14 @@ export function easeFrame(
     return true;
   }
   const k = graphEaseK(dt, tau);
-  c.minX += (t.minX - c.minX) * k;
-  c.minY += (t.minY - c.minY) * k;
-  c.maxX += (t.maxX - c.maxX) * k;
-  c.maxY += (t.maxY - c.maxY) * k;
+  if (t.minX < c.minX) c.minX = t.minX;
+  else c.minX += (t.minX - c.minX) * k;
+  if (t.minY < c.minY) c.minY = t.minY;
+  else c.minY += (t.minY - c.minY) * k;
+  if (t.maxX > c.maxX) c.maxX = t.maxX;
+  else c.maxX += (t.maxX - c.maxX) * k;
+  if (t.maxY > c.maxY) c.maxY = t.maxY;
+  else c.maxY += (t.maxY - c.maxY) * k;
   const settled =
     Math.abs(t.minX - c.minX) < eps &&
     Math.abs(t.minY - c.minY) < eps &&
@@ -223,37 +229,15 @@ export function columnPackTargets(
   return out;
 }
 
-/**
- * Ease each on-layer project toward a packed column. The shift is one
- * translation for the whole project, so nodes keep their layout inside the box.
- * The first arrangement anchors the column; later resizes and toggles slide.
- * Returns the largest remaining shift (world px).
- */
-export function stepProjectPack(
+function rebuildPackBoxes(
   state: PackState,
   points: Iterable<{ id: string; x: number; y: number }>,
   projectOf: { get(id: string): string | undefined },
   order: readonly string[],
   hw: number,
   hh: number,
-  nowMs: number,
-  gap = PACK_GAP,
-  holdId?: string | null,
-): number {
-  // Drag writes the held body as cursor − shift. Rebuilding this box from
-  // that body makes the target shift depend on the shift itself, so the
-  // column runs away (every other node slides) until the node comes back.
-  // Hold the shifts that are already on screen; release eases once.
-  if (holdId) {
-    const holdProject = projectOf.get(holdId);
-    const held = holdProject ? state.shifts.get(holdProject) : undefined;
-    if (held?.seen) {
-      state.lastMs = nowMs;
-      const left = Math.max(Math.abs(held.tx - held.x), Math.abs(held.ty - held.y));
-      return left < FRAME_SETTLE_EPS ? 0 : left;
-    }
-  }
-  const { shifts, acc, boxes } = state;
+): void {
+  const { acc, boxes } = state;
   for (const a of acc.values()) {
     a.n = 0;
     a.minX = Infinity;
@@ -294,6 +278,97 @@ export function stepProjectPack(
       maxY: a.maxY + hh + FRAME_PAD,
     });
   }
+}
+
+/**
+ * Snap each on-layer project onto a packed column. One translation per
+ * project so nodes keep their layout inside the box. Call at layout time,
+ * not from the sim loop.
+ */
+export function commitProjectPack(
+  state: PackState,
+  points: Iterable<{ id: string; x: number; y: number }>,
+  projectOf: { get(id: string): string | undefined },
+  order: readonly string[],
+  hw: number,
+  hh: number,
+  gap = PACK_GAP,
+): void {
+  rebuildPackBoxes(state, points, projectOf, order, hw, hh);
+  const { shifts, boxes } = state;
+  if (!boxes.length) {
+    shifts.clear();
+    return;
+  }
+  let carry = false;
+  for (let i = 0; i < boxes.length; i++) {
+    if (shifts.get(boxes[i].id)?.seen) {
+      carry = true;
+      break;
+    }
+  }
+  if (!carry) {
+    state.originX = boxes[0].minX;
+    state.originY = boxes[0].minY;
+  }
+  const live = state.live;
+  live.clear();
+  let cursorY = state.originY;
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    live.add(b.id);
+    const tx = state.originX - b.minX;
+    const ty = cursorY - b.minY;
+    cursorY += b.maxY - b.minY + gap;
+    let s = shifts.get(b.id);
+    if (!s) {
+      s = { x: tx, y: ty, tx, ty, seen: true };
+      shifts.set(b.id, s);
+    } else {
+      s.tx = tx;
+      s.ty = ty;
+      s.x = tx;
+      s.y = ty;
+      s.seen = true;
+    }
+  }
+  for (const id of shifts.keys()) {
+    if (!live.has(id)) shifts.delete(id);
+  }
+}
+
+/**
+ * Ease each on-layer project toward a packed column. The shift is one
+ * translation for the whole project, so nodes keep their layout inside the box.
+ * The first arrangement anchors the column; later resizes and toggles slide.
+ * Returns the largest remaining shift (world px).
+ */
+export function stepProjectPack(
+  state: PackState,
+  points: Iterable<{ id: string; x: number; y: number }>,
+  projectOf: { get(id: string): string | undefined },
+  order: readonly string[],
+  hw: number,
+  hh: number,
+  nowMs: number,
+  gap = PACK_GAP,
+  holdId?: string | null,
+): number {
+  // Drag writes the held body as cursor − shift. Rebuilding this box from
+  // that body makes the target shift depend on the shift itself, so the
+  // column runs away (every other node slides) until the node comes back.
+  // Hold the shifts that are already on screen; release eases once.
+  if (holdId) {
+    const holdProject = projectOf.get(holdId);
+    const held = holdProject ? state.shifts.get(holdProject) : undefined;
+    if (held?.seen) {
+      state.lastMs = nowMs;
+      const left = Math.max(Math.abs(held.tx - held.x), Math.abs(held.ty - held.y));
+      return left < FRAME_SETTLE_EPS ? 0 : left;
+    }
+  }
+  const { shifts, boxes } = state;
+  rebuildPackBoxes(state, points, projectOf, order, hw, hh);
   if (!boxes.length) return 0;
 
   let carry = false;

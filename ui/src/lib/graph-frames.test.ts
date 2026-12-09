@@ -6,6 +6,7 @@ import {
   FRAME_LABEL_H,
   FRAME_PAD,
   PACK_GAP,
+  commitProjectPack,
   createEasedFrame,
   createPackState,
   createSeparationScratch,
@@ -51,13 +52,26 @@ function testFrameTarget() {
   assert(out.minX === keep.minX && out.maxY === keep.maxY, "empty leaves out untouched");
 }
 
-function testEaseConverges() {
+function testEaseGrowsImmediately() {
   const f = createEasedFrame();
   f.target = { minX: 0, minY: 0, maxX: 100, maxY: 100 };
   assert(easeFrame(f, GRAPH_EASE_DT_FALLBACK), "first frame lands on target");
   assertClose(f.cur.maxX, 100, "first frame snaps");
 
   f.target = { minX: -200, minY: -50, maxX: 400, maxY: 300 };
+  assert(easeFrame(f, GRAPH_EASE_DT_FALLBACK), "grow-only step settles");
+  assertClose(f.cur.minX, -200, "grows left immediately");
+  assertClose(f.cur.minY, -50, "grows top immediately");
+  assertClose(f.cur.maxX, 400, "grows right immediately");
+  assertClose(f.cur.maxY, 300, "grows bottom immediately");
+}
+
+function testEaseShrinksSmoothly() {
+  const f = createEasedFrame();
+  f.target = { minX: -200, minY: -50, maxX: 400, maxY: 300 };
+  assert(easeFrame(f, GRAPH_EASE_DT_FALLBACK), "first frame lands on target");
+
+  f.target = { minX: 0, minY: 0, maxX: 100, maxY: 100 };
   let prevGap = Infinity;
   let settled = false;
   let frames = 0;
@@ -70,14 +84,33 @@ function testEaseConverges() {
       Math.abs(f.target.maxY - f.cur.maxY),
     );
     assert(gap <= prevGap, "gap never grows");
-    if (frames === 0) assert(gap > 100, "first step is a fraction, not a jump");
+    if (frames === 0) {
+      assert(gap > 100, "first shrink step is a fraction, not a jump");
+      assert(f.cur.minX < 0, "left edge has not snapped inward");
+      assert(f.cur.maxX > 100, "right edge has not snapped inward");
+    }
     prevGap = gap;
     frames++;
   }
   assert(settled, "settles");
   assert(frames < 60, `settles within a second at 60fps (took ${frames})`);
-  assertClose(f.cur.minX, -200, "exact at rest");
-  assert(f.cur.minX >= f.target.minX && f.cur.maxX <= 400, "no overshoot");
+  assertClose(f.cur.minX, 0, "exact at rest");
+  assert(f.cur.minX <= f.target.minX && f.cur.maxX >= 100, "shrink never undershoots");
+}
+
+function testEaseContainsOutwardMember() {
+  const pos = new Map([["a", { x: 0, y: 0 }]]);
+  const f = createEasedFrame();
+  assert(frameTarget(["a"], pos, HW, HH, f.target), "has member");
+  easeFrame(f, GRAPH_EASE_DT_FALLBACK);
+  pos.set("a", { x: 500, y: -200 });
+  assert(frameTarget(["a"], pos, HW, HH, f.target), "updated");
+  easeFrame(f, GRAPH_EASE_DT_FALLBACK);
+  const p = pos.get("a")!;
+  assert(p.x - HW >= f.cur.minX - 1e-9, "card left inside");
+  assert(p.x + HW <= f.cur.maxX + 1e-9, "card right inside");
+  assert(p.y - HH >= f.cur.minY - 1e-9, "card top inside");
+  assert(p.y + HH <= f.cur.maxY + 1e-9, "card bottom inside");
 }
 
 function overlapOf(bodies: B[], projectOf: Map<string, string>): number {
@@ -292,6 +325,20 @@ function visualBox(bodies: B[], ids: string[], shift: { x: number; y: number }) 
   };
 }
 
+function testCommitPackSnapsColumn() {
+  const { bodies, projectOf } = farPair();
+  const rel = bodies[1].x - bodies[0].x;
+  const s = createPackState();
+  commitProjectPack(s, bodies, projectOf, ["A", "B"], HW, HH);
+  const A = visualBox(bodies, ["a1", "a2"], s.shifts.get("A")!);
+  const B = visualBox(bodies, ["b1", "b2"], s.shifts.get("B")!);
+  assertClose(B.minY - A.maxY, PACK_GAP, "frames pack with one margin", 1);
+  assertClose(B.minX, A.minX, "left edges align", 1);
+  assertClose(bodies[1].x - bodies[0].x, rel, "layout inside the box holds");
+  assertClose(s.shifts.get("A")!.x, s.shifts.get("A")!.tx, "A shift snapped");
+  assertClose(s.shifts.get("B")!.y, s.shifts.get("B")!.ty, "B shift snapped");
+}
+
 function testPackClosesGap() {
   const { bodies, projectOf } = farPair();
   const rel = bodies[1].x - bodies[0].x;
@@ -426,13 +473,16 @@ function testDragLeftDoesNotFling() {
 }
 
 testFrameTarget();
+testCommitPackSnapsColumn();
 testPackClosesGap();
 testPackSlidesWhenBoxGrows();
 testPackSlidesWhenProjectLeaves();
 testDragLeftDoesNotFling();
 testUpdateFrameTargets();
 testSeedDrift();
-testEaseConverges();
+testEaseGrowsImmediately();
+testEaseShrinksSmoothly();
+testEaseContainsOutwardMember();
 testSeparation();
 testSeparationSteps();
 testPinnedProjectHolds();

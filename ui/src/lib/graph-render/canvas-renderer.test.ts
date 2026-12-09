@@ -586,7 +586,7 @@ function testRectFrameWrapsAndEases() {
   assertClose(r.y + r.h, 200 + 24 + 48, "wrap bottom");
   assertEqual(clock.pending.size, 0, "settled frame does not keep painting");
 
-  // A member moves far: the frame eases, it does not jump, and keeps painting.
+  // A member moves far: the frame grows this paint so the card stays inside.
   renderer.setPositions(
     new Map([
       ["a", body("a", 100, 100)],
@@ -596,34 +596,47 @@ function testRectFrameWrapsAndEases() {
   ctx.ops.length = 0;
   clock.flush(48);
   r = frameRect(ctx);
-  const target = 1400 + 76 + 48;
-  const right1 = r.x + r.w;
-  assert(right1 > 400 + 76 + 48 && right1 < target - 100, `first step eases (${right1})`);
-  assert(clock.pending.size === 1, "easing schedules the next paint");
-  // Stale scene coords from a new setScene do not reset the eased frame.
+  const grown = 1400 + 76 + 48;
+  assertClose(r.x + r.w, grown, "grows to the wrap this frame");
+  assertEqual(clock.pending.size, 0, "grow-only wrap settles this paint");
+
+  // Shrink eases; stale scene coords from a new setScene do not reset it.
+  renderer.setPositions(
+    new Map([
+      ["a", body("a", 100, 100)],
+      ["b", body("b", 400, 200)],
+    ]),
+  );
   renderer.setScene({
     nodes: [node("a"), node("b")],
     edges: [],
     regions: [{ ...region("p"), memberIds: ["a", "b"] } as SceneRegion],
   });
-  let t = 48;
+  ctx.ops.length = 0;
+  clock.flush(64);
+  r = frameRect(ctx);
+  const shrunk = 400 + 76 + 48;
+  const right1 = r.x + r.w;
+  assert(right1 < grown - 1 && right1 > shrunk + 20, `first shrink step eases (${right1})`);
+  assert(clock.pending.size === 1, "shrinking schedules the next paint");
+  let t = 64;
   let prev = right1;
   for (let i = 0; i < 200 && clock.pending.size; i++) {
     t += 16;
     ctx.ops.length = 0;
     clock.flush(t);
     const right = frameRect(ctx).x + frameRect(ctx).w;
-    assert(right >= prev - 1e-9, "never moves backwards");
-    assert(right <= target + 1e-9, "never overshoots");
+    assert(right <= prev + 1e-9, "shrink never grows");
+    assert(right >= shrunk - 1e-9, "never undershoots");
     prev = right;
   }
   assertEqual(clock.pending.size, 0, "ease settles and paint goes idle");
-  assertClose(prev, target, "ends on the wrap");
+  assertClose(prev, shrunk, "ends on the wrap");
 }
 
 const tests: [string, () => void][] = [
   ["hide-all-Systems fades cards and boxes, leaves the dot grid", testHideSystemsFadesSceneLeavesGrid],
-  ["rect frames wrap members and ease without jumps", testRectFrameWrapsAndEases],
+  ["rect frames grow immediately and ease shrink", testRectFrameWrapsAndEases],
   ["setters only mark dirty (no sync paint)", testSettersDoNotPaintSync],
   ["invalidate coalesces to one rAF", testInvalidateCoalesces],
   ["idle invalidate is zero work", testIdleZeroWork],
