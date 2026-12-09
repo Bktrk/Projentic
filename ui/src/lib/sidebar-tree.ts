@@ -1,3 +1,4 @@
+import { hexToHsl, hslToHex } from "./color";
 import { projectColor, type ColorOffset } from "./types";
 
 export const GRAPH_TREE_STORAGE_KEY = "projentic.sidebarTree.graph";
@@ -9,7 +10,7 @@ export type SidebarTreeNode = {
   label: string;
   kind: SidebarTreeKind;
   projectId: string;
-  /** Resolved project color (same source as the graph frame). Groups have none. */
+  /** Project color, or a shade of it on a task group. */
   color?: string;
   children: SidebarTreeNode[];
 };
@@ -32,6 +33,31 @@ export type TreeGroup = {
   parentId: string | null;
   order: number;
 };
+
+/**
+ * Shade of a project color for one task-group row.
+ * Sibling index walks ±13° so dots stay in the project's hue and stay distinct
+ * after displayColor clamps lightness for Ink and Paper.
+ * `avoid` drops a parent group's shade and shades already given to siblings.
+ */
+export function projectGroupShade(
+  projectHex: string,
+  siblingIndex: number,
+  avoid: readonly string[] = [],
+): string {
+  const base = hexToHsl(projectHex) ?? { h: 210, s: 42, l: 48 };
+  const taken = new Set(avoid.filter((c) => !!c).map((c) => c.toLowerCase()));
+  taken.add(projectHex.toLowerCase());
+  const sat = Math.max(28, Math.min(70, base.s));
+  for (let n = 0; n < 36; n++) {
+    const i = Math.max(0, siblingIndex) + n;
+    const step = Math.floor(i / 2) + 1;
+    const sign = i % 2 === 0 ? 1 : -1;
+    const hex = hslToHex(base.h + sign * step * 13, sat, base.l);
+    if (!taken.has(hex.toLowerCase())) return hex;
+  }
+  return hslToHex(base.h + 13, sat, base.l);
+}
 
 function byOrderThenName(
   a: { order?: number; name?: string },
@@ -72,7 +98,11 @@ export function projectsInSidebarOrder(
   return items.flatMap((x) => x.projects);
 }
 
-function groupNodesForProject(groups: readonly TreeGroup[], projectId: string): SidebarTreeNode[] {
+function groupNodesForProject(
+  groups: readonly TreeGroup[],
+  projectId: string,
+  projectHex: string,
+): SidebarTreeNode[] {
   const mine = groups.filter((g) => g.projectId === projectId);
   const ids = new Set(mine.map((g) => g.id));
   const byParent = new Map<string | null, TreeGroup[]>();
@@ -84,19 +114,27 @@ function groupNodesForProject(groups: readonly TreeGroup[], projectId: string): 
   }
   for (const list of byParent.values()) list.sort(byOrderThenName);
 
-  const walk = (parentId: string | null, stack: Set<string>): SidebarTreeNode[] => {
+  const walk = (
+    parentId: string | null,
+    stack: Set<string>,
+    parentShade?: string,
+  ): SidebarTreeNode[] => {
     const list = byParent.get(parentId) ?? [];
     const nodes: SidebarTreeNode[] = [];
+    const used: string[] = parentShade ? [parentShade] : [];
     for (const g of list) {
       if (stack.has(g.id)) continue;
       const next = new Set(stack);
       next.add(g.id);
+      const color = projectGroupShade(projectHex, nodes.length, used);
+      used.push(color);
       nodes.push({
         id: g.id,
         label: g.name,
         kind: "group",
         projectId,
-        children: walk(g.id, next),
+        color,
+        children: walk(g.id, next, color),
       });
     }
     return nodes;
@@ -110,14 +148,32 @@ export function buildGraphSidebarTree(
   groups: readonly TreeGroup[],
   folders: readonly TreeFolder[] = [],
 ): SidebarTreeNode[] {
-  return projectsInSidebarOrder(projects, folders).map((p) => ({
-    id: p.id,
-    label: p.name,
-    kind: "project" as const,
-    projectId: p.id,
-    color: projectColor(p, [...folders]),
-    children: groupNodesForProject(groups, p.id),
-  }));
+  return projectsInSidebarOrder(projects, folders).map((p) => {
+    const color = projectColor(p, [...folders]);
+    return {
+      id: p.id,
+      label: p.name,
+      kind: "project" as const,
+      projectId: p.id,
+      color,
+      children: groupNodesForProject(groups, p.id, color),
+    };
+  });
+}
+
+/** Same shade the graph sidebar paints, keyed by group id. */
+export function groupShadeById(
+  projects: readonly TreeProject[],
+  groups: readonly TreeGroup[],
+  folders: readonly TreeFolder[] = [],
+): Map<string, string> {
+  const map = new Map<string, string>();
+  const walk = (n: SidebarTreeNode) => {
+    if (n.kind === "group" && n.color) map.set(n.id, n.color);
+    for (const c of n.children) walk(c);
+  };
+  for (const n of buildGraphSidebarTree(projects, groups, folders)) walk(n);
+  return map;
 }
 
 export function toggleExpanded(ids: readonly string[], id: string): string[] {

@@ -14,7 +14,7 @@ export type SidebarTreeItem = {
   id: string;
   label: string;
   icon?: React.ElementType;
-  /** Project swatch; omit on groups. */
+  /** Project swatch, or a shade of it on a task group. */
   color?: string;
   children?: SidebarTreeItem[];
 };
@@ -188,7 +188,12 @@ function TreeRow({
         }}
       >
         {Icon ? <Icon className="h-4 w-4 shrink-0 opacity-80" /> : null}
-        {color ? <ColorDot color={color} className="h-2.5 w-2.5" /> : null}
+        {color ? (
+          <ColorDot
+            color={color}
+            className="h-2.5 w-2.5 transition-[background-color] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]"
+          />
+        ) : null}
         <MiddleTruncate className="flex-1">{label}</MiddleTruncate>
       </button>
       {expandable ? (

@@ -1,6 +1,8 @@
+import { displayColor, hexToHsl } from "./color";
 import { projectColor } from "./types";
 import {
   buildGraphSidebarTree,
+  groupShadeById,
   parseStoredExpanded,
   projectsInSidebarOrder,
   sidebarTreeActiveId,
@@ -9,6 +11,15 @@ import {
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`FAIL: ${msg}`);
+}
+
+function hueDist(a: string, b: string): number {
+  const ha = hexToHsl(a)?.h;
+  const hb = hexToHsl(b)?.h;
+  if (ha == null || hb == null) return 999;
+  let d = Math.abs(ha - hb) % 360;
+  if (d > 180) d = 360 - d;
+  return d;
 }
 
 const projects = [
@@ -51,6 +62,38 @@ assert(
 );
 assert(tree.find((n) => n.id === "p2")!.children.map((c) => c.id).join(",") === "other", "groups stay in their project");
 
+const alphaHex = alpha.color!;
+const rootShades = alpha.children.map((c) => c.color);
+assert(
+  rootShades.every((c) => typeof c === "string" && c !== alphaHex),
+  "each group row is a shade of the project color",
+);
+assert(new Set(rootShades).size === rootShades.length, "sibling groups get distinct shades");
+for (const c of rootShades) {
+  assert(hueDist(alphaHex, c!) <= 40, `shade stays near the project hue; ${c} vs ${alphaHex}`);
+  const ink = displayColor(c!, "dark");
+  const paper = displayColor(c!, "light");
+  const inkL = hexToHsl(ink)?.l ?? -1;
+  const paperL = hexToHsl(paper)?.l ?? -1;
+  assert(inkL >= 55 && inkL <= 65, `ink shade stays readable; L ${inkL}`);
+  assert(paperL >= 36 && paperL <= 42, `paper shade stays readable; L ${paperL}`);
+}
+assert(
+  new Set(rootShades.map((c) => displayColor(c!, "dark"))).size === rootShades.length,
+  "sibling shades stay distinct on Ink",
+);
+assert(
+  new Set(rootShades.map((c) => displayColor(c!, "light"))).size === rootShades.length,
+  "sibling shades stay distinct on Paper",
+);
+const nested = alpha.children[1].children;
+assert(new Set(nested.map((c) => c.color)).size === 2, "nested siblings differ");
+assert(
+  nested.every((c) => c.color !== alpha.children[1].color),
+  "a child shade differs from its parent group",
+);
+assert(groupShadeById(projects, groups, folders).get("g1") === alpha.children[1].color, "graph focus uses the sidebar shade");
+
 const cyclic = [
   { id: "a", name: "A", projectId: "p1", parentId: "b", order: 1 },
   { id: "b", name: "B", projectId: "p1", parentId: "a", order: 1 },
@@ -85,7 +128,9 @@ assert(
   painted.find((n) => n.id === "p3")!.color === projectColor({ id: "p3", layerFolderId: "f1" }, [{ id: "f1", color: "#3d7ee6" }]),
   "a folder member uses the folder color, same as the graph frame",
 );
-assert(painted.find((n) => n.id === "p1")!.children[0].color === undefined, "group rows do not carry a project swatch");
+const gShade = painted.find((n) => n.id === "p1")!.children[0].color;
+assert(typeof gShade === "string" && gShade !== "#e05c5c", "group row carries a shade of the project color");
+assert(hueDist(gShade!, "#e05c5c") <= 20, "one group sits one step from the project hue");
 
 assert(toggleExpanded([], "graph").join(",") === "graph", "toggle adds");
 assert(toggleExpanded(["graph", "p1"], "graph").join(",") === "p1", "toggle removes and keeps others");

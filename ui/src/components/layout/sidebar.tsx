@@ -69,7 +69,6 @@ function revealGraphOverview() {
 
 function GraphNavTree({ onNavigate }: { onNavigate: () => void }) {
   const view = useStore((s) => s.activeView);
-  const groupId = useStore((s) => s.graphScopeGroupId);
   const egoId = useStore((s) => s.graphEgoTaskId);
   const focusId = useGraphFocus();
   const groupFocusId = useGraphGroupFocus();
@@ -106,8 +105,8 @@ function GraphNavTree({ onNavigate }: { onNavigate: () => void }) {
       items={mapGraphTreeItems(nodes)}
       expanded={expanded}
       onToggle={toggle}
-      activeId={view === "graph" ? (groupFocusId ?? focusId ?? groupId) : null}
-      rootActive={view === "graph" && !focusId && !groupFocusId && !groupId && !egoId}
+      activeId={view === "graph" ? (groupFocusId ?? focusId) : null}
+      rootActive={view === "graph" && !focusId && !groupFocusId && !egoId}
       onSelectRoot={() => {
         setGraphFocus(null);
         setGraphGroupFocus(null);

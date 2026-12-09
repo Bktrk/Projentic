@@ -5,6 +5,8 @@ import { registerDropResolver } from "@/lib/bot-drag-store";
 import { useLayerTasks, useLayerGroups, useOnLayerProjects } from "@/lib/selectors";
 import type { Task, TaskGroup } from "@/lib/types";
 import { groupColor, projectColor } from "@/lib/types";
+import { displayColor } from "@/lib/color";
+import { groupShadeById } from "@/lib/sidebar-tree";
 import {
   graphFadedIds,
   layoutPredIds,
@@ -93,7 +95,6 @@ import {
 import { LABEL_MAX_WIDTH } from "@/lib/graph-render/draw-nodes";
 import { measureWithFont, middleEllipsis } from "@/lib/middle-ellipsis";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
-import { ProjectChoiceLabel } from "@/components/ui/project-choice";
 import {
   clearColorCache,
   resolveColor,
@@ -111,17 +112,15 @@ import {
 } from "@/lib/graph-render/scene-links";
 import {
   graphFocusTarget,
+  setGraphFocus,
+  setGraphGroupFocus,
   useGraphFocus,
   useGraphGroupFocus,
 } from "@/components/views/graph-focus";
 import { cn } from "@/lib/utils";
 import {
   ArrowLeft,
-  ChevronLeft,
-  ChevronRight,
-  Layers,
   Dices,
-  Network,
   RefreshCw,
   SlidersHorizontal,
   Minus,
@@ -131,15 +130,6 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { ListTodo } from "lucide-react";
 
 const CX = 400;
@@ -636,6 +626,17 @@ function graphCardFill(paper: boolean): string {
   return paper ? PAPER_CARD : GLASS_CARD_FILL;
 }
 
+/** Soft wash of a group's sidebar shade on the nodes the group focus leaves lit. */
+function groupFocusCardFill(
+  shade: string,
+  paper: boolean,
+  faded: boolean,
+  cardFill: string,
+): string {
+  const mix = paper ? (faded ? "10%" : "16%") : faded ? "14%" : "24%";
+  return `color-mix(in oklab, ${shade} ${mix}, ${cardFill})`;
+}
+
 function graphRegionFill(paper: boolean): string {
   return paper ? PAPER_REGION : GLASS_CARD_FILL;
 }
@@ -683,6 +684,8 @@ type SceneBuildInput = {
   focusProjectId: string | null;
   /** Task group whose nodes stay lit. Null shows every group (subject to project focus). */
   focusGroupId: string | null;
+  /** Display-ready shade of the focused group. Null leaves card fills alone. */
+  focusGroupShade: string | null;
   groupSubtree: Set<string> | null;
   /** Current animated veil for a project (1 when unset). Read from a ref, not React state. */
   veilOf: (projectId: string | null) => number;
@@ -722,9 +725,15 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
       !input.focusGroupId || input.groupSubtree?.has(gid) === true;
     const cardFill = graphCardFill(input.paper);
     const tintMix = input.paper ? (faded ? "8%" : "12%") : faded ? "12%" : "22%";
-    const fillCss = !input.paper && n.projectTint
-      ? `color-mix(in oklab, ${n.projectTint} ${tintMix}, ${cardFill})`
-      : cardFill;
+    const shadeOn =
+      !!input.focusGroupId &&
+      !!input.focusGroupShade &&
+      input.groupSubtree?.has(gid) === true;
+    const fillCss = shadeOn
+      ? groupFocusCardFill(input.focusGroupShade!, input.paper, faded, cardFill)
+      : !input.paper && n.projectTint
+        ? `color-mix(in oklab, ${n.projectTint} ${tintMix}, ${cardFill})`
+        : cardFill;
     const strokeCss = input.paper
       ? nodeSel || input.findId === n.id
         ? PAPER_EDGE
@@ -981,7 +990,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const updateTask = useStore((s) => s.updateTask);
   const updateGroup = useStore((s) => s.updateGroup);
   const scopeGroupId = useStore((s) => s.graphScopeGroupId);
-  const setScopeGroupId = useStore((s) => s.setGraphScopeGroupId);
   const egoTaskId = useStore((s) => s.graphEgoTaskId);
   const setEgoTaskId = useStore((s) => s.setGraphEgoTaskId);
   const openEditOutline = useStore((s) => s.openEditOutline);
@@ -999,8 +1007,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
     (s) => s.settings.graphDepthReachAhead ?? DEPTH_REACH_AHEAD,
   );
   const updateSettings = useStore((s) => s.updateSettings);
-  const showAll = useStore((s) => s.graphShowAll);
-  const setShowAll = useStore((s) => s.setGraphShowAll);
   const isForce = graphLayout === "force";
   const growRef = useRef<ForceGrowDir>(graphGrow);
   growRef.current = graphGrow;
@@ -1549,11 +1555,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
   );
 
   useEffect(() => {
-    if (showAll || egoTaskId || scopeGroupId || !rootGroups[0]) return;
-    setScopeGroupId(rootGroups[0].id);
-  }, [showAll, egoTaskId, scopeGroupId, rootGroups, setScopeGroupId]);
-
-  useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const ro = new ResizeObserver(() => {
@@ -1621,7 +1622,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
     return groupChildren(groups, activeGroupId, pid);
   }, [groups, activeGroupId, projectId]);
 
-  const allMode = showAll && !egoTaskId;
+  // Task-group layer mode is gone. A saved graphShowAll of false still draws every node.
+  const allMode = !egoTaskId;
   const layeredAllMode = allMode && layerProjects.length >= 2;
   const depthActive = allMode && !egoTaskId;
   const sceneTasks = allMode ? allTasks : layerTasks;
@@ -1645,11 +1647,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
   layerProjectsRef.current = layerProjects;
   const projectRegionsRef = useRef<ProjectRegion[]>([]);
   const [projectRegions, setProjectRegions] = useState<ProjectRegion[]>([]);
-
-  const breadcrumb = useMemo(
-    () => (activeGroupId ? groupPath(groups, activeGroupId) : []),
-    [groups, activeGroupId],
-  );
 
   const sceneNodeIds = useMemo(() => {
     if (egoCenter) {
@@ -2419,11 +2416,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
       }
     }
     setLivePos(new Map());
-    if (showAll && !egoTaskId) setAllLayoutGen((n) => n + 1);
+    if (allMode) setAllLayoutGen((n) => n + 1);
     else setLayoutTick((n) => n + 1);
   }, [
-    showAll,
-    egoTaskId,
+    allMode,
     sceneTasks,
     sceneSubgroups,
     updateTask,
@@ -2447,33 +2443,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
     wakeSim();
   }, [wakeSim, paintNow]);
 
-  const enterAllNodes = () => {
-    setEgoTaskId(null);
-    setShowAll(true);
-    settledKey.current = "";
-    setLivePos(new Map());
-    dragNode.current = null;
-    setAllLayoutGen((n) => n + 1);
+  const focusGroupInPlace = (groupId: string) => {
+    setGraphFocus(null);
+    setGraphGroupFocus(groupId);
   };
-
-  const exitAllNodes = () => {
-    setShowAll(false);
-    setLivePos(new Map());
-    dragNode.current = null;
-  };
-
-  const enterGroupLayer = useCallback(
-    (groupId: string) => {
-      setShowAll(false);
-      setEgoTaskId(null);
-      setScopeGroupId(groupId);
-      settledKey.current = "";
-      dragNode.current = null;
-      setLivePos(new Map());
-      setLayoutTick((n) => n + 1);
-    },
-    [setEgoTaskId, setScopeGroupId, setShowAll],
-  );
 
   const findHits = useMemo(() => {
     const q = findQ.trim().toLowerCase();
@@ -2899,6 +2872,16 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const appearanceGlass = useStore((s) => s.settings.glassOpacity ?? 40);
   const appearanceBright = useStore((s) => s.settings.brightness ?? 50);
   const [themeEpoch, setThemeEpoch] = useState(0);
+  const groupShades = useMemo(
+    () => groupShadeById(allProjects, groups, layerFolders),
+    [allProjects, groups, layerFolders],
+  );
+  const focusedGroupPaint = useMemo(() => {
+    if (!focusedGroupId) return null;
+    const raw = groupShades.get(focusedGroupId);
+    if (!raw) return null;
+    return displayColor(raw, appearanceTheme === "light" ? "light" : "dark");
+  }, [focusedGroupId, groupShades, appearanceTheme]);
 
   useEffect(() => {
     if (useSvgRenderer) return;
@@ -2949,6 +2932,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
       paper: appearanceTheme === "light",
       focusProjectId: focusedProjectId,
       focusGroupId: focusedGroupId,
+      focusGroupShade: focusedGroupPaint,
       groupSubtree,
       veilOf,
       nodeOpacityOf,
@@ -2982,6 +2966,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     appearanceBright,
     focusedProjectId,
     focusedGroupId,
+    focusedGroupPaint,
     groupSubtree,
   ]);
   canvasSceneRef.current = canvasScene;
@@ -3341,21 +3326,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
       if (live?.raf) cancelAnimationFrame(live.raf);
     };
   }, [focusedProjectId, focusedGroupId]);
-
-  const hopGroup = useCallback(
-    (dir: -1 | 1) => {
-      if (!rootGroups.length) return;
-      const currentRoot = breadcrumb[0]?.id ?? activeGroupId;
-      const i = Math.max(
-        0,
-        rootGroups.findIndex((g) => g.id === currentRoot),
-      );
-      const next = rootGroups[(i + dir + rootGroups.length) % rootGroups.length];
-      setScopeGroupId(next.id);
-      setEgoTaskId(null);
-    },
-    [rootGroups, breadcrumb, activeGroupId, setScopeGroupId, setEgoTaskId],
-  );
 
   const zoomTo = useCallback((next: number, origin?: { x: number; y: number }) => {
     releaseFocusCameraRef.current();
@@ -3804,7 +3774,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     dragNode.current = null;
     if (id && !drag.wasPinned) pinnedRef.current.delete(id);
     if (id.startsWith("g:")) {
-      enterGroupLayer(id.slice(2));
+      focusGroupInPlace(id.slice(2));
     } else if (id) {
       if (e.ctrlKey || e.metaKey) toggleTaskSelection(id);
       else selectTask(id);
@@ -4053,7 +4023,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (!n) return;
     e.stopPropagation();
     if (n.kind === "subgroup" && n.group) {
-      enterGroupLayer(n.group.id);
+      focusGroupInPlace(n.group.id);
     } else if (n.task) {
       selectTask(n.task.id);
     }
@@ -4289,15 +4259,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
                 settledKey.current = "";
                 setLivePos(new Map());
                 dragNode.current = null;
-                if (!showAll) {
-                  const gid = egoCenter.groupId;
-                  if (gid) setScopeGroupId(gid);
-                  setLayoutTick((n) => n + 1);
-                }
               }}
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              {showAll ? "All nodes" : "Task group layer"}
+              All nodes
             </Button>
             <span className="text-foreground">
               Ego: <strong>{egoCenter.name}</strong>
@@ -4309,32 +4274,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
             {forceBtn}
             {jostleBtn}
             {edgesBtn}
-            {!showAll && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-7 gap-1 px-2"
-                onClick={enterAllNodes}
-                title="Show every task in the project"
-              >
-                <Network className="h-3.5 w-3.5" />
-                All nodes
-              </Button>
-            )}
           </>
-        ) : allMode ? (
+        ) : (
           <>
             <span className="font-medium text-foreground/80">All nodes</span>
-            <Button
-              size="sm"
-              variant="secondary"
-              className="h-7 gap-1 px-2"
-              onClick={exitAllNodes}
-              title="Back to task group layers"
-            >
-              <Layers className="h-3.5 w-3.5" />
-              Task groups
-            </Button>
             {resetBtn}
             {forceBtn}
             {jostleBtn}
@@ -4429,106 +4372,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
                 </span>
               </>
             )}
-          </>
-        ) : (
-          <>
-            <span className="font-medium text-foreground/80">Task group layer</span>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              className="h-7 w-7"
-              onClick={() => hopGroup(-1)}
-              aria-label="Previous task group"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <Select
-              value={breadcrumb[0]?.id ?? activeGroupId ?? undefined}
-              onValueChange={(id) => {
-                setScopeGroupId(id);
-                setEgoTaskId(null);
-              }}
-            >
-              <SelectTrigger className="h-7 w-[min(100%,11rem)] text-[11px]">
-                <SelectValue placeholder="Task group" />
-              </SelectTrigger>
-              <SelectContent>
-                {rootSections.map((sec) => (
-                  <SelectGroup key={sec.project.id}>
-                    {sec.label ? (
-                      <SelectLabel>
-                        <ProjectChoiceLabel name={sec.label} color={projectColor(sec.project, layerFolders)} />
-                      </SelectLabel>
-                    ) : null}
-                    {sec.roots.map((g) => (
-                      <SelectItem key={g.id} value={g.id} className="text-xs">
-                        <span className="inline-flex items-center gap-1.5">
-                          <span
-                            className="inline-block h-1.5 w-1.5 rounded-full"
-                            style={{ background: groupColor(g.id, groups) }}
-                          />
-                          {g.name}
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                ))}
-              </SelectContent>
-            </Select>
-            <div className="flex flex-wrap items-center gap-1">
-              {breadcrumb.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const parent = breadcrumb[breadcrumb.length - 2];
-                    if (parent) setScopeGroupId(parent.id);
-                  }}
-                  className="rounded-full border border-border px-2 py-0.5 text-[11px] hover:bg-secondary"
-                  title="Back to parent group"
-                >
-                  ← {breadcrumb[breadcrumb.length - 2]?.name}
-                </button>
-              )}
-              {activeGroup && (
-                <span className="rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] text-foreground">
-                  {activeGroup.name}
-                </span>
-              )}
-              {layerSubgroups.map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  onClick={() => enterGroupLayer(g.id)}
-                  className="rounded-full border border-border px-2 py-0.5 text-[11px] hover:bg-secondary"
-                  title={`Open ${g.name}`}
-                >
-                  {g.name}
-                </button>
-              ))}
-            </div>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              className="h-7 w-7"
-              onClick={() => hopGroup(1)}
-              aria-label="Next task group"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-            {resetBtn}
-            {forceBtn}
-            {jostleBtn}
-            {edgesBtn}
-            <Button
-              size="sm"
-              variant="secondary"
-              className="h-7 gap-1 px-2"
-              onClick={enterAllNodes}
-              title="Show every task in the project"
-            >
-              <Network className="h-3.5 w-3.5" />
-              All nodes
-            </Button>
           </>
         )}
         <span className="ml-auto flex flex-wrap items-center gap-2">
@@ -5015,6 +4858,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
                   ? 1
                   : Math.min(faded ? 0.72 : 1, depthOp);
                 const nodeVeil = svgFocusVeil(n.id);
+                const shadeOn =
+                  !!focusedGroupPaint &&
+                  !!groupSubtree?.has(n.task?.groupId ?? n.group?.id ?? "");
                 return (
                   <g
                     key={n.id}
@@ -5024,7 +4870,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
                     onDoubleClick={(e) => {
                       e.stopPropagation();
                       if (n.kind === "subgroup" && n.group) {
-                        enterGroupLayer(n.group.id);
+                        focusGroupInPlace(n.group.id);
                       } else if (n.task) {
                         selectTask(n.task.id);
                       }
@@ -5041,10 +4887,20 @@ export function GraphView({ active = true }: { active?: boolean }) {
                       height={h}
                       rx={10}
                       fill={
-                        appearanceTheme === "light" || !n.projectTint
-                          ? graphCardFill(appearanceTheme === "light")
-                          : `color-mix(in oklab, ${n.projectTint} ${faded ? "12%" : "22%"}, ${GLASS_CARD_FILL})`
+                        shadeOn
+                          ? groupFocusCardFill(
+                              focusedGroupPaint!,
+                              appearanceTheme === "light",
+                              faded,
+                              graphCardFill(appearanceTheme === "light"),
+                            )
+                          : appearanceTheme === "light" || !n.projectTint
+                            ? graphCardFill(appearanceTheme === "light")
+                            : `color-mix(in oklab, ${n.projectTint} ${faded ? "12%" : "22%"}, ${GLASS_CARD_FILL})`
                       }
+                      style={{
+                        transition: "fill 300ms cubic-bezier(0.22,0.61,0.36,1)",
+                      }}
                       stroke={
                         appearanceTheme === "light"
                           ? nodeSel || findId === n.id
@@ -5213,7 +5069,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
                   key={g.groupId}
                   type="button"
                   className="mr-2 text-foreground hover:underline"
-                  onClick={() => enterGroupLayer(g.groupId)}
+                  onClick={() => focusGroupInPlace(g.groupId)}
                 >
                   {groups.find((x) => x.id === g.groupId)?.name ?? "Task group"}
                   <span className="text-muted-foreground">
@@ -5232,7 +5088,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
                   key={g.groupId}
                   type="button"
                   className="mr-2 text-foreground hover:underline"
-                  onClick={() => enterGroupLayer(g.groupId)}
+                  onClick={() => focusGroupInPlace(g.groupId)}
                 >
                   {groups.find((x) => x.id === g.groupId)?.name ?? "Task group"}
                   <span className="text-muted-foreground">
