@@ -1762,9 +1762,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (!isForce) {
       simRunningRef.current = false;
       setSimRunning(false);
-    bodiesRef.current.clear();
-    pinnedRef.current.clear();
-    resetPackState(packRef.current);
+      bodiesRef.current.clear();
+      pinnedRef.current.clear();
       resetPackState(packRef.current);
       const drawn = new Map<string, { x: number; y: number }>();
       for (const id of ids) drawn.set(id, placedOf(id));
@@ -2068,19 +2067,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
         simRafRef.current = requestAnimationFrame(loop);
         return;
       }
-      let packLeft = 0;
-      if (layeredAllModeRef.current) {
-        packApiRef.current.syncPackProjectOf();
-        packLeft = stepProjectPack(
-          packRef.current,
-          bodiesRef.current.values(),
-          packProjectOfRef.current,
-          packOrderRef.current,
-          NODE_W / 2,
-          NODE_H / 2,
-          now,
-        );
-      }
       const drag = dragNode.current;
       if (drag?.moved) {
         const settled = applyDragEase(now);
@@ -2141,6 +2127,21 @@ export function GraphView({ active = true }: { active?: boolean }) {
           energy = Math.max(maxBodySpeed(bodiesRef.current), shift);
         }
         noteGraphSimTick();
+      }
+      // Pack after the force tick so the shift matches the bounds that just
+      // settled, and a later scene paint cannot put the raw layout back.
+      let packLeft = 0;
+      if (layeredAllModeRef.current) {
+        packApiRef.current.syncPackProjectOf();
+        packLeft = stepProjectPack(
+          packRef.current,
+          bodiesRef.current.values(),
+          packProjectOfRef.current,
+          packOrderRef.current,
+          NODE_W / 2,
+          NODE_H / 2,
+          now,
+        );
       }
       if (packLeft > energy) energy = packLeft;
       paintNow();
@@ -2884,7 +2885,11 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (!r) return;
     r.setTheme(resolveTheme());
     r.setScene(canvasScene);
-    r.setPositions(positionsForPaint(bodiesRef.current, nodesRef.current));
+    // Republish the packed positions. Raw bodies are the layout inside each
+    // box; writing those here is what split the frames after settle.
+    r.setPositions(
+      positionsForPaint(packApiRef.current.paintPositions(), nodesRef.current),
+    );
   }, [useSvgRenderer, canvasScene]);
 
   // Force paint caches live DOM handles. Hide/unhide remounts SVG nodes, so
@@ -2900,7 +2905,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
       paintCacheRef.current = rebuildPaintCache(svgRef.current);
       paintForceSvg(
         paintCacheRef.current,
-        bodiesRef.current,
+        packApiRef.current.paintPositions(),
         depthOfForPaint(),
         layeredAllModeRef.current && groupPhysicsRef.current
           ? {
