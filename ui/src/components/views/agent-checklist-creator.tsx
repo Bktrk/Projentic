@@ -66,7 +66,7 @@ export function AgentChecklistCreator() {
     setNote(
       id
         ? { ok: true, text: `Created "${name.trim()}". Send job will include it.` }
-        : { ok: false, text: "Could not create it. Select tasks from the active project." },
+        : { ok: false, text: "Could not create it. Select steps from the active system." },
     );
   };
 

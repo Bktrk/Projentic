@@ -37,7 +37,7 @@ export function useSaveHotkey() {
             toast.message(
               unbound === 1
                 ? "No bound file — use Export to choose a location"
-                : `No bound files — ${unbound} projects need Export first`,
+                : `No bound files — ${unbound} systems need Export first`,
             );
             return;
           }

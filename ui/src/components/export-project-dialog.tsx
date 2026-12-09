@@ -15,7 +15,7 @@ import { toast } from "sonner";
 export async function exportProjectAs(projectId: string): Promise<void> {
   const result = await saveProjectMarkdown(projectId, { pickLocation: true });
   if (result.saved) {
-    toast.success("Project exported as markdown");
+    toast.success("System exported as markdown");
   }
 }
 
@@ -48,9 +48,9 @@ export function ExportProjectDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Export project</DialogTitle>
+          <DialogTitle>Export system</DialogTitle>
           <DialogDescription>
-            Save this project as a markdown outline. Same content as Ctrl+S —
+            Save this system as a markdown outline. Same content as Ctrl+S —
             you just pick the file location.
           </DialogDescription>
         </DialogHeader>

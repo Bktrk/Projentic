@@ -93,7 +93,7 @@ export function Topbar({ railOpen = false }: { railOpen?: boolean }) {
           }}
         >
           <Plus className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Task</span>
+          <span className="hidden sm:inline">Step</span>
         </Button>
       )}
     </AppTopbar>

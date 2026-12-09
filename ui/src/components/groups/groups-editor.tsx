@@ -201,8 +201,8 @@ export function GroupsEditor({
     <div className={cn("space-y-2", className)}>
       {emphasize && groups.length === 0 && (
         <div className="rounded-lg border border-primary/40 bg-primary/10 px-2.5 py-2 text-[11px] leading-snug text-foreground">
-          Create at least one task group before you can add tasks. Use the nest
-          button on a group to start adding under it.
+          Create at least one process before you can add steps. Use the nest
+          button on a process to start adding under it.
         </div>
       )}
       <div className="space-y-1.5">
@@ -233,7 +233,7 @@ export function GroupsEditor({
             placeholder={
               addParent
                 ? `Name — Enter adds under ${addParent.name}`
-                : "New top-level task group"
+                : "New top-level process"
             }
             autoCapitalize="sentences"
             autoCorrect="on"
@@ -262,7 +262,7 @@ export function GroupsEditor({
             className="h-8 shrink-0"
             onClick={submit}
             disabled={!draft.trim() || !addCheck.ok}
-            title={!addCheck.ok ? addCheck.reason : "Add task group"}
+            title={!addCheck.ok ? addCheck.reason : "Add process"}
           >
             <Plus className="h-3.5 w-3.5" />
             Add
@@ -285,7 +285,7 @@ export function GroupsEditor({
       >
         {groups.length === 0 && (
           <p className="px-2 py-3 text-xs text-muted-foreground">
-            No task groups yet. Type a name and press Enter. Nest with the
+            No processes yet. Type a name and press Enter. Nest with the
             corner button, then keep typing.
           </p>
         )}
@@ -403,7 +403,7 @@ export function GroupsEditor({
                       childOk.ok
                         ? isAddRoot
                           ? `Adding under ${g.name} — type names above`
-                          : `Start adding nested groups under ${g.name}`
+                          : `Start adding nested processes under ${g.name}`
                         : childOk.reason
                     }
                     disabled={!childOk.ok}
@@ -417,7 +417,7 @@ export function GroupsEditor({
                   </IconButton>
                   <IconButton
                     type="button"
-                    title={`Delete ${g.name} (and its nested task groups)`}
+                    title={`Delete ${g.name} (and its nested processes)`}
                     onClick={() => {
                       if (addParentId === g.id) setAddParentId(null);
                       deleteGroup(g.id);

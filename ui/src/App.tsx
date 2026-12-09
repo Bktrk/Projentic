@@ -397,7 +397,7 @@ export function App() {
                   <BottomSheet
                     open={showDetail}
                     className="z-[70]"
-                    label="Task details"
+                    label="Step details"
                     onClose={() => {
                       closeCalendarDetail();
                       clearTaskSelection();

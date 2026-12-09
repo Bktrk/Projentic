@@ -62,11 +62,11 @@ export const GraphEdgePanel = memo(function GraphEdgePanel({
   return (
     <GraphFloatingPanel title="Edges" initialPos={{ left: 408, top: 56 }}>
       <label className="mb-2 flex cursor-pointer items-center justify-between gap-2">
-        <span className="text-[10px] text-muted-foreground">Group color</span>
+        <span className="text-[10px] text-muted-foreground">Process color</span>
         <Switch
           checked={groupColor}
           onCheckedChange={(v) => setEdge({ groupColor: v })}
-          aria-label="Color edges by sender group"
+          aria-label="Color edges by sender process"
         />
       </label>
       <div className="flex flex-col gap-1.5">

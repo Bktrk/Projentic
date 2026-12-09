@@ -290,7 +290,7 @@ export function ConnectBotDialog({
   );
 }
 
-const SEND_AS = [{ value: "project", label: "Project" }, ...PROJECT_MODE_OPTIONS] as const;
+const SEND_AS = [{ value: "project", label: "System" }, ...PROJECT_MODE_OPTIONS] as const;
 
 /** Per-send override (not saved). Project mode is set at create time and in Settings. */
 function ModeControls() {
@@ -326,11 +326,11 @@ export function JobControls({ bot }: { bot: AgentConnectionInfo }) {
     const note = (ok: boolean, text: string) => setJobNote({ botId: bot.id, ok, text });
     const { tasks: all, projects } = useStore.getState();
     const project = projects.find((p) => p.id === activeProjectId);
-    if (!project?.sourcePath) return note(false, "This project has no md file yet, so there is nothing for the bot to read.");
+    if (!project?.sourcePath) return note(false, "This system has no md file yet, so there is nothing for the bot to read.");
     const byId = new Map(all.map((t) => [t.id, t]));
     const picked = selectedTaskIds.map((id) => byId.get(id)).filter((t) => !!t);
     if (picked.some((t) => t.projectId !== project.id))
-      return note(false, "The selection spans more than one project. Select tasks from the active project.");
+      return note(false, "The selection spans more than one system. Select steps from the active system.");
     const items = checklist ? checklist.taskIds.map((id) => byId.get(id)).filter((t) => !!t) : [];
     const jobId = newJobId();
     setSending(true);
@@ -361,7 +361,7 @@ export function JobControls({ bot }: { bot: AgentConnectionInfo }) {
     const note = (ok: boolean, text: string) => setJobNote({ botId: bot.id, ok, text });
     const { projects } = useStore.getState();
     const project = projects.find((p) => p.id === activeProjectId);
-    if (!project?.sourcePath) return note(false, "This project has no md file yet, so there are no reports to process.");
+    if (!project?.sourcePath) return note(false, "This system has no md file yet, so there are no reports to process.");
     setSending(true);
     try {
       const view = await reportsRead(project.sourcePath);

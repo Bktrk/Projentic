@@ -97,7 +97,7 @@ export function canAddSubgroup(
   if (count >= MAX_GROUPS_PER_PROJECT) {
     return {
       ok: false,
-      reason: `Max ${MAX_GROUPS_PER_PROJECT} groups per project`,
+      reason: `Max ${MAX_GROUPS_PER_PROJECT} processes per system`,
     };
   }
   if (parentId) {
@@ -119,7 +119,7 @@ export function canMoveGroup(
   newParentId: string | null,
 ): { ok: true } | { ok: false; reason: string } {
   if (newParentId === groupId) {
-    return { ok: false, reason: "Cannot nest a group under itself" };
+    return { ok: false, reason: "Cannot nest a process under itself" };
   }
   if (newParentId) {
     const subtree = groupSubtreeIds(groups, groupId);

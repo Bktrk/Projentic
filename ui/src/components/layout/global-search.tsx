@@ -130,7 +130,7 @@ export function GlobalSearch() {
             id: t.id,
             title: t.name,
             projectId: t.projectId,
-            hint: `${count} task${count === 1 ? "" : "s"}`,
+            hint: `${count} step${count === 1 ? "" : "s"}`,
           });
           if (tagHits.length >= MAX_PER_PROJECT) break;
         }
@@ -227,10 +227,10 @@ export function GlobalSearch() {
         }}
         onFocus={() => setOpen(true)}
         placeholder={
-          layerProjects.length > 1 ? "Search layers…" : "Search project…"
+          layerProjects.length > 1 ? "Search layers…" : "Search system…"
         }
         className="h-8 pl-8 text-xs"
-        aria-label="Search on-layer projects"
+        aria-label="Search on-layer systems"
         autoComplete="off"
       />
 
@@ -256,14 +256,14 @@ export function GlobalSearch() {
                     </p>
                   ) : null}
                   <ResultSection
-                    label="Tasks"
+                    label="Steps"
                     icon={CheckSquare}
                     hits={block.tasks}
                     color={projectColor(block.project, layerFolders)}
                     onPick={go}
                   />
                   <ResultSection
-                    label="Groups"
+                    label="Processes"
                     icon={Layers}
                     hits={block.groups}
                     color={projectColor(block.project, layerFolders)}

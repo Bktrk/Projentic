@@ -219,7 +219,7 @@ export function TasksEditor({ projectId, className, focusId = null }: TasksEdito
     <div ref={rootRef} className={cn("space-y-3", className)}>
       {groups.length === 0 && (
         <p className="text-xs text-muted-foreground">
-          Create a task group first, then add tasks into it.
+          Create a process first, then add steps into it.
         </p>
       )}
 
@@ -257,8 +257,8 @@ export function TasksEditor({ projectId, className, focusId = null }: TasksEdito
                 >
                   <IconButton
                     type="button"
-                    title={`Add task to ${g.name}`}
-                    aria-label={`Add task to ${g.name}`}
+                    title={`Add step to ${g.name}`}
+                    aria-label={`Add step to ${g.name}`}
                     onClick={() =>
                       isAdding ? setAddingFor(null) : startAdd(g.id)
                     }
@@ -316,11 +316,11 @@ export function TasksEditor({ projectId, className, focusId = null }: TasksEdito
                                 updateTask(t.id, { name: e.target.value })
                               }
                               className="flex-1 border-transparent bg-transparent px-1.5 shadow-none focus-visible:border-border focus-visible:bg-background"
-                              aria-label="Task name"
+                              aria-label="Step name"
                             />
                             <IconButton
                               type="button"
-                              title="Delete task"
+                              title="Delete step"
                               aria-label={`Delete ${t.name}`}
                               onClick={() => deleteTask(t.id)}
                             >
@@ -346,7 +346,7 @@ export function TasksEditor({ projectId, className, focusId = null }: TasksEdito
                           isGroupDrop && "bg-primary/10 text-foreground",
                         )}
                       >
-                        Empty — press + to add, or drop a task here
+                        Empty — press + to add, or drop a step here
                       </div>
                     )}
                   </PanelBody>
@@ -358,7 +358,7 @@ export function TasksEditor({ projectId, className, focusId = null }: TasksEdito
                         size="sm"
                         value={draft}
                         onChange={(e) => setDraft(e.target.value)}
-                        placeholder="Task name — Enter to add"
+                        placeholder="Step name — Enter to add"
                         autoCapitalize="sentences"
                         autoCorrect="on"
                         autoComplete="off"
@@ -386,7 +386,7 @@ export function TasksEditor({ projectId, className, focusId = null }: TasksEdito
       </div>
       {dragId && (
         <p className="px-1 text-[10px] text-muted-foreground">
-          Drop on a task to reorder · drop on a group name to move it there
+          Drop on a step to reorder · drop on a process name to move it there
         </p>
       )}
     </div>

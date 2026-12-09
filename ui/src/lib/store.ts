@@ -1454,7 +1454,7 @@ export const useStore = create<Store>()(
         if (!keepFocused) {
           const baseName =
             opts?.name?.trim() ||
-            `${snap.projects.find((p) => p.id === focused)?.name ?? "Project"} stack`;
+            `${snap.projects.find((p) => p.id === focused)?.name ?? "System"} stack`;
           targetId = get().createProject(baseName, "", {
             focus: true,
             layerOn: true,

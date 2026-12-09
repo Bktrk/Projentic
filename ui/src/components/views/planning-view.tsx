@@ -1353,7 +1353,7 @@ function ChecklistPicker({
                     "mb-0.5 flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs",
                     projectChoiceClass,
                   )}
-                  aria-label="Back to projects"
+                  aria-label="Back to systems"
                   style={{
                     ...projectChoiceStyle(drilledPaint),
                     color: drilledPaint,
@@ -1642,7 +1642,7 @@ export function PlanningView() {
         push(g.id, g.name, groupColor(g.id, groups), colTasks.filter((t) => t.groupId === g.id));
       }
       const known = new Set(orderedGroups.map((g) => g.id));
-      push("__orphan__", "No task group", "var(--app-muted)", colTasks.filter((t) => !known.has(t.groupId)));
+      push("__orphan__", "No process", "var(--app-muted)", colTasks.filter((t) => !known.has(t.groupId)));
     }
     return result;
   }, [tasks, orderedGroups, showLocked, groups]);
@@ -2108,8 +2108,8 @@ export function PlanningView() {
   if (!projectId) {
     return (
       <EmptyState
-        title="No project selected"
-        description="Choose a project from the sidebar."
+        title="No system selected"
+        description="Choose a system from the sidebar."
       />
     );
   }

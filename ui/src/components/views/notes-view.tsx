@@ -322,7 +322,7 @@ export function NotesView({ search = "" }: { search?: string }) {
   const projectOf = (projectId: string) => {
     const project = projects.find((p) => p.id === projectId);
     return {
-      name: project?.name ?? "Project",
+      name: project?.name ?? "System",
       color: projectColor(project, layerFolders),
     };
   };
@@ -344,7 +344,7 @@ export function NotesView({ search = "" }: { search?: string }) {
   if (!projectId) {
     return (
       <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-        Select a project
+        Select a system
       </div>
     );
   }
@@ -415,7 +415,7 @@ export function NotesView({ search = "" }: { search?: string }) {
                 </p>
                 {filter === "images" ? (
                   <p className="max-w-[14rem] text-[11px] text-muted-foreground">
-                    Complete a task, then attach an image from its details.
+                    Complete a step, then attach an image from its details.
                   </p>
                 ) : (
                   <Button
@@ -588,7 +588,7 @@ export function NotesView({ search = "" }: { search?: string }) {
                   <button
                     key={`g-${id}`}
                     type="button"
-                    title="Unlink group"
+                    title="Unlink process"
                     onClick={() => {
                       updateNote(note.id, {
                         groupIds: (note.groupIds ?? []).filter((x) => x !== id),
@@ -639,7 +639,7 @@ export function NotesView({ search = "" }: { search?: string }) {
                   <button
                     key={`t-${id}`}
                     type="button"
-                    title="Unlink task"
+                    title="Unlink step"
                     onClick={() => {
                       updateNote(note.id, {
                         taskIds: note.taskIds.filter((x) => x !== id),
@@ -674,7 +674,7 @@ export function NotesView({ search = "" }: { search?: string }) {
                     {groups.length > 0 && (
                       <div className="border-b border-border p-1.5">
                         <div className="px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                          Groups
+                          Processes
                         </div>
                         <ul className="space-y-0.5">
                           {[...groups]
@@ -792,7 +792,7 @@ export function NotesView({ search = "" }: { search?: string }) {
                     )}
                     <div className="p-1.5">
                       <div className="px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                        Tasks
+                        Steps
                       </div>
                       {(() => {
                         const groupOrder = [...groups].sort(
@@ -822,7 +822,7 @@ export function NotesView({ search = "" }: { search?: string }) {
                             ? [
                                 {
                                   id: "__none",
-                                  name: "No task group",
+                                  name: "No process",
                                   list: ungrouped,
                                 },
                               ]
@@ -832,7 +832,7 @@ export function NotesView({ search = "" }: { search?: string }) {
                         if (sections.length === 0) {
                           return (
                             <p className="px-2 py-2 text-xs text-muted-foreground">
-                              No tasks in this project
+                              No steps in this system
                             </p>
                           );
                         }
@@ -958,7 +958,7 @@ export function NotesView({ search = "" }: { search?: string }) {
               <div>
                 <p className="font-medium">No completion images yet</p>
                 <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-                  When you complete a task, open its details and attach an image.
+                  When you complete a step, open its details and attach an image.
                   Those photos land here.
                 </p>
               </div>

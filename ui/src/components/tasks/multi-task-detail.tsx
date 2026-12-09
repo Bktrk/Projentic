@@ -64,7 +64,7 @@ function ConflictLabel({
         </Label>
       </TooltipTrigger>
       <TooltipContent className="max-w-xs text-xs">
-        Values differ across the selected tasks. Changing this will overwrite
+        Values differ across the selected steps. Changing this will overwrite
         data for: {list}.
       </TooltipContent>
     </Tooltip>
@@ -154,13 +154,13 @@ export function MultiTaskDetail({ tasks }: { tasks: Task[] }) {
   return (
     <DetailPanel>
       <DetailPanelHeader
-        title={`${tasks.length} tasks selected`}
+        title={`${tasks.length} steps selected`}
         onClose={() => clearTaskSelection()}
       />
 
       <DetailPanelBody className="space-y-4">
         <p className="text-[11px] text-muted-foreground">
-          Ctrl/⌘-click in the outline to add or remove tasks. Red labels mean
+          Ctrl/⌘-click in the outline to add or remove steps. Red labels mean
           values differ — changing them overwrites all selected.
         </p>
 
@@ -205,7 +205,7 @@ export function MultiTaskDetail({ tasks }: { tasks: Task[] }) {
           <Field
             label={
               <ConflictLabel conflict={groupConflict} taskNames={names}>
-                Task group
+                Process
               </ConflictLabel>
             }
           >
@@ -223,7 +223,7 @@ export function MultiTaskDetail({ tasks }: { tasks: Task[] }) {
         <div className="space-y-1.5">
           <Label>Shared tags</Label>
           <p className="text-[10px] text-muted-foreground">
-            Only tags on every selected task. Adding a tag applies to all.
+            Only tags on every selected step. Adding a tag applies to all.
           </p>
           <div className="flex flex-wrap gap-1">
             {sharedTags.length === 0 && (
@@ -278,7 +278,7 @@ export function MultiTaskDetail({ tasks }: { tasks: Task[] }) {
           {depsConflict && (
             <p className="text-[10px] text-red-400/90">
               Relationship sets differ. Toggling a relationship updates every
-              selected task.
+              selected step.
             </p>
           )}
           <TaskRelationshipsEditor

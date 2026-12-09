@@ -327,7 +327,7 @@ export function BotDropDialog() {
               <DialogTitle className="break-words">
                 {bot.name} → {task.name}
               </DialogTitle>
-              <DialogDescription>Send this task as a job, or prepare it further first.</DialogDescription>
+              <DialogDescription>Send this step as a job, or prepare it further first.</DialogDescription>
             </DialogHeader>
             {error ? (
               <p role="alert" className="text-xs text-destructive">

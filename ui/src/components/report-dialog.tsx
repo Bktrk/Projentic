@@ -86,12 +86,12 @@ function ReportForm({ onSaved }: { onSaved: () => void }) {
       {selected ? (
         <label className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
           <input type="checkbox" checked={link} onChange={(e) => setLink(e.target.checked)} />
-          <span className="min-w-0 truncate">Link selected task: {selected.title}</span>
+          <span className="min-w-0 truncate">Link selected step: {selected.title}</span>
         </label>
       ) : null}
       {!sourcePath ? (
         <p role="alert" className="text-xs text-destructive">
-          This project has no md file yet, so there is nowhere to log reports.
+          This system has no md file yet, so there is nowhere to log reports.
         </p>
       ) : null}
       {error ? (
@@ -123,7 +123,7 @@ function ReportLog() {
             <span className="ml-auto">{relativeTime(r.at, Date.now())}</span>
           </div>
           <p className="text-sm font-medium">{r.title}</p>
-          {r.task ? <p className="text-xs text-muted-foreground">Task: {r.task.title}</p> : null}
+          {r.task ? <p className="text-xs text-muted-foreground">Step: {r.task.title}</p> : null}
           {r.body ? <ChatMarkdown content={r.body} className="text-sm" /> : null}
         </li>
       ))}
@@ -157,7 +157,7 @@ export function ReportButton() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Reports</DialogTitle>
-            <DialogDescription>Saved beside the project md. Saving does not send anything to a bot.</DialogDescription>
+            <DialogDescription>Saved beside the system md. Saving does not send anything to a bot.</DialogDescription>
           </DialogHeader>
           <Segmented ariaLabel="Reports view" value={tab} options={TABS} onChange={setTab} />
           {tab === "new" ? <ReportForm onSaved={() => setTab("log")} /> : <ReportLog />}

@@ -85,7 +85,7 @@ export function ChecklistCard({
               <p className="text-[11px] text-muted-foreground">
                 {multi
                   ? "Walk back from the goal · one list · goal last"
-                  : "No open ins — just this task"}
+                  : "No open ins — just this step"}
               </p>
             </>
           )}
@@ -371,8 +371,8 @@ export function ChecklistsView() {
   if (!projectId) {
     return (
       <EmptyState
-        title="No project selected"
-        description="Select a project from the sidebar."
+        title="No system selected"
+        description="Select a system from the sidebar."
       />
     );
   }
@@ -381,7 +381,7 @@ export function ChecklistsView() {
     return (
       <EmptyState
         icon={<ListChecks className="h-8 w-8 text-muted-foreground/40" />}
-        title="No tasks yet"
+        title="No steps yet"
         description="Pick a checklist or press Esc to create one."
       />
     );

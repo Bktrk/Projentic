@@ -264,7 +264,7 @@ export function Sidebar() {
             className={footerBtnClass(false)}
           >
             <Download className="h-4 w-4 shrink-0 opacity-80" />
-            Export project
+            Export system
           </button>
           <ExportProjectDialog
             open={exportOpen}

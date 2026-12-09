@@ -95,7 +95,7 @@ async function importProjectsBatch(
     .map((p) => p.id);
   if (newIds.length >= 2) {
     createLayerFolder(
-      imported > 1 ? "Imported" : "Imported projects",
+      imported > 1 ? "Imported" : "Imported systems",
       newIds,
     );
   }
@@ -104,7 +104,7 @@ async function importProjectsBatch(
       `Imported ${imported} files${newIds.length >= 2 ? " · grouped" : ""}`,
     );
   } else if (newIds.length > 1) {
-    toast.success(`Imported ${newIds.length} projects · grouped`);
+    toast.success(`Imported ${newIds.length} systems · grouped`);
   }
 }
 
@@ -132,9 +132,9 @@ export function CreateProjectDialog({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>New project</DialogTitle>
+          <DialogTitle>New system</DialogTitle>
           <DialogDescription>
-            Each project keeps its own tasks, notes, tags, and views.
+            Each system keeps its own steps, notes, tags, and views.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -150,12 +150,12 @@ export function CreateProjectDialog({
         >
           <Input
             autoFocus
-            placeholder="Project name"
+            placeholder="System name"
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
           <Segmented
-            label="Project mode"
+            label="System mode"
             value={mode}
             options={PROJECT_MODE_OPTIONS}
             onChange={setMode}
@@ -202,17 +202,17 @@ export function EmptyProjectsState() {
           <FolderKanban className="h-6 w-6" />
         </span>
       }
-      title="No projects"
-      description="Create a project, or import projects — names come from the files."
+      title="No systems"
+      description="Create a system, or import systems — names come from the files."
     >
       <div className="flex flex-wrap items-center justify-center gap-2">
         <Button onClick={() => setCreateOpen(true)}>
           <Plus className="h-4 w-4" />
-          Create project
+          Create system
         </Button>
         <Button variant="outline" onClick={() => void pickImport()} disabled={busy}>
           <Upload className="h-4 w-4" />
-          Import projects
+          Import systems
         </Button>
       </div>
       <CreateProjectDialog open={createOpen} onOpenChange={setCreateOpen} />
@@ -404,7 +404,7 @@ export function ProjectSwitcher() {
     if (ids.length < 2) return;
     createLayerFolder("Layer group", ids);
     clearSelection();
-    toast.success(`Grouped ${ids.length} projects`);
+    toast.success(`Grouped ${ids.length} systems`);
   };
 
   const onUngroupSelected = (ids: string[]) => {
@@ -415,7 +415,7 @@ export function ProjectSwitcher() {
     ungroupProjects(nested);
     clearSelection();
     toast.success(
-      nested.length === 1 ? "Ungrouped project" : `Ungrouped ${nested.length} projects`,
+      nested.length === 1 ? "Ungrouped system" : `Ungrouped ${nested.length} systems`,
     );
   };
 
@@ -423,7 +423,7 @@ export function ProjectSwitcher() {
     for (const id of ids) deleteProject(id);
     clearSelection();
     toast.success(
-      ids.length === 1 ? "Project deleted" : `${ids.length} projects deleted`,
+      ids.length === 1 ? "System deleted" : `${ids.length} systems deleted`,
     );
   };
 
@@ -544,7 +544,7 @@ export function ProjectSwitcher() {
               size="icon-sm"
               className="shrink-0 text-muted-foreground hover:text-destructive"
               aria-label={`Delete ${p.name}`}
-              title="Delete project"
+              title="Delete system"
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -690,7 +690,7 @@ export function ProjectSwitcher() {
               size="icon-sm"
               className="shrink-0 text-muted-foreground hover:text-destructive"
               aria-label={`Ungroup ${folder.name}`}
-              title="Ungroup (projects stay)"
+              title="Ungroup (systems stay)"
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -789,10 +789,10 @@ export function ProjectSwitcher() {
         </span>
         <span className="min-w-0 flex-1">
           <MiddleTruncate className="text-sm font-medium leading-tight">
-            {active?.name ?? "No project"}
+            {active?.name ?? "No system"}
           </MiddleTruncate>
           <span className="block truncate text-[11px] text-muted-foreground">
-            {projects.length} project{projects.length === 1 ? "" : "s"}
+            {projects.length} system{projects.length === 1 ? "" : "s"}
             {onLayerCount > 1 ? ` · ${onLayerCount} on` : ""}
           </span>
         </span>
@@ -809,7 +809,7 @@ export function ProjectSwitcher() {
           <div className="max-h-72 overflow-y-auto p-1">
             {projects.length === 0 && (
               <p className="px-3 py-2 text-xs text-muted-foreground">
-                No projects yet
+                No systems yet
               </p>
             )}
             {layerList.map((item) =>
@@ -838,7 +838,7 @@ export function ProjectSwitcher() {
               }}
             >
               <Plus className="h-3.5 w-3.5" />
-              New project
+              New system
             </button>
             <button
               type="button"
@@ -872,7 +872,7 @@ export function ProjectSwitcher() {
               }}
             >
               <Upload className="h-3.5 w-3.5" />
-              Import projects
+              Import systems
             </button>
           </div>
         </div>
@@ -888,7 +888,7 @@ export function ProjectSwitcher() {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Rename project</DialogTitle>
+            <DialogTitle>Rename system</DialogTitle>
           </DialogHeader>
           <form
             className="flex flex-col gap-3"
@@ -972,20 +972,20 @@ export function ProjectSwitcher() {
               {mergeProjectIds ? "Merge selected layers" : "Merge on layers"}
             </DialogTitle>
             <DialogDescription>
-              Combine the {mergeCount} layers into one project. Each source is
-              wrapped under a root group named after that project. Cross-project
+              Combine the {mergeCount} layers into one system. Each source is
+              wrapped under a root process named after that system. Cross-system
               edges are not created.
             </DialogDescription>
           </DialogHeader>
           <label className="flex items-center justify-between gap-3 text-sm">
-            <span>Keep focused project as target</span>
+            <span>Keep focused system as target</span>
             <Switch
               checked={mergeKeepFocused}
               onCheckedChange={setMergeKeepFocused}
             />
           </label>
           <label className="flex items-center justify-between gap-3 text-sm">
-            <span>Delete source projects after merge</span>
+            <span>Delete source systems after merge</span>
             <Switch
               checked={mergeDeleteSources}
               onCheckedChange={setMergeDeleteSources}

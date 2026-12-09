@@ -195,7 +195,7 @@ export function KanbanView({ search = "" }: { search?: string }) {
       if (orphans.length) {
         result[col.id].push({
           groupId: "__orphan__",
-          name: "No task group",
+          name: "No process",
           color: "var(--app-muted)",
           tasks: orphans,
         });
@@ -340,7 +340,7 @@ export function KanbanView({ search = "" }: { search?: string }) {
   if (!projectId) {
     return (
       <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-        Select a project
+        Select a system
       </div>
     );
   }

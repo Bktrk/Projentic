@@ -326,7 +326,7 @@ export function OutsideChangeDialog() {
               <ul className="space-y-2 text-xs text-muted-foreground">
                 <li>
                   <strong className="text-foreground">Overwrite</strong> —
-                  re-read the file and hard-replace this project&apos;s outline
+                  re-read the file and hard-replace this system&apos;s outline
                   in memory.
                 </li>
                 <li>
@@ -381,9 +381,9 @@ export function OutsideChangeDialog() {
           {currentConflict && importAnalysis && (
             <>
               <DialogHeader>
-                <DialogTitle>Overwrite task?</DialogTitle>
+                <DialogTitle>Overwrite step?</DialogTitle>
                 <DialogDescription>
-                  Import found a task with the same name in the same group. Keep
+                  Import found a step with the same name in the same process. Keep
                   the existing one or replace it with the file version?
                 </DialogDescription>
               </DialogHeader>

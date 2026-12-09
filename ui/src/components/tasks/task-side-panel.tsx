@@ -275,7 +275,7 @@ export function TaskSidePanel({
 
   return (
     <SidePanel
-      title="Tasks"
+      title="Steps"
       embedded={embedded}
       hint={
         <>
@@ -286,7 +286,7 @@ export function TaskSidePanel({
         </>
       }
       onCollapse={onCollapse}
-      collapseLabel="Collapse task list"
+      collapseLabel="Collapse step list"
       actions={
         pickMode ? undefined : (
         <Button
@@ -310,9 +310,9 @@ export function TaskSidePanel({
             size="sm"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search tasks…"
+            placeholder="Search steps…"
             className="pl-7 pr-7"
-            aria-label="Search tasks"
+            aria-label="Search steps"
             onKeyDown={(e) => {
               if (!pickMode) return;
               if (e.key === "Enter") {
@@ -404,7 +404,7 @@ export function TaskSidePanel({
                       type="button"
                       variant="ghost"
                       size="icon-xs"
-                      title="Select task group. Double-click: include nested."
+                      title="Select process. Double-click: include nested."
                       onClick={(e) => {
                         e.stopPropagation();
                         if (e.detail !== 1) return;
@@ -435,7 +435,7 @@ export function TaskSidePanel({
                       type="button"
                       variant="ghost"
                       size="icon-xs"
-                      title="Unselect task group. Double-click: include nested."
+                      title="Unselect process. Double-click: include nested."
                       onClick={(e) => {
                         e.stopPropagation();
                         if (e.detail !== 1) return;

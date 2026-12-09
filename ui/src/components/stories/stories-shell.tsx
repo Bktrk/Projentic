@@ -154,7 +154,7 @@ function StoriesSettings() {
             <div className="min-w-0">
               <p className="text-sm font-semibold tracking-tight">Projentic</p>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Open the projects workspace
+                Open the systems workspace
               </p>
             </div>
             <ArrowUpRight className="h-4 w-4 shrink-0 text-muted-foreground" />

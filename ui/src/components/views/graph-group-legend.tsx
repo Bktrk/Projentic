@@ -170,7 +170,7 @@ export function GraphGroupLegend({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search…"
-              aria-label="Search groups"
+              aria-label="Search processes"
               className="h-6 w-full rounded-md border border-[color-mix(in_oklab,var(--app-border,#2a2e38)_var(--app-glass-border,28%),transparent)] bg-[color-mix(in_oklab,var(--app-elevated,#12151c)_var(--app-glass-soft,34%),transparent)] px-1.5 text-[11px] text-foreground placeholder:text-muted-foreground outline-none focus:border-[color-mix(in_oklab,var(--app-accent)_45%,transparent)]"
               onPointerDown={(e) => e.stopPropagation()}
               onKeyDown={(e) => e.stopPropagation()}

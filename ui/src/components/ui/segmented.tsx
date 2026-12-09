@@ -19,7 +19,7 @@ export function Segmented<T extends string>({
   const group = (
     <div
       role="radiogroup"
-      aria-label={label ?? ariaLabel ?? "Project mode"}
+      aria-label={label ?? ariaLabel ?? "System mode"}
       className="inline-flex shrink-0 gap-0.5 rounded-md border border-border p-0.5"
     >
       {options.map((o) => (

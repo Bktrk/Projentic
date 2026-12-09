@@ -36,7 +36,7 @@ export function GroupHeader({
             onToggle();
           }}
           aria-expanded={!collapsed}
-          aria-label={collapsed ? "Expand task group" : "Collapse task group"}
+          aria-label={collapsed ? "Expand process" : "Collapse process"}
         >
           {collapsed ? (
             <ChevronRight className="h-3.5 w-3.5" />

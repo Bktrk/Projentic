@@ -55,7 +55,7 @@ export function GroupMenu({
           size="icon-sm"
           variant="ghost"
           className={cn("h-7 w-7 shrink-0", className)}
-          aria-label={`Task group menu for ${name}`}
+          aria-label={`Process menu for ${name}`}
           onClick={(e) => e.stopPropagation()}
         >
           <MoreHorizontal className="h-3.5 w-3.5" />
@@ -95,8 +95,8 @@ export function GroupMenu({
         ) : confirmDelete ? (
           <div className="space-y-1.5 p-1.5">
             <p className="text-[11px] text-muted-foreground">
-              Delete “{name}” and its nested task groups? Tasks move to parent or are
-              removed if last group.
+              Delete “{name}” and its nested processes? Steps move to parent or are
+              removed if last process.
             </p>
             <div className="flex gap-1">
               <Button
@@ -170,7 +170,7 @@ export function GroupMenu({
               onClick={() => setConfirmDelete(true)}
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Delete group
+              Delete process
             </button>
           </div>
         )}

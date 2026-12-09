@@ -237,19 +237,19 @@ export function TaskList({ search = "" }: { search?: string }) {
       applyOutlineImportBase(analysis);
       const summaryParts = [
         analysis.stats.newTasks
-          ? `${analysis.stats.newTasks} new task(s)`
+          ? `${analysis.stats.newTasks} new step(s)`
           : null,
         analysis.tagsToCreate.length
           ? `${analysis.tagsToCreate.length} new tag(s)`
           : null,
         analysis.groupsToCreate.length
-          ? `${analysis.groupsToCreate.length} new task group(s)`
+          ? `${analysis.groupsToCreate.length} new process(es)`
           : null,
         analysis.stats.skippedTags
           ? `${analysis.stats.skippedTags} tag(s) skipped (already exist)`
           : null,
         analysis.stats.skippedGroups
-          ? `${analysis.stats.skippedGroups} task group(s) skipped (already exist)`
+          ? `${analysis.stats.skippedGroups} process(es) skipped (already exist)`
           : null,
       ].filter(Boolean);
       if (analysis.conflicts.length === 0) {
@@ -267,8 +267,8 @@ export function TaskList({ search = "" }: { search?: string }) {
       setConflictQueue(analysis.conflicts);
       setImportSummary(
         summaryParts.length
-          ? `Imported: ${summaryParts.join(" · ")}. Resolve ${analysis.conflicts.length} task conflict(s).`
-          : `${analysis.conflicts.length} task conflict(s) need a decision.`,
+          ? `Imported: ${summaryParts.join(" · ")}. Resolve ${analysis.conflicts.length} step conflict(s).`
+          : `${analysis.conflicts.length} step conflict(s) need a decision.`,
       );
     } catch (err) {
       console.error(err);
@@ -401,7 +401,7 @@ export function TaskList({ search = "" }: { search?: string }) {
               type="button"
               variant="ghost"
               size="xs"
-              title="Select task group tasks. Double-click: include nested task groups. Ctrl/⌘: add to selection."
+              title="Select process steps. Double-click: include nested processes. Ctrl/⌘: add to selection."
               onClick={(e) => {
                 e.stopPropagation();
                 if (e.detail !== 1) return;
@@ -442,7 +442,7 @@ export function TaskList({ search = "" }: { search?: string }) {
               type="button"
               variant="ghost"
               size="xs"
-              title="Unselect task group tasks. Double-click: include nested task groups. Ctrl/⌘: only remove these (keep rest)."
+              title="Unselect process steps. Double-click: include nested processes. Ctrl/⌘: only remove these (keep rest)."
               onClick={(e) => {
                 e.stopPropagation();
                 if (e.detail !== 1) return;
@@ -495,7 +495,7 @@ export function TaskList({ search = "" }: { search?: string }) {
               {list.length ? (
                 renderRows(list)
               ) : (
-                <p className="px-2 text-[11px] text-muted-foreground">Empty group</p>
+                <p className="px-2 text-[11px] text-muted-foreground">Empty process</p>
               )}
             </div>
           </div>
@@ -508,8 +508,8 @@ export function TaskList({ search = "" }: { search?: string }) {
   if (!projectId) {
     return (
       <EmptyState
-        title="No project selected"
-        description="Create or select a project from the sidebar."
+        title="No system selected"
+        description="Create or select a system from the sidebar."
       />
     );
   }
@@ -526,7 +526,7 @@ export function TaskList({ search = "" }: { search?: string }) {
           description={
             q
               ? "Nothing matches your search."
-              : "Set up task groups, tasks, and tags to build your outline."
+              : "Set up processes, steps, and tags to build your outline."
           }
         >
           {!q && (
@@ -547,7 +547,7 @@ export function TaskList({ search = "" }: { search?: string }) {
                 size="sm"
                 variant="outline"
                 onClick={() => void pickAndImportOutline()}
-                title="import groups/tasks from save"
+                title="import processes/steps from save"
               >
                 <Upload className="h-3.5 w-3.5" />
                 Import
@@ -560,10 +560,10 @@ export function TaskList({ search = "" }: { search?: string }) {
           <ViewHeader
             subtitle={
               <>
-                {sorted.length} task{sorted.length === 1 ? "" : "s"} ·{" "}
-                {groups.length} task group{groups.length === 1 ? "" : "s"}
+                {sorted.length} step{sorted.length === 1 ? "" : "s"} ·{" "}
+                {groups.length} process{groups.length === 1 ? "" : "es"}
                 {showProjectHeaders
-                  ? ` · ${layerProjects.length} projects`
+                  ? ` · ${layerProjects.length} systems`
                   : ""}
               </>
             }
@@ -573,7 +573,7 @@ export function TaskList({ search = "" }: { search?: string }) {
               variant="ghost"
               className="h-7 gap-1.5"
               onClick={() => void pickAndImportOutline()}
-              title="import groups/tasks from save"
+              title="import processes/steps from save"
             >
               <Upload className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Import</span>
@@ -587,7 +587,7 @@ export function TaskList({ search = "" }: { search?: string }) {
                 setProjectFold(projectsClosed ? "open" : "closed");
               }}
             >
-              {projectsClosed ? "Expand projects" : "Collapse projects"}
+              {projectsClosed ? "Expand systems" : "Collapse systems"}
             </Button>
             <Button
               size="sm"
@@ -599,7 +599,7 @@ export function TaskList({ search = "" }: { search?: string }) {
                 setGroupFold(groupsClosed ? "open" : "closed");
               }}
             >
-              {groupsClosed ? "Expand groups" : "Collapse groups"}
+              {groupsClosed ? "Expand processes" : "Collapse processes"}
             </Button>
             <Button
               size="sm"
@@ -689,8 +689,8 @@ export function TaskList({ search = "" }: { search?: string }) {
                               className="opacity-0 group-hover/project:opacity-100 group-focus-within/project:opacity-100"
                               aria-label={
                                 projectGroupsClosed(project.id)
-                                  ? "Expand groups"
-                                  : "Collapse groups"
+                                  ? "Expand processes"
+                                  : "Collapse processes"
                               }
                               onClick={() => {
                                 const closed = projectGroupsClosed(project.id);
@@ -715,8 +715,8 @@ export function TaskList({ search = "" }: { search?: string }) {
                           </TooltipTrigger>
                           <TooltipContent>
                             {projectGroupsClosed(project.id)
-                              ? "Expand groups"
-                              : "Collapse groups"}
+                              ? "Expand processes"
+                              : "Collapse processes"}
                           </TooltipContent>
                         </Tooltip>
                       )}
@@ -741,9 +741,9 @@ export function TaskList({ search = "" }: { search?: string }) {
             })}
 
             <p className="mt-2 px-3 text-[11px] text-muted-foreground">
-              Drag ⋮⋮ to reorder tasks or move them between groups. Esc or Edit
-              outline for task groups, tasks, and tags. Graph for free-move
-              layout per group layer.
+              Drag ⋮⋮ to reorder steps or move them between processes. Esc or Edit
+              outline for processes, steps, and tags. Graph for free-move
+              layout per process layer.
             </p>
           </div>
         </>
@@ -776,9 +776,9 @@ export function TaskList({ search = "" }: { search?: string }) {
           {currentConflict && (
             <>
               <DialogHeader>
-                <DialogTitle>Overwrite task?</DialogTitle>
+                <DialogTitle>Overwrite step?</DialogTitle>
                 <DialogDescription>
-                  A task with this name already exists in the same group.
+                  A step with this name already exists in the same process.
                   Choose whether to replace it with the imported version.
                 </DialogDescription>
               </DialogHeader>
@@ -788,7 +788,7 @@ export function TaskList({ search = "" }: { search?: string }) {
                 </p>
                 <div className="grid gap-2 rounded-lg border border-border bg-secondary/30 p-3 text-xs">
                   <div className="flex justify-between gap-2">
-                    <span className="text-muted-foreground">In project since</span>
+                    <span className="text-muted-foreground">In system since</span>
                     <span className="tabular font-medium">
                       {formatWhen(currentConflict.existingCreatedAt)}
                     </span>
@@ -802,7 +802,7 @@ export function TaskList({ search = "" }: { search?: string }) {
                   {currentConflict.incoming.createdAt && (
                     <div className="flex justify-between gap-2">
                       <span className="text-muted-foreground">
-                        Task created (in file)
+                        Step created (in file)
                       </span>
                       <span className="tabular font-medium">
                         {formatWhen(currentConflict.incoming.createdAt)}

@@ -66,7 +66,7 @@ export function GroupSelect({
                 <ColorDot color={groupColor(current.id, groups)} />
               )}
               <MiddleTruncate className="min-w-0 flex-1">
-                {current?.name ?? "Select task group"}
+                {current?.name ?? "Select process"}
               </MiddleTruncate>
             </span>
             <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
@@ -121,7 +121,7 @@ export function GroupSelect({
               className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-secondary hover:text-foreground"
             >
               <Settings2 className="h-3.5 w-3.5" />
-              Edit task groups
+              Edit processes
             </button>
           </div>
         </PopoverContent>

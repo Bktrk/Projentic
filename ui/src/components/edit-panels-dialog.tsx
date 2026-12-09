@@ -116,8 +116,8 @@ function ProjectPickRail({
           variant="secondary"
           size="icon-sm"
           className="h-8 w-8 border border-border bg-card shadow-md"
-          title="Show projects"
-          aria-label="Show projects"
+          title="Show systems"
+          aria-label="Show systems"
           onClick={onToggleCollapsed}
         >
           <ChevronRight className="h-4 w-4" />
@@ -144,7 +144,7 @@ function ProjectPickRail({
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
             <FolderKanban className="h-3 w-3 shrink-0" />
-            Project
+            System
           </p>
           <p className="mt-0.5 text-[10px] leading-snug text-muted-foreground">
             Outline you’re editing
@@ -154,8 +154,8 @@ function ProjectPickRail({
           type="button"
           variant="ghost"
           size="icon-xs"
-          title="Collapse projects"
-          aria-label="Collapse projects"
+          title="Collapse systems"
+          aria-label="Collapse systems"
           onClick={onToggleCollapsed}
         >
           <ChevronLeft className="h-3.5 w-3.5" />
@@ -276,18 +276,18 @@ export function EditPanelsDialog({
                     Editing{" "}
                     <span className="text-foreground">{editing.name}</span>
                     {" — "}
-                    task groups, tasks, and tags.
+                    processes, steps, and tags.
                   </>
                 ) : (
-                  "Task groups, tasks, and tags side by side."
+                  "Processes, steps, and tags side by side."
                 )}
               </DialogDescription>
             </DialogHeader>
 
             {outlineNudgeGroups && groups.length === 0 && (
               <div className="shrink-0 rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-xs text-foreground">
-                You need a task group before adding tasks. Create one in the{" "}
-                <strong>Task groups</strong> column, then add tasks.
+                You need a process before adding steps. Create one in the{" "}
+                <strong>Processes</strong> column, then add steps.
               </div>
             )}
 
@@ -317,8 +317,8 @@ export function EditPanelsDialog({
               >
                 <ColumnHeader
                   icon={Layers}
-                  title="Task groups"
-                  hint="Required before tasks."
+                  title="Processes"
+                  hint="Required before steps."
                 />
                 {showGroupHop && (
                   <div className="mb-2 shrink-0">
@@ -326,8 +326,8 @@ export function EditPanelsDialog({
                       value={groupFocus}
                       onChange={setGroupFocus}
                       placeholder="Focus"
-                      prevLabel="Previous group"
-                      nextLabel="Next group"
+                      prevLabel="Previous process"
+                      nextLabel="Next process"
                       options={[
                         { id: HOP_NONE, label: "None" },
                         ...groupTree.map((g) => ({
@@ -356,17 +356,17 @@ export function EditPanelsDialog({
               </section>
 
               <section className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-background/40 p-2 sm:p-2.5">
-                <ColumnHeader icon={ListTodo} title="Tasks" />
+                <ColumnHeader icon={ListTodo} title="Steps" />
                 {showTaskHop && (
                   <div className="mb-2 shrink-0">
                     <HopSelect
                       value={taskFocus}
                       onChange={setTaskFocus}
-                      placeholder="Focus group"
-                      prevLabel="Previous group"
-                      nextLabel="Next group"
+                      placeholder="Focus process"
+                      prevLabel="Previous process"
+                      nextLabel="Next process"
                       options={[
-                        { id: HOP_NONE, label: "All groups" },
+                        { id: HOP_NONE, label: "All processes" },
                         ...groupTree.map((g) => ({
                           id: g.id,
                           label: `${"· ".repeat(g.depth)}${g.name}`,
@@ -381,7 +381,7 @@ export function EditPanelsDialog({
                 >
                   {groups.length === 0 ? (
                     <p className="px-1 py-3 text-xs text-muted-foreground">
-                      Task creation is locked. Add a task group first →
+                      Step creation is locked. Add a process first →
                     </p>
                   ) : (
                     <TasksEditor

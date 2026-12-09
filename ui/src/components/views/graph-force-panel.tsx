@@ -175,7 +175,7 @@ export const GraphForcePanel = memo(function GraphForcePanel({
         />
       </label>
       <label className="mb-2 flex cursor-pointer items-center justify-between gap-2">
-        <span className="text-[10px] text-muted-foreground">Group physics</span>
+        <span className="text-[10px] text-muted-foreground">Process physics</span>
         <Switch
           checked={groupPhysics}
           onCheckedChange={(v) => {
@@ -183,7 +183,7 @@ export const GraphForcePanel = memo(function GraphForcePanel({
             updateSettings({ graphGroupPhysics: v });
             onWake();
           }}
-          aria-label="Group physics"
+          aria-label="Process physics"
         />
       </label>
       {groupPhysics && (
@@ -192,7 +192,7 @@ export const GraphForcePanel = memo(function GraphForcePanel({
           title="Pull nodes toward their family center"
         >
           <span className="flex items-center justify-between text-[10px]">
-            <span className="text-muted-foreground">Group pull</span>
+            <span className="text-muted-foreground">Process pull</span>
             <span className="tabular-nums text-muted-foreground">{groupPull}</span>
           </span>
           <input
@@ -201,7 +201,7 @@ export const GraphForcePanel = memo(function GraphForcePanel({
             max={100}
             step={1}
             value={groupPull}
-            aria-label="Group pull"
+            aria-label="Process pull"
             onPointerDown={(e) => {
               e.stopPropagation();
             }}

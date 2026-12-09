@@ -44,7 +44,7 @@ const BOX_META: Record<
   },
   neededBy: {
     title: "Needed by",
-    hint: "Tasks that depend on this",
+    hint: "Steps that depend on this",
   },
 };
 
@@ -415,15 +415,15 @@ export function TaskRelationshipsEditor({
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search tasks…"
+          placeholder="Search steps…"
           className="h-8 pl-8"
         />
       </div>
       {query.trim() && (
         <p className="text-[10px] text-muted-foreground">
           {totalMatches === 0
-            ? "No tasks match in any relationship box."
-            : `${totalMatches} task${totalMatches === 1 ? "" : "s"} across ${orderedKinds.filter((k) => (boxTasks.get(k)?.length ?? 0) > 0).length} box${totalMatches === 1 ? "" : "es"}`}
+            ? "No steps match in any relationship box."
+            : `${totalMatches} step${totalMatches === 1 ? "" : "s"} across ${orderedKinds.filter((k) => (boxTasks.get(k)?.length ?? 0) > 0).length} box${totalMatches === 1 ? "" : "es"}`}
         </p>
       )}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

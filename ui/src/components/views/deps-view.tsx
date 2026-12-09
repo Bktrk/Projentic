@@ -314,8 +314,8 @@ export function DepsView() {
   if (!projectId) {
     return (
       <EmptyState
-        title="No project selected"
-        description="Select a project from the sidebar."
+        title="No system selected"
+        description="Select a system from the sidebar."
       />
     );
   }
@@ -649,7 +649,7 @@ function DropPocket({
                   <MiddleTruncate className="text-sm font-semibold">{top.name}</MiddleTruncate>
                   <p className="flex min-w-0 items-baseline text-[11px] text-muted-foreground">
                     <MiddleTruncate className="min-w-0 flex-1">
-                      {groupById.get(top.groupId)?.name ?? "Task group"}
+                      {groupById.get(top.groupId)?.name ?? "Process"}
                     </MiddleTruncate>
                     {tasks.length > 1 && (
                       <span className="shrink-0 tabular"> · {tasks.length} linked</span>
@@ -744,7 +744,7 @@ function FocusStack({
               <MiddleTruncate className="text-sm font-semibold">{top.name}</MiddleTruncate>
               <p className="flex min-w-0 items-baseline text-[11px] text-muted-foreground">
                 <MiddleTruncate className="min-w-0 flex-1">
-                  {groupById.get(top.groupId)?.name ?? "Task group"}
+                  {groupById.get(top.groupId)?.name ?? "Process"}
                 </MiddleTruncate>
                 {tasks.length > 1 && (
                   <span className="shrink-0 tabular"> · {tasks.length} focused</span>

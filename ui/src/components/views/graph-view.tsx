@@ -925,7 +925,7 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
         maxX: r.maxX,
         maxY: r.maxY,
         tint: tint ?? null,
-        name: project?.name ?? "Project",
+        name: project?.name ?? "System",
         shape: input.groupPhysics ? "blob" : "rect",
         fill: resolveColor(graphRegionFill(input.paper)),
         stroke: resolveColor(input.paper ? PAPER_RULE : strokeCss),
@@ -4170,8 +4170,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
   if (!projectId) {
     return (
       <EmptyState
-        title="No project selected"
-        description="Select a project from the sidebar."
+        title="No system selected"
+        description="Select a system from the sidebar."
       />
     );
   }
@@ -4179,8 +4179,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
   if (!groups.length) {
     return (
       <EmptyState
-        title="No task groups yet"
-        description="Create a task group in Edit outline — every task lives on a task group layer."
+        title="No processes yet"
+        description="Create a process in Edit outline — every step lives on a process layer."
       >
         <Button size="sm" onClick={() => openEditOutline()}>
           <ListTodo className="h-3.5 w-3.5" />
@@ -4685,7 +4685,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
                       fontSize={11}
                       fontWeight={600}
                     >
-                      {project?.name ?? "Project"}
+                      {project?.name ?? "System"}
                     </text>
                   </g>
                 );
@@ -5087,7 +5087,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
                   className="mr-2 text-foreground hover:underline"
                   onClick={() => focusGroupInPlace(g.groupId)}
                 >
-                  {groups.find((x) => x.id === g.groupId)?.name ?? "Task group"}
+                  {groups.find((x) => x.id === g.groupId)?.name ?? "Process"}
                   <span className="text-muted-foreground">
                     {" "}
                     ({g.names.join(", ")})
@@ -5106,7 +5106,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
                   className="mr-2 text-foreground hover:underline"
                   onClick={() => focusGroupInPlace(g.groupId)}
                 >
-                  {groups.find((x) => x.id === g.groupId)?.name ?? "Task group"}
+                  {groups.find((x) => x.id === g.groupId)?.name ?? "Process"}
                   <span className="text-muted-foreground">
                     {" "}
                     ({g.names.join(", ")})
