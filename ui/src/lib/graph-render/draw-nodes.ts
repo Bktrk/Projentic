@@ -90,45 +90,6 @@ function drawLabelStrike(
   ctx.fillRect(x, y - offset - thickness / 2, textMetrics.width, thickness);
 }
 
-/** Card opacity at farthest zoom (graph-view SCALE_MIN). Session-only. */
-export const DEFAULT_CARD_FADE_MIN = 0.15;
-/** Zoom at and above this is full card opacity. */
-export const CARD_FADE_FULL_ZOOM = 1;
-/** Farthest graph zoom; matches graph-view SCALE_MIN. */
-export const CARD_FADE_FAR_ZOOM = 0.25;
-
-let cardFadeMin = DEFAULT_CARD_FADE_MIN;
-
-export function getCardFadeMin(): number {
-  return cardFadeMin;
-}
-
-export function setCardFadeMin(v: number): void {
-  if (!Number.isFinite(v)) {
-    cardFadeMin = DEFAULT_CARD_FADE_MIN;
-    return;
-  }
-  cardFadeMin = Math.max(0, Math.min(1, v));
-}
-
-export function resetCardFadeMin(): void {
-  cardFadeMin = DEFAULT_CARD_FADE_MIN;
-}
-
-/**
- * Card fill+label opacity for the current zoom.
- * 1 at normal zoom, eases to `minOp` at the farthest zoom. No snapping.
- */
-export function cardFadeOpacity(k: number, minOp = cardFadeMin): number {
-  const zoom = k || 1;
-  const lo = Math.max(0, Math.min(1, minOp));
-  if (zoom >= CARD_FADE_FULL_ZOOM) return 1;
-  if (zoom <= CARD_FADE_FAR_ZOOM) return lo;
-  const t =
-    (zoom - CARD_FADE_FAR_ZOOM) / (CARD_FADE_FULL_ZOOM - CARD_FADE_FAR_ZOOM);
-  const s = t * t * (3 - 2 * t);
-  return lo + (1 - lo) * s;
-}
 
 /**
  * Paint node cards in array order (later = on top).

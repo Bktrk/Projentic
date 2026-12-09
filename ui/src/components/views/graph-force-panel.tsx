@@ -27,7 +27,6 @@ import {
   setHeatLook,
   type HeatLook,
 } from "@/lib/graph-render/draw-dot-grid";
-import { getCardFadeMin, setCardFadeMin } from "@/lib/graph-render/draw-nodes";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { GraphFloatingPanel } from "@/components/views/graph-floating-panel";
@@ -107,7 +106,6 @@ export const GraphForcePanel = memo(function GraphForcePanel({
     normalizeGroupPull(storedPull ?? groupPullRef.current ?? DEFAULT_GROUP_PULL),
   );
   const [heat, setHeat] = useState<HeatLook>(() => getHeatLook());
-  const [cardFade, setCardFade] = useState(() => getCardFadeMin());
 
   const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pullTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -296,35 +294,6 @@ export const GraphForcePanel = memo(function GraphForcePanel({
               />
             </label>
           ))}
-          <label
-            className="flex flex-col gap-0.5"
-            title="How see-through cards get when you zoom out"
-          >
-            <span className="flex items-center justify-between text-[10px]">
-              <span className="text-muted-foreground">Card fade</span>
-              <span className="tabular-nums text-muted-foreground">
-                {cardFade.toFixed(2)}
-              </span>
-            </span>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.01}
-              value={cardFade}
-              aria-label="Card fade"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-              }}
-              onChange={(e) => {
-                const value = Number(e.target.value);
-                setCardFadeMin(value);
-                setCardFade(getCardFadeMin());
-                onLookChange();
-              }}
-              className="tint-slider h-6 w-full cursor-pointer touch-auto"
-            />
-          </label>
         </div>
       </div>
     </GraphFloatingPanel>
