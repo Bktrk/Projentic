@@ -108,10 +108,10 @@ export function warpGridPoint(
 }
 
 /** Heat ramp for dots near high-priority Steps: base grey, then yellow, then red. */
-const HEAT_YELLOW = [222, 178, 48] as const;
-const HEAT_RED = [214, 72, 58] as const;
+const HEAT_YELLOW = [255, 196, 0] as const;
+const HEAT_RED = [255, 59, 48] as const;
 const HEAT_BUCKETS = 8;
-const HEAT_MIN = 0.1;
+const HEAT_MIN = 0.07;
 
 /** 0-1 priority heat at a lattice point: strongest nearby well wins. */
 export function gridHeatAt(
@@ -137,7 +137,7 @@ function heatStyle(b: number): { color: string; alpha: number } {
   const t = b / HEAT_BUCKETS;
   const u = t < 0.5 ? 0 : (t - 0.5) / 0.5;
   const c = HEAT_YELLOW.map((v, i) => Math.round(v + (HEAT_RED[i]! - v) * u));
-  return { color: `rgb(${c[0]}, ${c[1]}, ${c[2]})`, alpha: 0.32 + 0.5 * t };
+  return { color: `rgb(${c[0]}, ${c[1]}, ${c[2]})`, alpha: 0.5 + 0.5 * t };
 }
 
 function fillLayer(
@@ -175,7 +175,7 @@ function fillLayer(
       }
       const b = Math.min(HEAT_BUCKETS, Math.max(1, Math.ceil(heat * HEAT_BUCKETS)));
       const path = (hot[b] ??= new Path2D());
-      const rr = r * (1 + 0.5 * heat);
+      const rr = r * (1 + 0.9 * heat);
       path.moveTo(p.x + rr, p.y);
       path.arc(p.x, p.y, rr, 0, Math.PI * 2);
     }
