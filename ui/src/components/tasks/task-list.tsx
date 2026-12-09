@@ -9,22 +9,15 @@ import {
 } from "@/lib/selectors";
 import { groupColor, projectColor } from "@/lib/types";
 import type { Task } from "@/lib/types";
-import { ColorDot } from "@/components/ui/color-dot";
-import { HslColorControl } from "@/components/ui/hsl-color-control";
+import { HopPager } from "@/components/ui/hop-pager";
 import type {
   OutlineImportAnalysis,
   OutlineTaskConflict,
 } from "@/lib/store";
 import { Button } from "@/components/ui/button";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ViewHeader } from "@/components/ui/view-header";
 import { GroupHeader } from "@/components/ui/group-header";
-import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import {
   Dialog,
   DialogContent,
@@ -38,10 +31,6 @@ import {
   Upload,
   ListChecks,
   ListX,
-  ChevronDown,
-  ChevronRight,
-  ChevronsDownUp,
-  ChevronsUpDown,
 } from "lucide-react";
 import {
   flattenGroupTree,
@@ -100,8 +89,6 @@ export function TaskList({ search = "" }: { search?: string }) {
   const collapsedProjectIds = useStore(
     (s) => s.settings.collapsedProjectIds ?? [],
   );
-  const toggleCollapsedProject = useStore((s) => s.toggleCollapsedProject);
-  const updateProject = useStore((s) => s.updateProject);
   const layerFolders = useStore((s) => s.layerFolders ?? []);
   const collapsedProjects = useMemo(
     () => new Set(collapsedProjectIds),
@@ -114,6 +101,7 @@ export function TaskList({ search = "" }: { search?: string }) {
     () => new Map(),
   );
   const [forcedOpen, setForcedOpen] = useState<Set<string>>(() => new Set());
+  const [hopperProjectId, setHopperProjectId] = useState<string | null>(null);
   const groupById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
   const groupIsCollapsed = (id: string) => {
     if (forcedOpen.has(id)) return false;
@@ -141,20 +129,11 @@ export function TaskList({ search = "" }: { search?: string }) {
     setGroupFoldById((prev) => foldIds(prev, [id], collapsed));
     if (collapsedGroups.has(id) !== collapsed) toggleCollapsedGroup(id);
   };
-  const setOneProjectFold = (id: string, collapsed: boolean) => {
-    dropForced([id]);
-    setProjectFoldById((prev) => foldIds(prev, [id], collapsed));
-    if (collapsedProjects.has(id) !== collapsed) toggleCollapsedProject(id);
-  };
   const projectsClosed =
     layerProjects.length > 0 &&
     layerProjects.every((p) => projectIsCollapsed(p.id));
   const groupsClosed =
     groups.length > 0 && groups.every((g) => groupIsCollapsed(g.id));
-  const projectGroupsClosed = (projectId: string) => {
-    const mine = groups.filter((g) => g.projectId === projectId);
-    return mine.length > 0 && mine.every((g) => groupIsCollapsed(g.id));
-  };
   const hiddenByAncestor = (parentId: string | null | undefined) => {
     let current = parentId ?? null;
     while (current) {
@@ -173,7 +152,10 @@ export function TaskList({ search = "" }: { search?: string }) {
       if (!task) return;
       takeOutlineReveal();
       const open = new Set<string>();
-      if (task.projectId) open.add(task.projectId);
+      if (task.projectId) {
+        open.add(task.projectId);
+        setHopperProjectId(task.projectId);
+      }
       let groupId: string | null = task.groupId;
       while (groupId) {
         open.add(groupId);
@@ -525,7 +507,29 @@ export function TaskList({ search = "" }: { search?: string }) {
   }
 
   const isEmpty = filtered.length === 0;
-  const showProjectHeaders = layerProjects.length > 1;
+  const hopperIds = layerProjects.map((p) => p.id);
+  const shownProjectId =
+    hopperProjectId && hopperIds.includes(hopperProjectId)
+      ? hopperProjectId
+      : projectId && hopperIds.includes(projectId)
+        ? projectId
+        : (hopperIds[0] ?? null);
+  const shownProject =
+    (shownProjectId
+      ? layerProjects.find((p) => p.id === shownProjectId)
+      : null) ?? null;
+  const hopperIndex = shownProjectId ? hopperIds.indexOf(shownProjectId) : -1;
+  const hopperPrevId = hopperIndex > 0 ? hopperIds[hopperIndex - 1]! : null;
+  const hopperNextId =
+    hopperIndex >= 0 && hopperIndex < hopperIds.length - 1
+      ? hopperIds[hopperIndex + 1]!
+      : null;
+  const shownTasks = shownProject
+    ? sorted.filter((t) => t.projectId === shownProject.id)
+    : sorted;
+  const shownGroups = shownProject
+    ? groups.filter((g) => g.projectId === shownProject.id)
+    : groups;
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
@@ -567,14 +571,32 @@ export function TaskList({ search = "" }: { search?: string }) {
         </EmptyState>
       ) : (
         <>
+          {shownProject ? (
+            <div className="flex shrink-0 justify-center px-3 pt-2">
+              <HopPager
+                label={shownProject.name}
+                color={projectColor(shownProject, layerFolders)}
+                ariaLabel="Systems"
+                prevAriaLabel="Previous System"
+                nextAriaLabel="Next System"
+                onPrev={
+                  hopperPrevId
+                    ? () => setHopperProjectId(hopperPrevId)
+                    : null
+                }
+                onNext={
+                  hopperNextId
+                    ? () => setHopperProjectId(hopperNextId)
+                    : null
+                }
+              />
+            </div>
+          ) : null}
           <ViewHeader
             subtitle={
               <>
-                {sorted.length} step{sorted.length === 1 ? "" : "s"} ·{" "}
-                {groups.length} process{groups.length === 1 ? "" : "es"}
-                {showProjectHeaders
-                  ? ` · ${layerProjects.length} systems`
-                  : ""}
+                {shownTasks.length} step{shownTasks.length === 1 ? "" : "s"} ·{" "}
+                {shownGroups.length} process{shownGroups.length === 1 ? "" : "es"}
               </>
             }
           >
@@ -630,123 +652,22 @@ export function TaskList({ search = "" }: { search?: string }) {
           </ViewHeader>
 
           <div className="flex-1 overflow-y-auto px-2 py-2 sm:px-3">
-            {layerProjects.map((project) => {
-              const projectTaskCount = sorted.filter(
-                (t) => t.projectId === project.id,
-              ).length;
-              if (q && projectTaskCount === 0) return null;
-              const tint = projectColor(project, layerFolders);
-              const inFolder = !!project.layerFolderId;
-              const body = renderProjectGroups(project.id);
-              const isCollapsed =
-                showProjectHeaders && projectIsCollapsed(project.id);
-              return (
-                <section key={project.id} className="mb-6">
-                  {showProjectHeaders && (
-                    <div className="group/project mb-3 flex items-center gap-1.5 border-b border-border px-1 pb-2">
-                      <button
-                        type="button"
-                        className="flex h-6 w-5 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground"
-                        onClick={() => {
-                          setOneProjectFold(project.id, !isCollapsed);
-                        }}
-                        aria-expanded={!isCollapsed}
-                        aria-label={
-                          isCollapsed
-                            ? `Expand ${project.name}`
-                            : `Collapse ${project.name}`
-                        }
-                      >
-                        {isCollapsed ? (
-                          <ChevronRight className="h-3.5 w-3.5" />
-                        ) : (
-                          <ChevronDown className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                      {inFolder ? (
-                        <span className="flex h-6 w-7 items-center justify-center">
-                          <ColorDot
-                            color={tint}
-                            className="h-3.5 w-3.5"
-                            title="Follows group color"
-                          />
-                        </span>
-                      ) : (
-                        <HslColorControl
-                          value={tint}
-                          onChange={(hex) =>
-                            updateProject(project.id, { color: hex })
-                          }
-                          title={`Color for ${project.name}`}
-                          className="h-6 w-7"
-                        />
-                      )}
-                      <button
-                        type="button"
-                        className="min-w-0 flex-1 text-left text-sm font-semibold tracking-tight text-foreground hover:text-foreground/90"
-                        onClick={() => {
-                          setOneProjectFold(project.id, !isCollapsed);
-                        }}
-                      >
-                        <MiddleTruncate>{project.name}</MiddleTruncate>
-                      </button>
-                      {groups.some((g) => g.projectId === project.id) && (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              type="button"
-                              size="icon-xs"
-                              variant="ghost"
-                              className="opacity-0 group-hover/project:opacity-100 group-focus-within/project:opacity-100"
-                              aria-label={
-                                projectGroupsClosed(project.id)
-                                  ? "Expand processes"
-                                  : "Collapse processes"
-                              }
-                              onClick={() => {
-                                const mine = groups
-                                  .filter((g) => g.projectId === project.id)
-                                  .map((g) => g.id);
-                                const closed = projectGroupsClosed(project.id);
-                                dropForced(mine);
-                                setGroupFoldById((prev) =>
-                                  foldIds(prev, mine, !closed),
-                                );
-                              }}
-                            >
-                              {projectGroupsClosed(project.id) ? (
-                                <ChevronsUpDown />
-                              ) : (
-                                <ChevronsDownUp />
-                              )}
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>
-                            {projectGroupsClosed(project.id)
-                              ? "Expand processes"
-                              : "Collapse processes"}
-                          </TooltipContent>
-                        </Tooltip>
-                      )}
-                      <span className="shrink-0 text-[10px] tabular text-muted-foreground">
-                        {projectTaskCount}
-                      </span>
-                      {project.id === projectId && (
-                        <span className="shrink-0 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                          Focused
-                        </span>
-                      )}
-                    </div>
-                  )}
-                  <div
-                    className="grid transition-[grid-template-rows] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]"
-                    style={{ gridTemplateRows: isCollapsed ? "0fr" : "1fr" }}
-                  >
-                    <div className="min-h-0 overflow-hidden">{body}</div>
+            {shownProject ? (
+              <section key={shownProject.id} className="mb-6">
+                <div
+                  className="grid transition-[grid-template-rows] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]"
+                  style={{
+                    gridTemplateRows: projectIsCollapsed(shownProject.id)
+                      ? "0fr"
+                      : "1fr",
+                  }}
+                >
+                  <div className="min-h-0 overflow-hidden">
+                    {renderProjectGroups(shownProject.id)}
                   </div>
-                </section>
-              );
-            })}
+                </div>
+              </section>
+            ) : null}
 
             <p className="mt-2 px-3 text-[11px] text-muted-foreground">
               Drag ⋮⋮ to reorder steps or move them between processes. Esc or Edit

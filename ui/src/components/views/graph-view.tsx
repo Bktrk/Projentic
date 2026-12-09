@@ -113,6 +113,7 @@ import {
   maxPriority,
 } from "@/lib/priority";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import { HopPager } from "@/components/ui/hop-pager";
 import {
   clearColorCache,
   resolveColor,
@@ -139,8 +140,6 @@ import {
 import { cn } from "@/lib/utils";
 import {
   ArrowLeft,
-  ChevronLeft,
-  ChevronRight,
   Dices,
   Eye,
   EyeOff,
@@ -159,7 +158,6 @@ const CX = 400;
 const CY = 300;
 const SCALE_MIN = 0.25;
 const SCALE_MAX = 2.4;
-const STEP_PAGER_MS = 180;
 
 /** Imperative pan/zoom write for the CSS dot grid. Not React state — same path as the camera. */
 function writeGraphDotGrid(
@@ -200,50 +198,6 @@ const HIDE_SYSTEMS_CSS = `opacity ${SCENE_HIDE_MS}ms cubic-bezier(${SCENE_HIDE_B
 function easeOutCubic(t: number) {
   const u = 1 - t;
   return 1 - u * u * u;
-}
-
-/** Bottom-center step pager: fade + slide, keeps the pill mounted through exit. */
-function GraphStepPager({
-  open,
-  children,
-}: {
-  open: boolean;
-  children: ReactNode;
-}) {
-  const [present, setPresent] = useState(open);
-  const [phase, setPhase] = useState<"in" | "out">(open ? "in" : "out");
-
-  useLayoutEffect(() => {
-    if (open) {
-      setPresent(true);
-      setPhase("in");
-      return;
-    }
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setPhase("out");
-      setPresent(false);
-      return;
-    }
-    setPhase("out");
-    const t = window.setTimeout(() => setPresent(false), STEP_PAGER_MS);
-    return () => window.clearTimeout(t);
-  }, [open]);
-
-  if (!present) return null;
-
-  return (
-    <div
-      className={cn(
-        "pointer-events-none absolute inset-x-0 bottom-4 z-40 flex justify-center",
-        phase === "out" && "[&_*]:pointer-events-none",
-      )}
-      style={{
-        animation: `${phase === "in" ? "graph-pager-in" : "graph-pager-out"} ${STEP_PAGER_MS}ms cubic-bezier(0.33, 1, 0.68, 1) both`,
-      }}
-    >
-      {children}
-    </div>
-  );
 }
 
 function fitCameraToBounds(
@@ -1209,6 +1163,15 @@ export function GraphView({ active = true }: { active?: boolean }) {
     veil: { id: string; from: number; to: number }[];
     nodeVeil: { id: string; from: number; to: number }[];
   } | null>(null);
+  /** Camera-only ease for the hopper (no React setState in rAF). */
+  const hopperCamRef = useRef<{
+    raf: number;
+    t0: number;
+    started: number;
+    dur: number;
+    from: { x: number; y: number; k: number };
+    to: { x: number; y: number; k: number };
+  } | null>(null);
   const releaseFocusCameraRef = useRef(() => {});
   const canvasSceneRef = useRef<GraphScene | null>(null);
   const focusFadeCss = useRef(
@@ -1380,6 +1343,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
       if (panEaseRafRef.current) cancelAnimationFrame(panEaseRafRef.current);
       if (dragEaseRafRef.current) cancelAnimationFrame(dragEaseRafRef.current);
       if (svgFrameRafRef.current) cancelAnimationFrame(svgFrameRafRef.current);
+      if (hopperCamRef.current?.raf) cancelAnimationFrame(hopperCamRef.current.raf);
       if (gestureEndTimerRef.current) clearTimeout(gestureEndTimerRef.current);
     },
     [],
@@ -1911,17 +1875,47 @@ export function GraphView({ active = true }: { active?: boolean }) {
     stepSiblingIndex >= 0 && stepSiblingIndex < stepSiblings.length - 1
       ? stepSiblings[stepSiblingIndex + 1]!
       : null;
-  const stepPagerOpen = !!selectedTask;
+  const stepMode = !!selectedTask;
+  const [hopperProjectId, setHopperProjectId] = useState<string | null>(null);
+  const hopperIds = useMemo(
+    () => layerProjects.map((p) => p.id),
+    [layerProjects],
+  );
+  const currentHopperId =
+    hopperProjectId && hopperIds.includes(hopperProjectId)
+      ? hopperProjectId
+      : (hopperIds[0] ?? null);
+  const hopperIndex = currentHopperId
+    ? hopperIds.indexOf(currentHopperId)
+    : -1;
+  const hopperPrevId =
+    hopperIndex > 0 ? hopperIds[hopperIndex - 1]! : null;
+  const hopperNextId =
+    hopperIndex >= 0 && hopperIndex < hopperIds.length - 1
+      ? hopperIds[hopperIndex + 1]!
+      : null;
+  const hopperProject =
+    (currentHopperId
+      ? layerProjects.find((p) => p.id === currentHopperId)
+      : null) ?? null;
+  useEffect(() => {
+    const pid = selectedTask?.projectId;
+    if (!pid) return;
+    if (layerProjects.some((p) => p.id === pid)) setHopperProjectId(pid);
+  }, [selectedTask?.projectId, layerProjects]);
   const stepPagerNavRef = useRef({
-    open: false,
+    open: true,
+    mode: "system" as "system" | "step",
     prevId: null as string | null,
     nextId: null as string | null,
   });
   stepPagerNavRef.current = {
-    open: stepPagerOpen,
-    prevId: stepPagerPrev?.id ?? null,
-    nextId: stepPagerNext?.id ?? null,
+    open: true,
+    mode: stepMode ? "step" : "system",
+    prevId: stepMode ? (stepPagerPrev?.id ?? null) : hopperPrevId,
+    nextId: stepMode ? (stepPagerNext?.id ?? null) : hopperNextId,
   };
+  const hopToSystemRef = useRef<(id: string) => void>(() => {});
 
   const gridMass = useMemo(() => {
     const m = new Map<string, number>();
@@ -2759,12 +2753,14 @@ export function GraphView({ active = true }: { active?: boolean }) {
         const id = stepPagerNavRef.current.prevId;
         if (!id) return;
         e.preventDefault();
-        focusStepRef.current(id);
+        if (stepPagerNavRef.current.mode === "step") focusStepRef.current(id);
+        else hopToSystemRef.current(id);
       } else if (e.key === "ArrowRight") {
         const id = stepPagerNavRef.current.nextId;
         if (!id) return;
         e.preventDefault();
-        focusStepRef.current(id);
+        if (stepPagerNavRef.current.mode === "step") focusStepRef.current(id);
+        else hopToSystemRef.current(id);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -3128,6 +3124,133 @@ export function GraphView({ active = true }: { active?: boolean }) {
   nodeByIdRef.current = nodeById;
   edgeCountRef.current = visibleEdges.length;
 
+  const easeCameraToProject = useCallback(
+    (projectId: string) => {
+      const live = hopperCamRef.current;
+      if (live?.raf) cancelAnimationFrame(live.raf);
+      hopperCamRef.current = null;
+      releaseFocusCameraRef.current();
+      zoomTargetRef.current = null;
+      zoomAnchorRef.current = null;
+      panTargetRef.current = null;
+      panReleasedRef.current = false;
+      if (panEaseRafRef.current) {
+        cancelAnimationFrame(panEaseRafRef.current);
+        panEaseRafRef.current = 0;
+      }
+      if (cameraRafRef.current) {
+        cancelAnimationFrame(cameraRafRef.current);
+        cameraRafRef.current = 0;
+      }
+      const reduce =
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const cam = {
+        raf: 0,
+        t0: 0,
+        started: performance.now(),
+        dur: reduce ? 0 : FOCUS_FADE_MS,
+        from: {
+          x: panRef.current.x,
+          y: panRef.current.y,
+          k: scaleRef.current || 1,
+        },
+        to: {
+          x: panRef.current.x,
+          y: panRef.current.y,
+          k: scaleRef.current || 1,
+        },
+      };
+      hopperCamRef.current = cam;
+
+      const boundsFor = () => {
+        packApiRef.current.syncPackProjectOf();
+        const painted = packApiRef.current.paintPositions();
+        const projectOf = packProjectOfRef.current;
+        const pts: { x: number; y: number }[] = [];
+        if (painted.size > 0) {
+          for (const body of painted.values()) {
+            const n = nodeByIdRef.current.get(body.id);
+            const pid =
+              projectOf.get(body.id) ??
+              n?.task?.projectId ??
+              n?.group?.projectId ??
+              null;
+            if (pid !== projectId) continue;
+            pts.push(body);
+          }
+        }
+        if (!pts.length) {
+          for (const n of nodesRef.current) {
+            const pid = n.task?.projectId ?? n.group?.projectId ?? null;
+            if (pid !== projectId) continue;
+            pts.push(n);
+          }
+        }
+        if (!pts.length) return null;
+        return nodesWorldBounds(pts, 80);
+      };
+
+      const tick = (now: number) => {
+        const hop = hopperCamRef.current;
+        if (!hop) return;
+        refreshContainerRect();
+        const box = containerRectRef.current;
+        const w = box.width >= 2 ? box.width : size.w;
+        const h = box.height >= 2 ? box.height : size.h;
+        if (hop.t0 === 0) {
+          const waiting = w < 2 || h < 2 || nodesRef.current.length === 0;
+          if (waiting && now - hop.started < 1500) {
+            hop.raf = requestAnimationFrame(tick);
+            return;
+          }
+          const b = w >= 2 && h >= 2 ? boundsFor() : null;
+          hop.from = {
+            x: panRef.current.x,
+            y: panRef.current.y,
+            k: scaleRef.current || 1,
+          };
+          hop.to = b ? fitCameraToBounds(b, w, h) : hop.from;
+          hop.t0 = now;
+          if (b) beginCameraGesture();
+          else {
+            hopperCamRef.current = null;
+            return;
+          }
+        }
+        const t = hop.dur <= 0 ? 1 : Math.min(1, (now - hop.t0) / hop.dur);
+        const eased = t >= 1 ? 1 : easeOutCubic(t);
+        panRef.current.x = hop.from.x + (hop.to.x - hop.from.x) * eased;
+        panRef.current.y = hop.from.y + (hop.to.y - hop.from.y) * eased;
+        scaleRef.current = hop.from.k + (hop.to.k - hop.from.k) * eased;
+        writeCameraDom();
+        if (t < 1) {
+          hop.raf = requestAnimationFrame(tick);
+          return;
+        }
+        hopperCamRef.current = null;
+        endCameraGestureSoon();
+      };
+      cam.raf = requestAnimationFrame(tick);
+    },
+    [
+      size.w,
+      size.h,
+      refreshContainerRect,
+      beginCameraGesture,
+      endCameraGestureSoon,
+      writeCameraDom,
+    ],
+  );
+  const hopToSystem = useCallback(
+    (id: string) => {
+      setHopperProjectId(id);
+      easeCameraToProject(id);
+    },
+    [easeCameraToProject],
+  );
+  hopToSystemRef.current = hopToSystem;
+
   const appearanceTheme = useStore((s) => s.settings.theme);
   // Not a subscription: the toggle repaints <html>, and the observer below
   // bumps themeEpoch once the new colors are live, so the scene rebuilds once.
@@ -3390,6 +3513,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (prevFocus === undefined && focusedProjectId == null && focusedGroupId == null) return;
     const prevEase = focusEaseRef.current;
     if (prevEase?.raf) cancelAnimationFrame(prevEase.raf);
+    const hopper = hopperCamRef.current;
+    if (hopper?.raf) cancelAnimationFrame(hopper.raf);
+    hopperCamRef.current = null;
 
     const subtree = focusedGroupId
       ? groupSubtreeIds(groupsRef.current, focusedGroupId)
@@ -4261,6 +4387,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
   };
 
   releaseFocusCameraRef.current = () => {
+    const hopper = hopperCamRef.current;
+    if (hopper?.raf) cancelAnimationFrame(hopper.raf);
+    hopperCamRef.current = null;
     const ease = focusEaseRef.current;
     if (ease) ease.camera = false;
     if (gestureEndTimerRef.current) {
@@ -4870,45 +4999,52 @@ export function GraphView({ active = true }: { active?: boolean }) {
           <div ref={graphGridRef} aria-hidden className="graph-dot-grid" />
         ) : null}
 
-        <GraphStepPager open={stepPagerOpen}>
-          <div
-            className="pointer-events-auto flex max-w-[min(24rem,calc(100%-2rem))] items-center gap-0.5 rounded-full border border-border bg-card/95 px-1 py-0.5 shadow-sm"
-            role="navigation"
-            aria-label="Steps in this process"
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            <IconButton
-              size="icon-xs"
-              type="button"
-              aria-label="Previous step"
-              disabled={!stepPagerPrev}
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => {
-                if (stepPagerPrev) focusStep(stepPagerPrev.id);
-              }}
-            >
-              <ChevronLeft />
-            </IconButton>
-            <MiddleTruncate
-              className="min-w-0 flex-1 px-1.5 text-center text-[12px] font-medium text-foreground"
-              title={selectedTask?.name}
-            >
-              {selectedTask?.name ?? ""}
-            </MiddleTruncate>
-            <IconButton
-              size="icon-xs"
-              type="button"
-              aria-label="Next step"
-              disabled={!stepPagerNext}
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => {
-                if (stepPagerNext) focusStep(stepPagerNext.id);
-              }}
-            >
-              <ChevronRight />
-            </IconButton>
-          </div>
-        </GraphStepPager>
+        <HopPager
+          presence="bottom"
+          open
+          label={
+            stepMode
+              ? (selectedTask?.name ?? "")
+              : (hopperProject?.name ?? "")
+          }
+          color={
+            stepMode
+              ? null
+              : hopperProject
+                ? projectColor(hopperProject, layerFolders)
+                : null
+          }
+          ariaLabel={
+            stepMode ? "Steps in this process" : "Systems"
+          }
+          prevAriaLabel={stepMode ? "Previous step" : "Previous System"}
+          nextAriaLabel={stepMode ? "Next step" : "Next System"}
+          onPrev={
+            stepMode
+              ? stepPagerPrev
+                ? () => focusStep(stepPagerPrev.id)
+                : null
+              : hopperPrevId
+                ? () => hopToSystem(hopperPrevId)
+                : null
+          }
+          onNext={
+            stepMode
+              ? stepPagerNext
+                ? () => focusStep(stepPagerNext.id)
+                : null
+              : hopperNextId
+                ? () => hopToSystem(hopperNextId)
+                : null
+          }
+          onLabelClick={
+            stepMode
+              ? () => clearTaskSelection()
+              : currentHopperId
+                ? () => easeCameraToProject(currentHopperId)
+                : null
+          }
+        />
 
         {watermarkName ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
