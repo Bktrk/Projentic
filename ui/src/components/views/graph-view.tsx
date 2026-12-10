@@ -146,6 +146,7 @@ import {
 } from "@/lib/graph-render/scene-links";
 import {
   getGraphFocus,
+  getGraphGroupFocus,
   graphFocusTarget,
   setGraphFocus,
   setGraphGroupFocus,
@@ -3391,12 +3392,27 @@ export function GraphView({ active = true }: { active?: boolean }) {
       rendererRef.current?.invalidate();
     };
 
+    /**
+     * Fit box for a System (or every System). Points are painted card centers
+     * (pack shift + depth), nudged up by half the frame label so the drawn
+     * frame, not just the cards, is what ends up centered.
+     */
     const boundsForProject = () => {
       const projectOnly = projectId;
       packApiRef.current.syncPackProjectOf();
       const painted = packApiRef.current.paintPositions();
       const projectOf = packProjectOfRef.current;
+      const cardOffset = sceneCardOffsets();
+      const ids: string[] = [];
+      const offsets: { x: number; y: number }[] = [];
       const pts: { x: number; y: number }[] = [];
+      const add = (id: string, x: number, y: number) => {
+        const o = cardOffset.get(id);
+        const off = { x: o?.x ?? 0, y: (o?.y ?? 0) - REGION_LABEL_H / 2 };
+        ids.push(id);
+        offsets.push(off);
+        pts.push({ x: x + off.x, y: y + off.y });
+      };
       if (painted.size > 0) {
         for (const body of painted.values()) {
           const n = nodeByIdRef.current.get(body.id);
@@ -3406,7 +3422,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
             n?.group?.projectId ??
             null;
           if (projectOnly && pid !== projectOnly) continue;
-          pts.push(body);
+          add(body.id, body.x, body.y);
         }
       }
       if (!pts.length) {
@@ -3415,11 +3431,16 @@ export function GraphView({ active = true }: { active?: boolean }) {
           const n = nodes[i];
           const pid = n.task?.projectId ?? n.group?.projectId ?? null;
           if (projectOnly && pid !== projectOnly) continue;
-          pts.push(drawnNodePos(n, packApiRef.current.shiftOf(n.id)));
+          const d = drawnNodePos(n, packApiRef.current.shiftOf(n.id));
+          add(n.id, d.x, d.y);
         }
       }
       if (!pts.length) return null;
-      return nodesWorldBounds(pts, FOCUS_FIT_PAD);
+      return {
+        box: nodesWorldBounds(pts, FOCUS_FIT_PAD),
+        ids,
+        offsets,
+      };
     };
 
     const tick = (now: number) => {
@@ -3470,18 +3491,26 @@ export function GraphView({ active = true }: { active?: boolean }) {
           w >= 2 && h >= 2 && live.groupId
             ? processHopFitFromScene(live.groupId)
             : null;
-        live.followIds = groupFit?.ids ?? null;
-        if (live.followIds) {
+        const projectFit =
+          w >= 2 && h >= 2 && !live.groupId && live.projectId
+            ? boundsForProject()
+            : null;
+        live.followIds = groupFit?.ids ?? projectFit?.ids ?? null;
+        if (groupFit) {
           const offsetOf = sceneCardOffsets();
-          live.followOffsets = live.followIds.map(
+          live.followOffsets = groupFit.ids.map(
             (id) => offsetOf.get(id) ?? { x: 0, y: 0 },
           );
+        } else if (projectFit) {
+          live.followOffsets = projectFit.offsets;
         }
         const b =
           w >= 2 && h >= 2
             ? live.groupId
               ? (groupFit?.box ?? null)
-              : boundsForProject()
+              : live.projectId
+                ? (projectFit?.box ?? null)
+                : (boundsForProject()?.box ?? null)
             : null;
         live.camFrom = {
           x: panRef.current.x,
@@ -3562,132 +3591,19 @@ export function GraphView({ active = true }: { active?: boolean }) {
   };
   startGraphFocusEaseRef.current = startGraphFocusEase;
 
-  const easeCameraToProject = useCallback(
-    (projectId: string) => {
-      const live = hopperCamRef.current;
-      if (live?.raf) cancelAnimationFrame(live.raf);
-      hopperCamRef.current = null;
-      releaseFocusCameraRef.current();
-      zoomTargetRef.current = null;
-      zoomAnchorRef.current = null;
-      panTargetRef.current = null;
-      panReleasedRef.current = false;
-      if (panEaseRafRef.current) {
-        cancelAnimationFrame(panEaseRafRef.current);
-        panEaseRafRef.current = 0;
-      }
-      if (cameraRafRef.current) {
-        cancelAnimationFrame(cameraRafRef.current);
-        cameraRafRef.current = 0;
-      }
-      const reduce =
-        typeof window !== "undefined" &&
-        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const cam = {
-        raf: 0,
-        t0: 0,
-        started: performance.now(),
-        dur: reduce ? 0 : FOCUS_FADE_MS,
-        from: {
-          x: panRef.current.x,
-          y: panRef.current.y,
-          k: scaleRef.current || 1,
-        },
-        to: {
-          x: panRef.current.x,
-          y: panRef.current.y,
-          k: scaleRef.current || 1,
-        },
-      };
-      hopperCamRef.current = cam;
-
-      const boundsFor = () => {
-        packApiRef.current.syncPackProjectOf();
-        const painted = packApiRef.current.paintPositions();
-        const projectOf = packProjectOfRef.current;
-        const pts: { x: number; y: number }[] = [];
-        if (painted.size > 0) {
-          for (const body of painted.values()) {
-            const n = nodeByIdRef.current.get(body.id);
-            const pid =
-              projectOf.get(body.id) ??
-              n?.task?.projectId ??
-              n?.group?.projectId ??
-              null;
-            if (pid !== projectId) continue;
-            pts.push(body);
-          }
-        }
-        if (!pts.length) {
-          for (const n of nodesRef.current) {
-            const pid = n.task?.projectId ?? n.group?.projectId ?? null;
-            if (pid !== projectId) continue;
-            pts.push(drawnNodePos(n, packApiRef.current.shiftOf(n.id)));
-          }
-        }
-        if (!pts.length) return null;
-        return nodesWorldBounds(pts, FOCUS_FIT_PAD);
-      };
-
-      const tick = (now: number) => {
-        const hop = hopperCamRef.current;
-        if (!hop) return;
-        refreshContainerRect();
-        const box = containerRectRef.current;
-        const w = box.width >= 2 ? box.width : size.w;
-        const h = box.height >= 2 ? box.height : size.h;
-        if (hop.t0 === 0) {
-          const waiting = w < 2 || h < 2 || nodesRef.current.length === 0;
-          if (waiting && now - hop.started < 1500) {
-            hop.raf = requestAnimationFrame(tick);
-            return;
-          }
-          const b = w >= 2 && h >= 2 ? boundsFor() : null;
-          hop.from = {
-            x: panRef.current.x,
-            y: panRef.current.y,
-            k: scaleRef.current || 1,
-          };
-          hop.to = b ? fitCameraToBounds(b, w, h) : hop.from;
-          hop.t0 = now;
-          if (b) beginCameraGesture();
-          else {
-            hopperCamRef.current = null;
-            return;
-          }
-        }
-        const t = hop.dur <= 0 ? 1 : Math.min(1, (now - hop.t0) / hop.dur);
-        const eased = t >= 1 ? 1 : easeOutCubic(t);
-        panRef.current.x = hop.from.x + (hop.to.x - hop.from.x) * eased;
-        panRef.current.y = hop.from.y + (hop.to.y - hop.from.y) * eased;
-        scaleRef.current = hop.from.k + (hop.to.k - hop.from.k) * eased;
-        writeCameraDom();
-        if (t < 1) {
-          hop.raf = requestAnimationFrame(tick);
-          return;
-        }
-        hopperCamRef.current = null;
-        endCameraGestureSoon();
-      };
-      cam.raf = requestAnimationFrame(tick);
-    },
-    [
-      size.w,
-      size.h,
-      refreshContainerRect,
-      beginCameraGesture,
-      endCameraGestureSoon,
-      writeCameraDom,
-    ],
-  );
+  // A System hop focuses that System like clicking it in the sidebar does, so
+  // the other Systems dim and this one's nodes fade in. The focus effect runs
+  // the camera and fade ease (and keeps following the System while it settles).
   const hopToSystem = useCallback(
     (id: string) => {
       clearTaskSelection();
-      setGraphGroupFocus(null);
       setHopperProjectId(id);
-      easeCameraToProject(id);
+      const unchanged = getGraphFocus() === id && !getGraphGroupFocus();
+      setGraphGroupFocus(null);
+      setGraphFocus(id);
+      if (unchanged) startGraphFocusEaseRef.current(null, id);
     },
-    [clearTaskSelection, easeCameraToProject],
+    [clearTaskSelection],
   );
   hopToSystemRef.current = hopToSystem;
 
