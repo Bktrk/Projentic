@@ -465,6 +465,8 @@ export function useEditOutlineHotkey() {
 
       // Notes image lightbox is open: it closes itself and must win over Edit outline.
       if (document.querySelector("[data-notes-lightbox]")) return;
+      // Graph quick build popup or menu is open: Esc closes that, not Edit outline.
+      if (document.querySelector("[data-quick-build]")) return;
 
       if (blockUntilKeyup.current) {
         e.preventDefault();

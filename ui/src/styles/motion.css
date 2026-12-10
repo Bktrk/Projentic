@@ -256,6 +256,47 @@
   }
 }
 
+@keyframes quick-pop-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes quick-pop-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.98);
+  }
+}
+
+.quick-build-more {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 160ms var(--ui-ease),
+    opacity 160ms var(--ui-ease);
+}
+
+.quick-build-more[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.quick-build-more > .quick-build-more-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation-duration: var(--ui-dur);

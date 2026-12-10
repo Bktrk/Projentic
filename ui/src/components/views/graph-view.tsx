@@ -50,6 +50,7 @@ import {
   GROUP_BLOB_PAD,
   normalizeGroupPull,
 } from "@/lib/graph-group-physics";
+import { GraphQuickBuild } from "@/components/graph/graph-quick-build";
 import { FloatPresence } from "@/components/views/graph-floating-panel";
 import { GraphForcePanel } from "@/components/views/graph-force-panel";
 import { GraphJostlePanel } from "@/components/views/graph-jostle-panel";
@@ -5828,6 +5829,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
         </div>
       )}
       <GraphFpsOverlay active={active} />
+      <GraphQuickBuild active={active} onCreated={focusStep} />
     </div>
   );
 }
