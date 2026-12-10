@@ -450,7 +450,7 @@ export function App() {
               widthRem: sidePanelWidth,
               onWidthRem: (rem) => updateSettings({ sidePanelWidth: rem }),
               children: (
-                <div data-side-panel className="relative z-[70] h-full min-h-0 [&_[data-detail-panel]]:md:w-full">
+                <div data-side-panel className="relative z-[70] flex h-full min-h-0 flex-col [&_[data-detail-panel]]:md:w-full">
                   <LazyPane>
                     <TaskDetail />
                   </LazyPane>

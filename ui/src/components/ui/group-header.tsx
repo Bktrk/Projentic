@@ -55,7 +55,7 @@ export function GroupHeader({
       {foldable || nameSelects ? (
         <button
           type="button"
-          className="min-w-0 flex-1 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
+          className="min-w-0 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
           onClick={(e) => {
             e.stopPropagation();
             if (onSelect) onSelect();
@@ -65,15 +65,16 @@ export function GroupHeader({
           <MiddleTruncate>{name}</MiddleTruncate>
         </button>
       ) : (
-        <h3 className="min-w-0 flex-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+        <h3 className="min-w-0 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
           <MiddleTruncate>{name}</MiddleTruncate>
         </h3>
       )}
       {typeof count === "number" && (
-        <span className="shrink-0 text-[10px] tabular text-muted-foreground">
-          {count}
+        <span className="shrink-0 text-[10px] tabular text-muted-foreground/70">
+          ({count})
         </span>
       )}
+      <span className="flex-1" />
       {children ? (
         <div className="flex shrink-0 items-center gap-0.5">{children}</div>
       ) : null}

@@ -675,9 +675,9 @@ export function ProjectSwitcher() {
             }}
             title="Double-click to rename · right-click to select for merge"
           >
-            <MiddleTruncate className="min-w-0 flex-1">{folder.name}</MiddleTruncate>
+            <MiddleTruncate className="min-w-0">{folder.name}</MiddleTruncate>
             <span className="shrink-0 text-[10px] font-normal opacity-70">
-              {members.length}
+              ({members.length})
             </span>
           </button>
           <div
