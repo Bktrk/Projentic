@@ -311,8 +311,11 @@ function RelationshipBox({
             {sections.map((sec) => (
               <li key={sec.label || "all"}>
                 {sec.label && sec.color ? (
-                  <p className="px-1.5 py-1 text-[10px] font-medium uppercase tracking-wide">
+                  <p className="flex min-w-0 items-center gap-1.5 px-1.5 py-1 text-[10px] font-medium uppercase tracking-wide">
                     <ProjectChoiceLabel name={sec.label} color={sec.color} />
+                    <span className="shrink-0 tabular text-muted-foreground/70">
+                      ({sec.tasks.length})
+                    </span>
                   </p>
                 ) : null}
                 <ul className="space-y-0.5">

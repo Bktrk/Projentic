@@ -476,7 +476,10 @@ export function TaskSidePanel({
             {sec.visibleUngrouped.length > 0 && (
               <div className="mb-3">
                 <h3 className="mb-1 px-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  Ungrouped
+                  Ungrouped{" "}
+                  <span className="tabular text-muted-foreground/70">
+                    ({sec.visibleUngrouped.length})
+                  </span>
                 </h3>
                 <div className="space-y-1">
                   {sec.visibleUngrouped.map(renderRow)}
