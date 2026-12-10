@@ -3,13 +3,10 @@ import {
   Download,
   FolderKanban,
   Link2,
-  CalendarDays,
   CheckSquare,
   GitBranch,
-  ImageIcon,
   Layers,
-  LayoutGrid,
-  ListChecks,
+  PanelTop,
   BookOpen,
   NotebookPen,
   Settings,
@@ -18,59 +15,78 @@ import { useMemo, useState } from "react";
 import { ProjectSwitcher } from "./project-switcher";
 import { GlobalSearch } from "./global-search";
 import { AppSidebar } from "./app-sidebar";
+import { ThemeSwitch } from "@/components/ui/theme-switch";
 import { SidebarTree, useStoredExpanded, type SidebarTreeItem } from "./sidebar-tree";
 import {
   GRAPH_TREE_STORAGE_KEY,
   buildGraphSidebarTree,
-  sidebarTreeActiveId,
   type SidebarTreeNode,
 } from "@/lib/sidebar-tree";
+import {
+  getGraphFocus,
+  getGraphGroupFocus,
+  setGraphFocus,
+  setGraphGroupFocus,
+  useGraphFocus,
+  useGraphGroupFocus,
+} from "@/components/views/graph-focus";
 import { ExportProjectDialog } from "@/components/export-project-dialog";
 import { useStore } from "@/lib/store";
 import { useLayerTasks } from "@/lib/selectors";
 import { progressStats } from "@/lib/ai-helpers";
 import { Progress } from "@/components/ui/progress";
-import type { ViewType } from "@/lib/types";
-import { mergeNavOrder } from "@/lib/types";
+import { mergeNavOrder, type Task, type ViewType } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { preloadView } from "@/components/layout/view-preload";
 
 const NAV: { id: ViewType; label: string; icon: React.ElementType }[] = [
   { id: "list", label: "Outline", icon: CheckSquare },
-  { id: "kanban", label: "Board", icon: LayoutGrid },
+  { id: "planning", label: "Planning", icon: PanelTop },
   { id: "graph", label: "Graph", icon: GitBranch },
   { id: "deps", label: "Relationships", icon: Link2 },
-  { id: "checklists", label: "Checklists", icon: ListChecks },
-  { id: "calendar", label: "Calendar", icon: CalendarDays },
   { id: "notes", label: "Notes", icon: NotebookPen },
-  { id: "gallery", label: "Gallery", icon: ImageIcon },
   { id: "agent-jobs", label: "Agent jobs", icon: Bot },
   { id: "settings", label: "Settings", icon: Settings },
-  { id: "test", label: "Test", icon: BookOpen },
 ];
 
-function mapGraphTreeItems(nodes: SidebarTreeNode[]): SidebarTreeItem[] {
+function mapGraphTreeItems(
+  nodes: SidebarTreeNode[],
+  tasks: Task[],
+): SidebarTreeItem[] {
   return nodes.map((n) => ({
     id: n.id,
     label: n.label,
     icon: n.kind === "project" ? FolderKanban : Layers,
     color: n.color,
-    children: mapGraphTreeItems(n.children),
+    system: n.kind === "project",
+    count:
+      n.kind === "project"
+        ? tasks.filter((t) => t.projectId === n.id).length
+        : tasks.filter((t) => t.groupId === n.id).length,
+    children: mapGraphTreeItems(n.children, tasks),
   }));
+}
+
+/** Leave a group/ego slice so the mounted graph can show every project box. No-op when already there. */
+function revealGraphOverview() {
+  const s = useStore.getState();
+  if (s.graphScopeGroupId) s.setGraphScopeGroupId(null);
+  else if (s.graphEgoTaskId) s.setGraphEgoTaskId(null);
+  if (!s.graphShowAll) s.setGraphShowAll(true);
 }
 
 function GraphNavTree({ onNavigate }: { onNavigate: () => void }) {
   const view = useStore((s) => s.activeView);
-  const projectId = useStore((s) => s.activeProjectId);
-  const groupId = useStore((s) => s.graphScopeGroupId);
+  const egoId = useStore((s) => s.graphEgoTaskId);
+  const focusId = useGraphFocus();
+  const groupFocusId = useGraphGroupFocus();
   const projects = useStore((s) => s.projects);
   const groups = useStore((s) => s.groups);
   const folders = useStore((s) => s.layerFolders ?? []);
+  const tasks = useStore((s) => s.tasks);
   const setView = useStore((s) => s.setView);
-  const setActiveProject = useStore((s) => s.setActiveProject);
-  const openGroupGraph = useStore((s) => s.openGroupGraph);
-  const setGraphScopeGroupId = useStore((s) => s.setGraphScopeGroupId);
-  const setGraphEgoTaskId = useStore((s) => s.setGraphEgoTaskId);
   const setSidebarOpen = useStore((s) => s.setSidebarOpen);
+  const clearTaskSelection = useStore((s) => s.clearTaskSelection);
   const { expanded, toggle } = useStoredExpanded(GRAPH_TREE_STORAGE_KEY);
 
   const nodes = useMemo(
@@ -96,29 +112,34 @@ function GraphNavTree({ onNavigate }: { onNavigate: () => void }) {
   return (
     <SidebarTree
       root={{ id: "graph", label: "Graph", icon: GitBranch }}
-      items={mapGraphTreeItems(nodes)}
+      items={mapGraphTreeItems(nodes, tasks)}
       expanded={expanded}
       onToggle={toggle}
-      activeId={sidebarTreeActiveId({
-        viewIsGraph: view === "graph",
-        projectId,
-        groupId,
-      })}
-      rootActive={view === "graph"}
-      onSelectRoot={onNavigate}
+      activeId={view === "graph" ? (groupFocusId ?? focusId) : null}
+      rootActive={view === "graph" && !focusId && !groupFocusId && !egoId}
+      onSelectRoot={() => {
+        setGraphFocus(null);
+        setGraphGroupFocus(null);
+        revealGraphOverview();
+        onNavigate();
+      }}
       onSelect={(id) => {
         const node = byId.get(id);
         if (!node) return;
+        clearTaskSelection();
         if (node.kind === "project") {
-          if (projectId !== node.id) setActiveProject(node.id);
-          else {
-            setGraphScopeGroupId(null);
-            setGraphEgoTaskId(null);
-          }
+          // Focus only. setActiveProject swaps settings and remounts the layout.
+          setGraphGroupFocus(null);
+          setGraphFocus(getGraphFocus() === node.id ? null : node.id);
+          revealGraphOverview();
           setView("graph");
         } else {
-          if (projectId !== node.projectId) setActiveProject(node.projectId);
-          openGroupGraph(node.id);
+          // Same mounted graph as a project focus. openGroupGraph switches
+          // to a group layer and clears the sim, layout, zoom, and z-order.
+          setGraphFocus(null);
+          setGraphGroupFocus(getGraphGroupFocus() === node.id ? null : node.id);
+          revealGraphOverview();
+          setView("graph");
         }
         closeMobile();
       }}
@@ -138,8 +159,6 @@ function footerBtnClass(active: boolean) {
 export function Sidebar() {
   const view = useStore((s) => s.activeView);
   const setView = useStore((s) => s.setView);
-  const theme = useStore((s) => s.settings.theme);
-  const setTheme = useStore((s) => s.setTheme);
   const projectId = useStore((s) => s.activeProjectId);
   const navOrder = useStore((s) => s.settings.navOrder);
   const setSidebarOpen = useStore((s) => s.setSidebarOpen);
@@ -166,6 +185,7 @@ export function Sidebar() {
       items={navItems}
       activeId={view}
       onNavigate={setView}
+      onIntent={preloadView}
       renderItem={(item, ctx) =>
         item.id === "graph" ? <GraphNavTree onNavigate={ctx.onNavigate} /> : undefined
       }
@@ -202,42 +222,15 @@ export function Sidebar() {
       }
       footer={
         <div className="space-y-0.5">
-          <div
-            className="mb-2 grid grid-cols-2 rounded-md border border-border p-0.5"
-            role="group"
-            aria-label="Page color"
-          >
-            {(
-              [
-                ["dark", "Ink"],
-                ["light", "Paper"],
-              ] as const
-            ).map(([id, label]) => {
-              const on = theme === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => setTheme(id)}
-                  className={cn(
-                    "h-7 rounded-[4px] text-xs transition-[background-color,color] duration-300 ease-out",
-                    on
-                      ? "bg-primary font-medium text-primary-foreground"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
+          <ThemeSwitch className="mb-2 w-full" />
           <button
             type="button"
             onClick={() => {
               setView("settings");
               closeMobile();
             }}
+            onPointerEnter={() => preloadView("settings")}
+            onFocus={() => preloadView("settings")}
             className={footerBtnClass(view === "settings")}
           >
             <Settings className="h-4 w-4 shrink-0 opacity-80" />
@@ -250,7 +243,7 @@ export function Sidebar() {
             className={footerBtnClass(false)}
           >
             <Download className="h-4 w-4 shrink-0 opacity-80" />
-            Export project
+            Export system
           </button>
           <ExportProjectDialog
             open={exportOpen}

@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import {
   Check,
   ChevronDown,
-  ChevronRight,
   FolderKanban,
   GitMerge,
   Plus,
@@ -18,7 +17,18 @@ import type { ProjectMode } from "@/lib/agent-mode";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Switch } from "@/components/ui/switch";
 import { ColorDot } from "@/components/ui/color-dot";
+import {
+  projectChoiceClass,
+  projectChoiceFill,
+  projectChoiceStyle,
+} from "@/components/ui/project-choice";
+import { displayColor } from "@/lib/color";
+import { useVivid } from "@/lib/vivid";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import {
+  SectionCount,
+  SectionHeader,
+} from "@/components/ui/section-header";
 import { HslColorControl } from "@/components/ui/hsl-color-control";
 import {
   Dialog,
@@ -36,6 +46,7 @@ import {
   buildLayerList,
   folderLayerState,
 } from "@/lib/layer-folders";
+import { MAX_ACTIVE_SYSTEMS } from "@/lib/ui-limits";
 import type { LayerFolder, Project } from "@/lib/types";
 import { layerFolderColor, projectColor } from "@/lib/types";
 import { toast } from "sonner";
@@ -89,7 +100,7 @@ async function importProjectsBatch(
     .map((p) => p.id);
   if (newIds.length >= 2) {
     createLayerFolder(
-      imported > 1 ? "Imported" : "Imported projects",
+      imported > 1 ? "Imported" : "Imported systems",
       newIds,
     );
   }
@@ -98,7 +109,7 @@ async function importProjectsBatch(
       `Imported ${imported} files${newIds.length >= 2 ? " · grouped" : ""}`,
     );
   } else if (newIds.length > 1) {
-    toast.success(`Imported ${newIds.length} projects · grouped`);
+    toast.success(`Imported ${newIds.length} systems · grouped`);
   }
 }
 
@@ -126,9 +137,9 @@ export function CreateProjectDialog({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>New project</DialogTitle>
+          <DialogTitle>New system</DialogTitle>
           <DialogDescription>
-            Each project keeps its own tasks, notes, tags, and views.
+            Each system keeps its own steps, notes, tags, and views.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -144,12 +155,12 @@ export function CreateProjectDialog({
         >
           <Input
             autoFocus
-            placeholder="Project name"
+            placeholder="System name"
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
           <Segmented
-            label="Project mode"
+            label="System mode"
             value={mode}
             options={PROJECT_MODE_OPTIONS}
             onChange={setMode}
@@ -196,17 +207,17 @@ export function EmptyProjectsState() {
           <FolderKanban className="h-6 w-6" />
         </span>
       }
-      title="No projects"
-      description="Create a project, or import projects — names come from the files."
+      title="No systems"
+      description="Create a system, or import systems — names come from the files."
     >
       <div className="flex flex-wrap items-center justify-center gap-2">
         <Button onClick={() => setCreateOpen(true)}>
           <Plus className="h-4 w-4" />
-          Create project
+          Create system
         </Button>
         <Button variant="outline" onClick={() => void pickImport()} disabled={busy}>
           <Upload className="h-4 w-4" />
-          Import projects
+          Import systems
         </Button>
       </div>
       <CreateProjectDialog open={createOpen} onOpenChange={setCreateOpen} />
@@ -226,7 +237,10 @@ function clampMenuPos(x: number, y: number, w = 160, h = 120) {
 
 export function ProjectSwitcher() {
   const projects = useStore((s) => s.projects);
+  const tasks = useStore((s) => s.tasks);
   const layerFolders = useStore((s) => s.layerFolders ?? []);
+  const theme = useStore((s) => s.settings.theme);
+  useVivid();
   const activeId = useStore((s) => s.activeProjectId);
   const setActive = useStore((s) => s.setActiveProject);
   const setProjectLayerOn = useStore((s) => s.setProjectLayerOn);
@@ -273,6 +287,8 @@ export function ProjectSwitcher() {
   const onLayerCount = projects.filter((p) =>
     projectLayerOn(p, activeId),
   ).length;
+  const atSystemCap = onLayerCount >= MAX_ACTIVE_SYSTEMS;
+  const systemCapHint = "Up to 10 Systems at once";
   const layerList = useMemo(
     () => buildLayerList(projects, layerFolders),
     [projects, layerFolders],
@@ -397,7 +413,7 @@ export function ProjectSwitcher() {
     if (ids.length < 2) return;
     createLayerFolder("Layer group", ids);
     clearSelection();
-    toast.success(`Grouped ${ids.length} projects`);
+    toast.success(`Grouped ${ids.length} systems`);
   };
 
   const onUngroupSelected = (ids: string[]) => {
@@ -408,7 +424,7 @@ export function ProjectSwitcher() {
     ungroupProjects(nested);
     clearSelection();
     toast.success(
-      nested.length === 1 ? "Ungrouped project" : `Ungrouped ${nested.length} projects`,
+      nested.length === 1 ? "Ungrouped system" : `Ungrouped ${nested.length} systems`,
     );
   };
 
@@ -416,17 +432,19 @@ export function ProjectSwitcher() {
     for (const id of ids) deleteProject(id);
     clearSelection();
     toast.success(
-      ids.length === 1 ? "Project deleted" : `${ids.length} projects deleted`,
+      ids.length === 1 ? "System deleted" : `${ids.length} systems deleted`,
     );
   };
 
   const renderProjectRow = (p: Project, nested: boolean) => {
     const selected = selectedIds.has(p.id);
+    const layerOn = projectLayerOn(p, activeId);
+    const cannotTurnOn = !layerOn && atSystemCap;
     return (
       <div
         key={p.id}
         className={cn(
-          "flex items-center gap-1 rounded-lg px-1",
+          "group/row flex items-center gap-1 rounded-lg px-1",
           nested && "pl-5",
           p.id === activeId && !selected && "bg-secondary",
           selected && "bg-primary/15 ring-1 ring-primary/40",
@@ -470,9 +488,14 @@ export function ProjectSwitcher() {
         <button
           type="button"
           tabIndex={altHeld ? -1 : 0}
+          data-active={p.id === activeId ? "true" : undefined}
           className={cn(
-            "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-secondary/80",
+            "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-2 text-left text-sm",
+            projectChoiceClass,
             altHeld && "pointer-events-none",
+          )}
+          style={projectChoiceStyle(
+            displayColor(projectColor(p, layerFolders), theme === "light" ? "light" : "dark"),
           )}
           onClick={(e) => {
             if (e.altKey || altHeld) return;
@@ -487,26 +510,29 @@ export function ProjectSwitcher() {
             setOpen(false);
           }}
         >
-          <span className="w-4 shrink-0">
-            {selected ? (
-              <Check className="h-3.5 w-3.5 text-primary" />
-            ) : (
-              p.id === activeId && (
-                <Check className="h-3.5 w-3.5 text-primary" />
-              )
-            )}
-          </span>
-          <MiddleTruncate className="min-w-0 flex-1">{p.name}</MiddleTruncate>
+          {(selected || p.id === activeId) && (
+            <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
+          )}
+          <MiddleTruncate className="min-w-0">{p.name}</MiddleTruncate>
+          <SectionCount
+            count={tasks.filter((t) => t.projectId === p.id).length}
+          />
         </button>
         <div className={cn("flex shrink-0 items-center gap-0.5", altHeld && "pointer-events-none")}>
           <Switch
-            checked={projectLayerOn(p, activeId)}
+            checked={layerOn}
+            disabled={cannotTurnOn}
             onCheckedChange={(v) => {
+              if (v && onLayerCount >= MAX_ACTIVE_SYSTEMS) return;
               setDeleteConfirmId(null);
               setProjectLayerOn(p.id, v);
             }}
-            aria-label={`Show ${p.name} as a layer`}
-            title="Layer on"
+            aria-label={
+              cannotTurnOn
+                ? systemCapHint
+                : `Show ${p.name} as a layer`
+            }
+            title={cannotTurnOn ? systemCapHint : "Layer on"}
             className="shrink-0 scale-90"
           />
           {deleteConfirmId === p.id ? (
@@ -530,9 +556,9 @@ export function ProjectSwitcher() {
               type="button"
               variant="ghost"
               size="icon-sm"
-              className="shrink-0 text-muted-foreground hover:text-destructive"
+              className="hidden shrink-0 text-muted-foreground hover:text-destructive group-hover/row:inline-flex group-focus-within/row:inline-flex"
               aria-label={`Delete ${p.name}`}
-              title="Delete project"
+              title="Delete system"
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -556,6 +582,12 @@ export function ProjectSwitcher() {
     );
     const collapsed = !!folder.collapsed;
     const folderSelected = selectedFolderId === folder.id;
+    const folderOffCount = members.filter(
+      (m) => !projectLayerOn(m, activeId),
+    ).length;
+    const cannotTurnFolderOn =
+      layerState === "none" &&
+      onLayerCount + folderOffCount > MAX_ACTIVE_SYSTEMS;
 
     return (
       <div key={folder.id} className="rounded-lg">
@@ -596,99 +628,103 @@ export function ProjectSwitcher() {
           }}
           title="Right-click to select group for merge · Alt-click to select members"
         >
-          <div
-            className={cn("shrink-0", altHeld && "pointer-events-none")}
-            onPointerDown={(e) => {
-              if (altHeld) return;
-              e.stopPropagation();
-            }}
-            onClick={(e) => {
-              if (altHeld) return;
-              e.stopPropagation();
-            }}
-          >
-            <HslColorControl
-              value={layerFolderColor(folder)}
-              onChange={(hex) => updateLayerFolder(folder.id, { color: hex })}
-              title={`Color for ${folder.name}`}
-              className="h-6 w-7"
-            />
-          </div>
-          <button
-            type="button"
-            className={cn(
-              "flex h-7 w-5 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground",
-              altHeld && "pointer-events-none",
-            )}
-            onClick={() => setLayerFolderCollapsed(folder.id, !collapsed)}
-            aria-label={collapsed ? "Expand group" : "Collapse group"}
-          >
-            {collapsed ? (
-              <ChevronRight className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronDown className="h-3.5 w-3.5" />
-            )}
-          </button>
-          <button
-            type="button"
-            className={cn(
-              "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-2 text-left text-sm font-medium text-muted-foreground hover:bg-secondary/80 hover:text-foreground",
-              altHeld && "pointer-events-none",
-            )}
-            onDoubleClick={(e) => {
+          <SectionHeader
+            name={folder.name}
+            count={members.length}
+            collapsed={collapsed}
+            canCollapse
+            onToggle={() => setLayerFolderCollapsed(folder.id, !collapsed)}
+            nameFolds={false}
+            foldLabel="group"
+            onNameDoubleClick={(e) => {
               if (altHeld) return;
               e.preventDefault();
               setRenameFolderId(folder.id);
               setRenameFolderVal(folder.name);
               setOpen(false);
             }}
-            title="Double-click to rename · right-click to select for merge"
-          >
-            <MiddleTruncate className="min-w-0 flex-1">{folder.name}</MiddleTruncate>
-            <span className="shrink-0 text-[10px] font-normal opacity-70">
-              {members.length}
-            </span>
-          </button>
-          <div
+            leading={
+              <div
+                className={cn("shrink-0", altHeld && "pointer-events-none")}
+                onPointerDown={(e) => {
+                  if (altHeld) return;
+                  e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  if (altHeld) return;
+                  e.stopPropagation();
+                }}
+              >
+                <HslColorControl
+                  value={layerFolderColor(folder)}
+                  onChange={(hex) =>
+                    updateLayerFolder(folder.id, { color: hex })
+                  }
+                  title={`Color for ${folder.name}`}
+                  className="h-6 w-7"
+                />
+              </div>
+            }
             className={cn(
-              "flex shrink-0 items-center gap-0.5",
+              "min-w-0 flex-1 px-0 py-0.5 text-sm font-medium",
               altHeld && "pointer-events-none",
             )}
+            nameClassName="text-sm font-medium normal-case tracking-normal"
           >
-            <Switch
-              checked={layerState !== "none"}
-              onCheckedChange={(v) => {
-                setDeleteConfirmId(null);
-                setLayerFolderOn(folder.id, v);
-              }}
-              aria-label={`Toggle layers in ${folder.name}`}
-              title={
-                layerState === "some"
-                  ? "Some layers on — click to turn all off"
-                  : "Toggle all layers in group"
-              }
+            <div
               className={cn(
-                "shrink-0 scale-90",
-                layerState === "some" && "opacity-70",
+                "flex shrink-0 items-center gap-0.5",
+                altHeld && "pointer-events-none",
               )}
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="shrink-0 text-muted-foreground hover:text-destructive"
-              aria-label={`Ungroup ${folder.name}`}
-              title="Ungroup (projects stay)"
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                deleteLayerFolder(folder.id);
-                if (selectedFolderId === folder.id) clearSelection();
-              }}
             >
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
-          </div>
+              <Switch
+                checked={layerState !== "none"}
+                disabled={cannotTurnFolderOn}
+                onCheckedChange={(v) => {
+                  if (v) {
+                    const extra = members.filter(
+                      (m) => !projectLayerOn(m, activeId),
+                    ).length;
+                    if (onLayerCount + extra > MAX_ACTIVE_SYSTEMS) return;
+                  }
+                  setDeleteConfirmId(null);
+                  setLayerFolderOn(folder.id, v);
+                }}
+                aria-label={
+                  cannotTurnFolderOn
+                    ? systemCapHint
+                    : `Toggle layers in ${folder.name}`
+                }
+                title={
+                  cannotTurnFolderOn
+                    ? systemCapHint
+                    : layerState === "some"
+                      ? "Some layers on — click to turn all off"
+                      : "Toggle all layers in group"
+                }
+                className={cn(
+                  "shrink-0 scale-90",
+                  layerState === "some" && "opacity-70",
+                )}
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="shrink-0 text-muted-foreground hover:text-destructive"
+                aria-label={`Ungroup ${folder.name}`}
+                title="Ungroup (systems stay)"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  deleteLayerFolder(folder.id);
+                  if (selectedFolderId === folder.id) clearSelection();
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </SectionHeader>
         </div>
         {!collapsed && members.map((p) => renderProjectRow(p, true))}
       </div>
@@ -753,9 +789,17 @@ export function ProjectSwitcher() {
         type="button"
         onClick={() => setOpen((v) => !v)}
         className={cn(
-          "flex w-full items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-2 text-left transition-colors hover:bg-secondary/60",
+          "flex w-full items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-2 text-left",
+          "transition-[background-color,border-color] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] hover:bg-secondary/60",
           open && "ring-2 ring-ring/40",
         )}
+        style={
+          active
+            ? projectChoiceFill(
+                displayColor(projectColor(active, layerFolders), theme === "light" ? "light" : "dark"),
+              )
+            : undefined
+        }
       >
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground">
           {active ? (
@@ -768,11 +812,18 @@ export function ProjectSwitcher() {
           )}
         </span>
         <span className="min-w-0 flex-1">
-          <MiddleTruncate className="text-sm font-medium leading-tight">
-            {active?.name ?? "No project"}
-          </MiddleTruncate>
+          <span className="flex min-w-0 items-center gap-1.5">
+            <MiddleTruncate className="min-w-0 text-sm font-medium leading-tight">
+              {active?.name ?? "No system"}
+            </MiddleTruncate>
+            {active ? (
+              <SectionCount
+                count={tasks.filter((t) => t.projectId === active.id).length}
+              />
+            ) : null}
+          </span>
           <span className="block truncate text-[11px] text-muted-foreground">
-            {projects.length} project{projects.length === 1 ? "" : "s"}
+            {projects.length} system{projects.length === 1 ? "" : "s"}
             {onLayerCount > 1 ? ` · ${onLayerCount} on` : ""}
           </span>
         </span>
@@ -785,11 +836,11 @@ export function ProjectSwitcher() {
       </button>
 
       {open && (
-        <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-50 overflow-hidden rounded-xl border border-border bg-popover shadow-xl">
+        <div data-owns-escape className="absolute left-0 right-0 top-[calc(100%+6px)] z-50 overflow-hidden rounded-xl border border-border bg-popover shadow-xl">
           <div className="max-h-72 overflow-y-auto p-1">
             {projects.length === 0 && (
               <p className="px-3 py-2 text-xs text-muted-foreground">
-                No projects yet
+                No systems yet
               </p>
             )}
             {layerList.map((item) =>
@@ -807,6 +858,11 @@ export function ProjectSwitcher() {
                       : `${selectedIds.size} selected · hold Alt to add more`}
                 </p>
               )}
+            {atSystemCap && (
+              <p className="mt-1 px-2 pb-1 text-[11px] text-muted-foreground">
+                {systemCapHint}
+              </p>
+            )}
           </div>
           <div className="border-t border-border p-1">
             <button
@@ -818,7 +874,7 @@ export function ProjectSwitcher() {
               }}
             >
               <Plus className="h-3.5 w-3.5" />
-              New project
+              New system
             </button>
             <button
               type="button"
@@ -852,7 +908,7 @@ export function ProjectSwitcher() {
               }}
             >
               <Upload className="h-3.5 w-3.5" />
-              Import projects
+              Import systems
             </button>
           </div>
         </div>
@@ -868,7 +924,7 @@ export function ProjectSwitcher() {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Rename project</DialogTitle>
+            <DialogTitle>Rename system</DialogTitle>
           </DialogHeader>
           <form
             className="flex flex-col gap-3"
@@ -952,20 +1008,20 @@ export function ProjectSwitcher() {
               {mergeProjectIds ? "Merge selected layers" : "Merge on layers"}
             </DialogTitle>
             <DialogDescription>
-              Combine the {mergeCount} layers into one project. Each source is
-              wrapped under a root group named after that project. Cross-project
+              Combine the {mergeCount} layers into one system. Each source is
+              wrapped under a root process named after that system. Cross-system
               edges are not created.
             </DialogDescription>
           </DialogHeader>
           <label className="flex items-center justify-between gap-3 text-sm">
-            <span>Keep focused project as target</span>
+            <span>Keep focused system as target</span>
             <Switch
               checked={mergeKeepFocused}
               onCheckedChange={setMergeKeepFocused}
             />
           </label>
           <label className="flex items-center justify-between gap-3 text-sm">
-            <span>Delete source projects after merge</span>
+            <span>Delete source systems after merge</span>
             <Switch
               checked={mergeDeleteSources}
               onCheckedChange={setMergeDeleteSources}

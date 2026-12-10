@@ -10,7 +10,7 @@ import {
 } from "@/lib/checklists";
 import { isBlockedByDeps, canCompleteTask } from "@/lib/deps";
 import { buildDependentWeights, computePriority } from "@/lib/priority";
-import { groupColor } from "@/lib/types";
+import { groupColor, projectColor } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ColorDot } from "@/components/ui/color-dot";
@@ -21,7 +21,7 @@ import { CreateChecklistDialog } from "@/components/views/create-checklist-dialo
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import type { Task } from "@/lib/types";
 
-function ChecklistCard({
+export function ChecklistCard({
   list,
   allTasks,
   projectGroups,
@@ -85,7 +85,7 @@ function ChecklistCard({
               <p className="text-[11px] text-muted-foreground">
                 {multi
                   ? "Walk back from the goal · one list · goal last"
-                  : "No open ins — just this task"}
+                  : "No open ins — just this step"}
               </p>
             </>
           )}
@@ -198,6 +198,7 @@ function ChecklistCard({
 export function ChecklistsView() {
   const projectId = useStore((s) => s.activeProjectId);
   const layerProjects = useOnLayerProjects();
+  const layerFolders = useStore((s) => s.layerFolders ?? []);
   const tasks = useLayerTasks();
   const groups = useStore((s) => s.groups);
   const customChecklists = useStore((s) => s.customChecklists);
@@ -322,11 +323,12 @@ export function ChecklistsView() {
         }));
         return {
           label: showLabels ? p.name : "",
+          color: projectColor(p, layerFolders),
           options: [...custom, ...auto],
         };
       })
       .filter((s) => s.options.length > 0);
-  }, [layerProjects, layerCustom, tasks, weights]);
+  }, [layerProjects, layerCustom, tasks, weights, layerFolders]);
 
   useEffect(() => {
     if (!pickedListId) return;
@@ -369,8 +371,8 @@ export function ChecklistsView() {
   if (!projectId) {
     return (
       <EmptyState
-        title="No project selected"
-        description="Select a project from the sidebar."
+        title="No system selected"
+        description="Select a system from the sidebar."
       />
     );
   }
@@ -379,7 +381,7 @@ export function ChecklistsView() {
     return (
       <EmptyState
         icon={<ListChecks className="h-8 w-8 text-muted-foreground/40" />}
-        title="No tasks yet"
+        title="No steps yet"
         description="Pick a checklist or press Esc to create one."
       />
     );

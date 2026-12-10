@@ -83,7 +83,7 @@ function buildDueDateSlots(
   return keys;
 }
 
-function CalendarGenerateDialog({
+export function CalendarGenerateDialog({
   open,
   onOpenChange,
   tasks,
@@ -169,7 +169,7 @@ function CalendarGenerateDialog({
         <DialogHeader>
           <DialogTitle>Generate due dates</DialogTitle>
           <DialogDescription>
-            Space tasks with a day-gap pattern. Empty pattern uses {DEFAULT_GAP_DAYS}{" "}
+            Space steps with a day-gap pattern. Empty pattern uses {DEFAULT_GAP_DAYS}{" "}
             days (a week and a half).
           </DialogDescription>
         </DialogHeader>
@@ -201,7 +201,7 @@ function CalendarGenerateDialog({
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="tasks-a-day">Tasks a day</Label>
+          <Label htmlFor="tasks-a-day">Steps a day</Label>
           <Input
             id="tasks-a-day"
             size="sm"
@@ -210,7 +210,7 @@ function CalendarGenerateDialog({
             onChange={(e) => setAmount(e.target.value.replace(/[^\d]/g, ""))}
           />
           <p className="text-[10px] text-muted-foreground">
-            {perDay} task{perDay === 1 ? "" : "s"} share each date, highest
+            {perDay} step{perDay === 1 ? "" : "s"} share each date, highest
             priority first.
           </p>
         </div>
@@ -250,11 +250,11 @@ function CalendarGenerateDialog({
         <p className="text-[11px] text-muted-foreground">
           {targets.length === 0
             ? scope === "selected"
-              ? "Select tasks in the list first."
+              ? "Select steps in the list first."
               : scope === "all"
-                ? "No active tasks to schedule."
-                : "No undated active tasks to schedule."
-            : `${targets.length} task${targets.length === 1 ? "" : "s"} · ${dates.length} date${dates.length === 1 ? "" : "s"} · gaps ${gaps.join(" / ")}`}
+                ? "No active steps to schedule."
+                : "No undated active steps to schedule."
+            : `${targets.length} step${targets.length === 1 ? "" : "s"} · ${dates.length} date${dates.length === 1 ? "" : "s"} · gaps ${gaps.join(" / ")}`}
           {dates.length > 0 && (
             <>
               <br />
@@ -277,7 +277,7 @@ function CalendarGenerateDialog({
   );
 }
 
-function CalendarDayDialog({
+export function CalendarDayDialog({
   dateKey,
   open,
   onOpenChange,
@@ -380,7 +380,7 @@ function CalendarDayDialog({
           <p className="text-sm text-muted-foreground">
             {tasks.length === 0
               ? "Nothing due this day yet."
-              : `${tasks.length} task${tasks.length === 1 ? "" : "s"} due`}
+              : `${tasks.length} step${tasks.length === 1 ? "" : "s"} due`}
           </p>
         </div>
         <button
@@ -449,12 +449,12 @@ function CalendarDayDialog({
 
       {groups.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          Create a task group first, then add tasks to this day.
+          Create a process first, then add steps to this day.
         </p>
       ) : (
         <div className="space-y-2 border-t border-border pt-3">
           <div className="space-y-1.5">
-            <Label>Task group</Label>
+            <Label>Process</Label>
             <GroupSelect
               projectId={projectId}
               value={groupId}
@@ -466,7 +466,7 @@ function CalendarDayDialog({
             size="sm"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Task name — Enter to add"
+            placeholder="Step name — Enter to add"
             autoCapitalize="sentences"
             autoCorrect="on"
             autoComplete="off"
@@ -581,8 +581,8 @@ export function CalendarView({ search = "" }: { search?: string }) {
   if (!projectId) {
     return (
       <EmptyState
-        title="No project selected"
-        description="Select a project from the sidebar."
+        title="No system selected"
+        description="Select a system from the sidebar."
       />
     );
   }
@@ -595,7 +595,7 @@ export function CalendarView({ search = "" }: { search?: string }) {
             {format(cursor, "MMMM yyyy")}
           </h2>
           <p className="hidden text-[11px] text-muted-foreground lg:block">
-            Click a day to view · drag tasks from the list onto a day
+            Click a day to view · drag steps from the list onto a day
           </p>
           <div className="ml-auto flex items-center gap-1">
             <Button
@@ -647,7 +647,7 @@ export function CalendarView({ search = "" }: { search?: string }) {
                 onClick={() => setPanelOpen(true)}
               >
                 <PanelRightOpen className="h-4 w-4" />
-                Tasks
+                Steps
               </Button>
             )}
           </div>

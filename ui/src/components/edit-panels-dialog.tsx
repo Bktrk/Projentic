@@ -23,7 +23,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import {
+  projectChoiceClass,
+  projectChoiceStyle,
+  useProjectPaint,
+} from "@/components/ui/project-choice";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import { SectionCount } from "@/components/ui/section-header";
 import { flattenGroupTree } from "@/lib/group-tree";
 import {
   useProjectGroups,
@@ -49,6 +55,40 @@ export interface EditPanelsDialogProps {
   onGroupCreated?: (groupId: string) => void;
 }
 
+function EditProjectButton({
+  name,
+  color,
+  selected,
+  count,
+  onSelect,
+}: {
+  name: string;
+  color: string;
+  selected: boolean;
+  count: number;
+  onSelect: () => void;
+}) {
+  const painted = useProjectPaint(color);
+  return (
+    <button
+      type="button"
+      data-active={selected ? "true" : undefined}
+      onClick={onSelect}
+      className={cn(
+        "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-sm",
+        projectChoiceClass,
+        selected ? "font-medium text-foreground" : "text-muted-foreground",
+      )}
+      style={projectChoiceStyle(painted)}
+    >
+      <MiddleTruncate className="min-w-0">{name}</MiddleTruncate>
+      <SectionCount count={count} />
+      <span className="flex-1" />
+      {selected && <Check className="h-3.5 w-3.5 shrink-0" style={{ color: painted }} />}
+    </button>
+  );
+}
+
 function ProjectPickRail({
   projects,
   projectId,
@@ -66,6 +106,7 @@ function ProjectPickRail({
 }) {
   const updateProject = useStore((s) => s.updateProject);
   const layerFolders = useStore((s) => s.layerFolders ?? []);
+  const tasks = useStore((s) => s.tasks);
   const editing = projects.find((p) => p.id === projectId);
 
   if (collapsed) {
@@ -81,8 +122,8 @@ function ProjectPickRail({
           variant="secondary"
           size="icon-sm"
           className="h-8 w-8 border border-border bg-card shadow-md"
-          title="Show projects"
-          aria-label="Show projects"
+          title="Show systems"
+          aria-label="Show systems"
           onClick={onToggleCollapsed}
         >
           <ChevronRight className="h-4 w-4" />
@@ -109,7 +150,7 @@ function ProjectPickRail({
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
             <FolderKanban className="h-3 w-3 shrink-0" />
-            Project
+            System
           </p>
           <p className="mt-0.5 text-[10px] leading-snug text-muted-foreground">
             Outline you’re editing
@@ -119,8 +160,8 @@ function ProjectPickRail({
           type="button"
           variant="ghost"
           size="icon-xs"
-          title="Collapse projects"
-          aria-label="Collapse projects"
+          title="Collapse systems"
+          aria-label="Collapse systems"
           onClick={onToggleCollapsed}
         >
           <ChevronLeft className="h-3.5 w-3.5" />
@@ -129,14 +170,9 @@ function ProjectPickRail({
       <div className="min-h-0 flex-1 overflow-y-auto p-1">
         {projects.map((p) => {
           const selected = p.id === projectId;
+          const color = projectColor(p, layerFolders);
           return (
-            <div
-              key={p.id}
-              className={cn(
-                "flex items-center gap-1 rounded-lg px-1",
-                selected && "bg-secondary",
-              )}
-            >
+            <div key={p.id} className="flex items-center gap-1 rounded-lg px-1">
               <div
                 className="shrink-0"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -145,35 +181,27 @@ function ProjectPickRail({
                 {p.layerFolderId ? (
                   <span className="flex h-6 w-7 items-center justify-center">
                     <ColorDot
-                      color={projectColor(p, layerFolders)}
+                      color={color}
                       className="h-3.5 w-3.5"
                       title="Follows group color"
                     />
                   </span>
                 ) : (
                   <HslColorControl
-                    value={projectColor(p, layerFolders)}
+                    value={color}
                     onChange={(hex) => updateProject(p.id, { color: hex })}
                     title={`Color for ${p.name}`}
                     className="h-6 w-7"
                   />
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => onSelect(p.id)}
-                className={cn(
-                  "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-sm transition-colors",
-                  selected
-                    ? "font-medium text-foreground"
-                    : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
-                )}
-              >
-                <MiddleTruncate className="min-w-0 flex-1">{p.name}</MiddleTruncate>
-                {selected && (
-                  <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
-                )}
-              </button>
+              <EditProjectButton
+                name={p.name}
+                color={color}
+                selected={selected}
+                count={tasks.filter((t) => t.projectId === p.id).length}
+                onSelect={() => onSelect(p.id)}
+              />
             </div>
           );
         })}
@@ -255,18 +283,18 @@ export function EditPanelsDialog({
                     Editing{" "}
                     <span className="text-foreground">{editing.name}</span>
                     {" — "}
-                    task groups, tasks, and tags.
+                    processes, steps, and tags.
                   </>
                 ) : (
-                  "Task groups, tasks, and tags side by side."
+                  "Processes, steps, and tags side by side."
                 )}
               </DialogDescription>
             </DialogHeader>
 
             {outlineNudgeGroups && groups.length === 0 && (
               <div className="shrink-0 rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-xs text-foreground">
-                You need a task group before adding tasks. Create one in the{" "}
-                <strong>Task groups</strong> column, then add tasks.
+                You need a process before adding steps. Create one in the{" "}
+                <strong>Processes</strong> column, then add steps.
               </div>
             )}
 
@@ -296,8 +324,8 @@ export function EditPanelsDialog({
               >
                 <ColumnHeader
                   icon={Layers}
-                  title="Task groups"
-                  hint="Required before tasks."
+                  title="Processes"
+                  hint="Required before steps."
                 />
                 {showGroupHop && (
                   <div className="mb-2 shrink-0">
@@ -305,13 +333,14 @@ export function EditPanelsDialog({
                       value={groupFocus}
                       onChange={setGroupFocus}
                       placeholder="Focus"
-                      prevLabel="Previous group"
-                      nextLabel="Next group"
+                      prevLabel="Previous process"
+                      nextLabel="Next process"
                       options={[
                         { id: HOP_NONE, label: "None" },
                         ...groupTree.map((g) => ({
                           id: g.id,
                           label: `${"· ".repeat(g.depth)}${g.name}`,
+                          count: tasks.filter((t) => t.groupId === g.id).length,
                         })),
                       ]}
                     />
@@ -335,20 +364,21 @@ export function EditPanelsDialog({
               </section>
 
               <section className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-background/40 p-2 sm:p-2.5">
-                <ColumnHeader icon={ListTodo} title="Tasks" />
+                <ColumnHeader icon={ListTodo} title="Steps" />
                 {showTaskHop && (
                   <div className="mb-2 shrink-0">
                     <HopSelect
                       value={taskFocus}
                       onChange={setTaskFocus}
-                      placeholder="Focus group"
-                      prevLabel="Previous group"
-                      nextLabel="Next group"
+                      placeholder="Focus process"
+                      prevLabel="Previous process"
+                      nextLabel="Next process"
                       options={[
-                        { id: HOP_NONE, label: "All groups" },
+                        { id: HOP_NONE, label: "All processes" },
                         ...groupTree.map((g) => ({
                           id: g.id,
                           label: `${"· ".repeat(g.depth)}${g.name}`,
+                          count: tasks.filter((t) => t.groupId === g.id).length,
                         })),
                       ]}
                     />
@@ -360,7 +390,7 @@ export function EditPanelsDialog({
                 >
                   {groups.length === 0 ? (
                     <p className="px-1 py-3 text-xs text-muted-foreground">
-                      Task creation is locked. Add a task group first →
+                      Step creation is locked. Add a process first →
                     </p>
                   ) : (
                     <TasksEditor
@@ -442,6 +472,16 @@ export function useEditOutlineHotkey() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!isEscape(e)) return;
 
+      // Anything open that closes on Esc (lightbox, quick build, dropdowns marked
+      // data-owns-escape, Radix menus/popovers) wins over Edit outline.
+      if (
+        document.querySelector(
+          "[data-notes-lightbox],[data-quick-build],[data-owns-escape],[data-radix-popper-content-wrapper]",
+        )
+      ) {
+        return;
+      }
+
       if (blockUntilKeyup.current) {
         e.preventDefault();
         e.stopPropagation();
@@ -456,8 +496,14 @@ export function useEditOutlineHotkey() {
         return;
       }
 
-      // Checklists owns Esc → Create checklist
+      // Checklists owns Esc → Create checklist. Planning does too while that list is open.
       if (!canOpenRef.current || viewRef.current === "checklists") return;
+      if (
+        viewRef.current === "planning" &&
+        document.documentElement.dataset.planningChecklists === "on"
+      ) {
+        return;
+      }
 
       const t = e.target as HTMLElement | null;
       if (

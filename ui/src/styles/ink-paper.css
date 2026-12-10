@@ -39,40 +39,40 @@
 
 html {
   transition:
-    --app-bg 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --app-fg 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --app-card 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --app-elevated 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --app-subtle 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --app-border 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --app-border-strong 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --app-muted 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --app-faint 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --app-accent 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --app-accent-fg 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --app-danger 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --app-success 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --app-warning 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-bg 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-panel 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-card 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-elevated 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-input 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-rule 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-text 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-muted 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-faint 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-accent 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-accent-ink 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-accent-text 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-signal 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-frame 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-danger 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-pending 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-review 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-progress 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-done 280ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    --studio-cancelled 280ms cubic-bezier(0.22, 0.61, 0.36, 1);
+    --app-bg 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --app-fg 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --app-card 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --app-elevated 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --app-subtle 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --app-border 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --app-border-strong 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --app-muted 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --app-faint 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --app-accent 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --app-accent-fg 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --app-danger 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --app-success 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --app-warning 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-bg 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-panel 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-card 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-elevated 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-input 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-rule 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-text 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-muted 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-faint 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-accent 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-accent-ink 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-accent-text 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-signal 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-frame 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-danger 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-pending 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-review 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-progress 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-done 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    --studio-cancelled 200ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 html[data-studio],
@@ -149,6 +149,48 @@ html[data-studio="ink"][data-theme],
   color-scheme: dark;
 }
 
+/* Vivid dark — near-black, neutral, saturated signals. Ink only. */
+html[data-studio="ink"][data-vivid="on"][data-theme],
+html[data-studio="ink"][data-vivid="on"] {
+  --studio-bg: #0B0B0C;
+  --studio-panel: #111113;
+  --studio-card: #161618;
+  --studio-elevated: #111113;
+  --studio-input: #0B0B0C;
+  --studio-rule: #232326;
+  --studio-text: #EDEDEF;
+  --studio-muted: #8A8A90;
+  --studio-faint: #6E6E74;
+  --studio-accent: #6E8BFF;
+  --studio-accent-ink: #0B0B0C;
+  --studio-accent-text: #6E8BFF;
+  --studio-signal: #F2C230;
+  --studio-frame: #232326;
+  --studio-danger: #F0463C;
+  --studio-pending: #F2C230;
+  --studio-review: #8FA3FF;
+  --studio-progress: #3DCC8A;
+  --studio-done: #A8A8B0;
+  --studio-cancelled: #6E6E74;
+
+  --app-bg: #0B0B0C;
+  --app-elevated: #111113;
+  --app-card: #161618;
+  --app-subtle: #1A1A1D;
+  --app-fg: #EDEDEF;
+  --app-muted: #8A8A90;
+  --app-faint: #6E6E74;
+  --app-border: #232326;
+  --app-border-strong: #2E2E32;
+  --app-accent: #6E8BFF;
+  --app-accent-fg: #0B0B0C;
+  --app-success: #3DCC8A;
+  --app-warning: #F2C230;
+  --app-danger: #F0463C;
+  --app-canceled: #1A1A1D;
+  color-scheme: dark;
+}
+
 html[data-studio="paper"][data-theme],
 [data-studio="paper"] {
   --studio-bg: #E9E7E2;
@@ -194,6 +236,9 @@ html[data-studio] body,
 html[data-studio] #root {
   background-color: var(--app-bg);
   color: var(--app-fg);
+  transition:
+    background-color 200ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    color 200ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 /* The whole app reads as one sheet. Layout stays; only the surface changes. */

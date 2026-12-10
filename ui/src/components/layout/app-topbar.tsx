@@ -13,7 +13,7 @@ export function AppTopbar({
   overlay = false,
   actionsOffsetPx = 0,
 }: {
-  title?: string | null;
+  title?: ReactNode;
   contextName?: string | null;
   children?: ReactNode;
   /** Float over the view with no bar chrome and no reserved height. */
@@ -46,12 +46,16 @@ export function AppTopbar({
         {title ? (
           <h1
             className={cn(
-              "flex min-w-0 items-baseline text-[length:var(--text-view)] font-semibold tracking-tight",
+              "flex w-full min-w-0 items-baseline text-[length:var(--text-view)] font-semibold tracking-tight",
               overlay && "pointer-events-auto",
             )}
           >
             {overlay ? (
-              <MiddleTruncate>{title}</MiddleTruncate>
+              typeof title === "string" ? (
+                <MiddleTruncate>{title}</MiddleTruncate>
+              ) : (
+                <span className="flex min-w-0 items-center gap-2 overflow-hidden">{title}</span>
+              )
             ) : (
               <>
                 <span className="shrink-0">{title}</span>

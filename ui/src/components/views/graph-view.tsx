@@ -5,6 +5,9 @@ import { registerDropResolver } from "@/lib/bot-drag-store";
 import { useLayerTasks, useLayerGroups, useOnLayerProjects } from "@/lib/selectors";
 import type { Task, TaskGroup } from "@/lib/types";
 import { groupColor, projectColor } from "@/lib/types";
+import { displayColor } from "@/lib/color";
+import { getVivid } from "@/lib/vivid";
+import { groupShadeById } from "@/lib/sidebar-tree";
 import {
   graphFadedIds,
   layoutPredIds,
@@ -22,6 +25,7 @@ import {
   FORCE_DRAG_TICKS,
   FORCE_SLEEP_ENERGY,
   FORCE_SLEEP_FRAMES,
+  buildPriorityPull,
   createForceScratch,
   normalizeForceParams,
   normalizeJostleParams,
@@ -46,6 +50,8 @@ import {
   GROUP_BLOB_PAD,
   normalizeGroupPull,
 } from "@/lib/graph-group-physics";
+import { GraphQuickBuild } from "@/components/graph/graph-quick-build";
+import { FloatPresence } from "@/components/views/graph-floating-panel";
 import { GraphForcePanel } from "@/components/views/graph-force-panel";
 import { GraphJostlePanel } from "@/components/views/graph-jostle-panel";
 import { GraphEdgePanel } from "@/components/views/graph-edge-panel";
@@ -54,23 +60,49 @@ import {
   buildLegendRows,
 } from "@/components/views/graph-group-legend";
 import { GraphFpsOverlay, noteGraphSimTick } from "@/components/views/graph-fps-overlay";
-import { groupChildren, groupPath } from "@/lib/group-tree";
+import {
+  flattenGroupTree,
+  groupChildren,
+  groupPath,
+  groupSubtreeIds,
+} from "@/lib/group-tree";
 import { wheelHeldAfter, wheelMode } from "@/lib/graph-wheel";
 import { pointerStartsMarquee } from "@/lib/graph-pointer";
 import {
+  SCENE_HIDE_BEZIER_X1,
+  SCENE_HIDE_BEZIER_X2,
+  SCENE_HIDE_BEZIER_Y1,
+  SCENE_HIDE_BEZIER_Y2,
+  SCENE_HIDE_MS,
   easeToward,
   graphEaseDt,
   panZoomAboutPoint,
 } from "@/lib/graph-ease";
 import {
+  boxesInOrder,
+  columnPackTargets,
+  commitProjectPack,
+  createPackState,
   createSeparationScratch,
   easeFrame,
+  resetPackState,
   seedDriftByProject,
   separateProjects,
+  stepProjectPack,
   syncBodies,
   updateFrameTargets,
   type EasedFrame,
+  type PackState,
 } from "@/lib/graph-frames";
+import {
+  FOCUS_FIT_PAD,
+  drawnNodePos,
+  processHopBounds,
+  idsDrawnCenter,
+  depthCardOffset,
+  type FocusFitMeta,
+  type FocusFitPt,
+} from "@/lib/graph-focus-fit";
 import {
   NODE_H,
   NODE_W,
@@ -85,12 +117,23 @@ import {
   type CanvasGraphRenderer,
 } from "@/lib/graph-render/canvas-renderer";
 import { LABEL_MAX_WIDTH } from "@/lib/graph-render/draw-nodes";
+import {
+  GRAPH_GRID_BASE,
+  GRAPH_GRID_MIN,
+} from "@/lib/graph-render/draw-dot-grid";
 import { measureWithFont, middleEllipsis } from "@/lib/middle-ellipsis";
+import {
+  buildDependentWeights,
+  computePriority,
+  maxPriority,
+} from "@/lib/priority";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import { HopPager } from "@/components/ui/hop-pager";
 import {
   clearColorCache,
   resolveColor,
   resolveTheme,
+  subscribeSettledThemeColors,
 } from "@/lib/graph-render/colors";
 import type {
   GraphScene,
@@ -102,14 +145,21 @@ import {
   outsideLinkCounts,
   sceneEdgeVisible,
 } from "@/lib/graph-render/scene-links";
+import {
+  getGraphFocus,
+  getGraphGroupFocus,
+  graphFocusTarget,
+  setGraphFocus,
+  setGraphGroupFocus,
+  useGraphFocus,
+  useGraphGroupFocus,
+} from "@/components/views/graph-focus";
 import { cn } from "@/lib/utils";
 import {
   ArrowLeft,
-  ChevronLeft,
-  ChevronRight,
-  Layers,
   Dices,
-  Network,
+  Eye,
+  EyeOff,
   RefreshCw,
   SlidersHorizontal,
   Minus,
@@ -117,23 +167,71 @@ import {
   ZoomOut,
   Search,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button, IconButton } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { ListTodo } from "lucide-react";
 
 const CX = 400;
 const CY = 300;
 const SCALE_MIN = 0.25;
 const SCALE_MAX = 2.4;
+
+/** Imperative pan/zoom write for the CSS dot grid. Not React state — same path as the camera. */
+function writeGraphDotGrid(
+  el: HTMLElement | null,
+  panX: number,
+  panY: number,
+  scale: number,
+) {
+  if (!el) return;
+  const k = scale || 1;
+  let spacing = GRAPH_GRID_BASE * k;
+  while (spacing < GRAPH_GRID_MIN) spacing *= 2;
+  const span = GRAPH_GRID_MIN;
+  const alpha = spacing >= span * 2 ? 1 : Math.max(0, (spacing - span) / span);
+  el.style.setProperty("--graph-grid-x", `${panX}px`);
+  el.style.setProperty("--graph-grid-y", `${panY}px`);
+  el.style.setProperty("--graph-grid-size", `${spacing}px`);
+  el.style.setProperty("--graph-grid-alpha", String(alpha));
+}
+
+/** Sidebar project focus: fade the other boxes and ease the camera. Off the React frame path. */
+const FOCUS_FADE_MS = 300;
+const HOVER_FADE_MS = 180;
+const HOVER_DELAY_MS = 150;
+const HOVER_NAME_CHARS = 40;
+const HOVER_DESC_CHARS = 120;
+
+/** One line, clipped with an ellipsis. Never returns the uncut string when it is longer. */
+function clipHoverText(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  const chars = Array.from(flat);
+  if (chars.length <= max) return flat;
+  return `${chars.slice(0, Math.max(0, max - 1)).join("").trimEnd()}…`;
+}
+const FOCUS_FADE_CSS = `opacity ${FOCUS_FADE_MS}ms cubic-bezier(0.33, 1, 0.68, 1)`;
+const HIDE_SYSTEMS_CSS = `opacity ${SCENE_HIDE_MS}ms cubic-bezier(${SCENE_HIDE_BEZIER_X1}, ${SCENE_HIDE_BEZIER_Y1}, ${SCENE_HIDE_BEZIER_X2}, ${SCENE_HIDE_BEZIER_Y2})`;
+
+function easeOutCubic(t: number) {
+  const u = 1 - t;
+  return 1 - u * u * u;
+}
+
+function fitCameraToBounds(
+  b: { minX: number; minY: number; maxX: number; maxY: number },
+  w: number,
+  h: number,
+) {
+  const bw = Math.max(1, b.maxX - b.minX);
+  const bh = Math.max(1, b.maxY - b.minY);
+  const midX = (b.minX + b.maxX) / 2;
+  const midY = (b.minY + b.maxY) / 2;
+  const k = Math.min(
+    SCALE_MAX,
+    Math.max(SCALE_MIN, Math.min((w * 0.92) / bw, (h * 0.92) / bh)),
+  );
+  return { x: w / 2 - midX * k, y: h / 2 - midY * k, k };
+}
 /** Skip a node DOM write when position moved by this many px or less. */
 const PAINT_POS_EPS = 0.01;
 /** Keep the camera-moving flag this long after wheel / slider / pan / pinch ends. */
@@ -145,9 +243,13 @@ const ZOOM_WHEEL_K = 0.001;
 /** Lerp toward the wheel zoom target each camera rAF frame. */
 const ZOOM_EASE = 0.32;
 
-/** Convert wheel delta to pixels (deltaMode 0=px, 1=lines, 2=pages). */
+/**
+ * Convert wheel delta to pixels (deltaMode 0=px, 1=lines, 2=pages).
+ * `deltaY || deltaX`: Shift+wheel is often deltaX-only on Linux/Windows,
+ * and that path still zooms when depth is off.
+ */
 function wheelDeltaPx(e: { deltaX: number; deltaY: number; deltaMode: number }): number {
-  const raw = e.deltaY !== 0 ? e.deltaY : e.deltaX;
+  const raw = e.deltaY || e.deltaX;
   if (e.deltaMode === 1) return raw * 16;
   if (e.deltaMode === 2) return raw * 800;
   return raw;
@@ -400,7 +502,7 @@ type SvgRectFrames = {
   now: number;
 };
 
-/** Ease each `<rect>` frame toward its members' wrap. True while any still moves. */
+/** Wrap each `<rect>` frame around its members (grow now, ease shrink). True while any still moves. */
 function paintSvgRectFrames(
   cache: PaintCache,
   bodies: Map<string, ForceBody>,
@@ -452,6 +554,28 @@ function setPaintEdgesPlain(cache: PaintCache, plain: boolean) {
       if (marker) line.setAttribute("marker-end", marker);
     }
   }
+}
+
+/** Fit the camera to the packed column, not the gapped layout the nodes still occupy. */
+function packedFitNodes(
+  nodes: DrawNode[],
+  projects: { id: string }[],
+): { x: number; y: number }[] {
+  if (projects.length < 2) return nodes;
+  const projectOf = new Map<string, string>();
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    const pid = n.task?.projectId ?? n.group?.projectId;
+    if (pid) projectOf.set(n.id, pid);
+  }
+  const order = projects.map((p) => p.id);
+  const boxes = boxesInOrder(nodes, projectOf, order, NODE_W / 2, NODE_H / 2);
+  if (boxes.length < 2) return nodes;
+  const shifts = columnPackTargets(boxes, boxes[0].minX, boxes[0].minY);
+  return nodes.map((n) => {
+    const s = shifts.get(projectOf.get(n.id) ?? "");
+    return { x: n.x + (s?.x ?? 0), y: n.y + (s?.y ?? 0) };
+  });
 }
 
 function nodesWorldBounds(nodes: { x: number; y: number }[], pad: number) {
@@ -541,33 +665,62 @@ function computeRegionsFromPositions(
   return regions;
 }
 
-function maxBodySpeed(bodies: Map<string, ForceBody>): number {
-  let maxV = 0;
-  for (const b of bodies.values()) {
-    const sp = Math.hypot(b.vx, b.vy);
-    if (sp > maxV) maxV = sp;
-  }
-  return maxV;
-}
-
 const RENDERER_STORAGE_KEY = "projentic.renderer";
 const PIN_UNLOCK_TITLE = "Unlock — let forces move this node";
 const GLASS_CARD_FILL =
   "color-mix(in oklab, var(--app-card, #151820) var(--app-glass, 40%), transparent)";
+const VIVID_CARD = "var(--app-card, #161618)";
+const VIVID_TINT_BASE = "#0B0B0C";
 
 /** Paper cards stay opaque. Mixing with transparent black turns cream into gray. */
 const PAPER_CARD = "#F4F2ED";
-const PAPER_REGION = "#E7E1D4";
+const PAPER_REGION = "rgba(231, 225, 212, 0.28)";
 const PAPER_RULE = "#D2CFC6";
 const PAPER_INK = "#1F2420";
 const PAPER_EDGE = "#8A6840";
 
-function graphCardFill(paper: boolean): string {
-  return paper ? PAPER_CARD : GLASS_CARD_FILL;
+function graphCardFill(paper: boolean, vivid = false): string {
+  if (paper) return PAPER_CARD;
+  if (vivid) return VIVID_CARD;
+  return GLASS_CARD_FILL;
 }
 
-function graphRegionFill(paper: boolean): string {
-  return paper ? PAPER_REGION : GLASS_CARD_FILL;
+/** Soft wash of a group's sidebar shade on the nodes the group focus leaves lit. */
+function groupFocusCardFill(
+  shade: string,
+  paper: boolean,
+  faded: boolean,
+  cardFill: string,
+  vivid = false,
+): string {
+  if (vivid && !paper) {
+    const mix = faded ? "14%" : "16%";
+    return `color-mix(in oklab, ${shade} ${mix}, ${VIVID_TINT_BASE})`;
+  }
+  const mix = paper ? (faded ? "10%" : "16%") : faded ? "14%" : "24%";
+  return `color-mix(in oklab, ${shade} ${mix}, ${cardFill})`;
+}
+
+function projectCardTintFill(
+  tint: string,
+  faded: boolean,
+  paper: boolean,
+  vivid: boolean,
+  cardFill: string,
+): string {
+  if (paper) return cardFill;
+  if (vivid) {
+    const mix = faded ? "14%" : "16%";
+    return `color-mix(in oklab, ${tint} ${mix}, ${VIVID_TINT_BASE})`;
+  }
+  const mix = faded ? "12%" : "22%";
+  return `color-mix(in oklab, ${tint} ${mix}, ${cardFill})`;
+}
+
+function graphRegionFill(paper: boolean, vivid = false): string {
+  if (paper) return PAPER_REGION;
+  if (vivid) return "color-mix(in oklab, var(--app-card, #161618) 72%, transparent)";
+  return GLASS_CARD_FILL;
 }
 
 function readUseSvgRenderer(): boolean {
@@ -609,6 +762,19 @@ type SceneBuildInput = {
   taskProjectMap: Map<string, string>;
   /** Light studio sheet. Fills stay opaque so they don't gray out. */
   paper: boolean;
+  /** Ink + Vivid dark: near-black cards, saturated tints over black. */
+  vivid: boolean;
+  /** Project box the camera is focused on. Null shows every box. */
+  focusProjectId: string | null;
+  /** Task group whose nodes stay lit. Null shows every group (subject to project focus). */
+  focusGroupId: string | null;
+  /** Display-ready shade of the focused group. Null leaves card fills alone. */
+  focusGroupShade: string | null;
+  groupSubtree: Set<string> | null;
+  /** Current animated veil for a project (1 when unset). Read from a ref, not React state. */
+  veilOf: (projectId: string | null) => number;
+  /** Current animated veil for a node. Group focus varies inside one project. */
+  nodeOpacityOf: (id: string, projectId: string | null) => number;
 };
 
 function buildCanvasScene(input: SceneBuildInput): GraphScene {
@@ -636,11 +802,33 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
     const nodeOpacity = onFocusFloor
       ? 1
       : Math.min(faded ? 0.72 : 1, depthOp);
-    const cardFill = graphCardFill(input.paper);
-    const tintMix = input.paper ? (faded ? "8%" : "12%") : faded ? "12%" : "22%";
-    const fillCss = !input.paper && n.projectTint
-      ? `color-mix(in oklab, ${n.projectTint} ${tintMix}, ${cardFill})`
-      : cardFill;
+    const pid = n.task?.projectId ?? n.group?.projectId ?? null;
+    const gid = n.task?.groupId ?? n.group?.id ?? "";
+    const veil = input.nodeOpacityOf(n.id, pid);
+    const inGroupFocus =
+      !input.focusGroupId || input.groupSubtree?.has(gid) === true;
+    const cardFill = graphCardFill(input.paper, input.vivid);
+    const shadeOn =
+      !!input.focusGroupId &&
+      !!input.focusGroupShade &&
+      input.groupSubtree?.has(gid) === true;
+    const fillCss = shadeOn
+      ? groupFocusCardFill(
+          input.focusGroupShade!,
+          input.paper,
+          faded,
+          cardFill,
+          input.vivid,
+        )
+      : !input.paper && n.projectTint
+        ? projectCardTintFill(
+            n.projectTint,
+            faded,
+            input.paper,
+            input.vivid,
+            cardFill,
+          )
+        : cardFill;
     const strokeCss = input.paper
       ? nodeSel || input.findId === n.id
         ? PAPER_EDGE
@@ -686,11 +874,15 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
       depthOp,
       depthScale: depth.scale,
       depthTy: depth.ty,
-      clickable: !input.depthActive || depthOp >= 0.15,
+      clickable:
+        inGroupFocus &&
+        (input.focusProjectId == null || !pid || pid === input.focusProjectId) &&
+        (!input.depthActive || depthOp >= 0.15),
       fill: resolveColor(fillCss),
       strokeColor: resolveColor(strokeCss),
       strokeWidth,
       rectOpacity: nodeOpacity,
+      groupOpacity: veil,
       badgeFill: n.badgeColor ?? "#6b7280",
       labelFill: resolveColor(labelCss),
       labelSize: 12,
@@ -779,6 +971,10 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
               ? 0.85
               : 0.95,
     );
+    const edgeVeil = Math.min(
+      input.nodeOpacityOf(e.from, input.taskProjectMap.get(e.from) ?? null),
+      input.nodeOpacityOf(e.to, input.taskProjectMap.get(e.to) ?? null),
+    );
     edges.push({
       from: e.from,
       to: e.to,
@@ -792,6 +988,7 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
       faded: edgeFaded,
       depthOp,
       opacity,
+      groupOpacity: edgeVeil,
       dash: e.kind === "mayUtilize" ? [7, 5] : null,
       arrowFill: resolveColor(
         input.hasSel ? (leaving ? outShadeCss : inShadeCss) : outShadeCss,
@@ -817,12 +1014,13 @@ function buildCanvasScene(input: SceneBuildInput): GraphScene {
         maxX: r.maxX,
         maxY: r.maxY,
         tint: tint ?? null,
-        name: project?.name ?? "Project",
+        name: project?.name ?? "System",
         shape: input.groupPhysics ? "blob" : "rect",
-        fill: resolveColor(graphRegionFill(input.paper)),
+        fill: resolveColor(graphRegionFill(input.paper, input.vivid)),
         stroke: resolveColor(input.paper ? PAPER_RULE : strokeCss),
         strokeWidth: input.paper ? 1 : 1.5,
         opacity: input.paper ? 1 : 0.85,
+        groupOpacity: input.veilOf(r.projectId),
         rx: 12,
         dotFill: resolveColor(tint ?? "var(--app-accent)"),
         labelFill: resolveColor(
@@ -855,12 +1053,25 @@ function positionsForPaint(
 
 export function GraphView({ active = true }: { active?: boolean }) {
   const paintId = useId().replace(/:/g, "");
+  const focusedProjectId = useGraphFocus();
+  const focusedGroupId = useGraphGroupFocus();
   const projectId = useStore((s) => s.activeProjectId);
   const layerProjects = useOnLayerProjects();
   const allProjects = useStore((s) => s.projects);
   const layerFolders = useStore((s) => s.layerFolders ?? []);
   const allTasks = useLayerTasks();
   const groups = useLayerGroups();
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
+  const groupSubtree = useMemo(
+    () => (focusedGroupId ? groupSubtreeIds(groups, focusedGroupId) : null),
+    [groups, focusedGroupId],
+  );
+  const groupSubtreeRef = useRef<Set<string> | null>(null);
+  groupSubtreeRef.current = groupSubtree;
+  const focusedGroupProjectId = focusedGroupId
+    ? (groups.find((g) => g.id === focusedGroupId)?.projectId ?? null)
+    : null;
   const selectTask = useStore((s) => s.selectTask);
   const selectTasks = useStore((s) => s.selectTasks);
   const toggleTaskSelection = useStore((s) => s.toggleTaskSelection);
@@ -874,7 +1085,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const updateTask = useStore((s) => s.updateTask);
   const updateGroup = useStore((s) => s.updateGroup);
   const scopeGroupId = useStore((s) => s.graphScopeGroupId);
-  const setScopeGroupId = useStore((s) => s.setGraphScopeGroupId);
   const egoTaskId = useStore((s) => s.graphEgoTaskId);
   const setEgoTaskId = useStore((s) => s.setGraphEgoTaskId);
   const openEditOutline = useStore((s) => s.openEditOutline);
@@ -892,8 +1102,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
     (s) => s.settings.graphDepthReachAhead ?? DEPTH_REACH_AHEAD,
   );
   const updateSettings = useStore((s) => s.updateSettings);
-  const showAll = useStore((s) => s.graphShowAll);
-  const setShowAll = useStore((s) => s.setGraphShowAll);
   const isForce = graphLayout === "force";
   const growRef = useRef<ForceGrowDir>(graphGrow);
   growRef.current = graphGrow;
@@ -951,12 +1159,65 @@ export function GraphView({ active = true }: { active?: boolean }) {
   }, []);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const panRef = useRef({ x: 0, y: 0 });
+  const focusedProjectIdRef = useRef<string | null>(focusedProjectId);
+  focusedProjectIdRef.current = focusedProjectId;
+  const focusedGroupIdRef = useRef<string | null>(focusedGroupId);
+  focusedGroupIdRef.current = focusedGroupId;
+  /** Animated per-project veil. The rAF writes this; React only sees the target. */
+  const focusOpacityRef = useRef(new Map<string, number>());
+  /** Animated per-node veil while a task group is focused. */
+  const nodeFocusOpacityRef = useRef(new Map<string, number>());
+  const hideHoverRef = useRef<() => void>(() => {});
+  const syncHoverRef = useRef<() => void>(() => {});
+  const focusEaseRef = useRef<{
+    raf: number;
+    token: object;
+    groupId: string | null;
+    projectId: string | null;
+    camera: boolean;
+    t0: number;
+    started: number;
+    dur: number;
+    camFrom: { x: number; y: number; k: number };
+    camTo: { x: number; y: number; k: number };
+    veil: { id: string; from: number; to: number }[];
+    nodeVeil: { id: string; from: number; to: number }[];
+    /** Process hop: drawn nodes the camera keeps centered while they settle. */
+    followIds: string[] | null;
+    /** Painted-card offset for each follow id (depth layers). */
+    followOffsets: { x: number; y: number }[] | null;
+    /** Fade and zoom finished; only the follow is still running. */
+    settled: boolean;
+    /** Follow frames in a row where the camera did not need to move. */
+    still: number;
+  } | null>(null);
+  const startGraphFocusEaseRef = useRef<
+    (groupId: string | null, projectId: string | null) => object
+  >(() => ({}));
+  /** Camera-only ease for the hopper (no React setState in rAF). */
+  const hopperCamRef = useRef<{
+    raf: number;
+    t0: number;
+    started: number;
+    dur: number;
+    from: { x: number; y: number; k: number };
+    to: { x: number; y: number; k: number };
+  } | null>(null);
+  const releaseFocusCameraRef = useRef(() => {});
+  const canvasSceneRef = useRef<GraphScene | null>(null);
+  const focusFadeCss = useRef(
+    typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? "none"
+      : FOCUS_FADE_CSS,
+  );
   const panTargetRef = useRef<{ x: number; y: number } | null>(null);
   const panReleasedRef = useRef(false);
   const panEaseLastTRef = useRef(0);
   const panEaseRafRef = useRef(0);
   const scaleRef = useRef(1);
   const cameraGRef = useRef<SVGGElement | null>(null);
+  const graphGridRef = useRef<HTMLDivElement | null>(null);
   const zoomSliderRef = useRef<HTMLInputElement | null>(null);
   const cameraRafRef = useRef(0);
   const zoomTargetRef = useRef<number | null>(null);
@@ -974,6 +1235,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const cameraGesturingRef = useRef(false);
   const gestureEndTimerRef = useRef(0);
   const beginCameraGesture = useCallback(() => {
+    hideHoverRef.current();
     if (cameraGesturingRef.current) return;
     refreshContainerRect();
     cameraGesturingRef.current = true;
@@ -1007,9 +1269,15 @@ export function GraphView({ active = true }: { active?: boolean }) {
     } else {
       rendererRef.current?.setCamera({ x: p.x, y: p.y, k: sc });
     }
+    writeGraphDotGrid(graphGridRef.current, p.x, p.y, sc);
+    syncHoverRef.current();
     const sl = zoomSliderRef.current;
     if (sl) sl.value = String(sc);
   }, [useSvgRenderer]);
+  const onLookChange = useCallback(() => {
+    writeCameraDom();
+    rendererRef.current?.invalidate();
+  }, [writeCameraDom]);
   /** Zoom-about-point on the displayed pan and the pan ease target so they do not fight. */
   const applyZoomAboutToPan = useCallback(
     (origin: { x: number; y: number }, prev: number, next: number) => {
@@ -1106,6 +1374,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
       if (panEaseRafRef.current) cancelAnimationFrame(panEaseRafRef.current);
       if (dragEaseRafRef.current) cancelAnimationFrame(dragEaseRafRef.current);
       if (svgFrameRafRef.current) cancelAnimationFrame(svgFrameRafRef.current);
+      if (hopperCamRef.current?.raf) cancelAnimationFrame(hopperCamRef.current.raf);
       if (gestureEndTimerRef.current) clearTimeout(gestureEndTimerRef.current);
     },
     [],
@@ -1133,6 +1402,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
     startY: number;
     origX: number;
     origY: number;
+    startShiftX: number;
+    startShiftY: number;
     moved: boolean;
     wasPinned: boolean;
     targetX: number;
@@ -1181,6 +1452,54 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const scratchRef = useRef(createForceScratch());
   const svgRef = useRef<SVGSVGElement | null>(null);
   const sepScratchRef = useRef(createSeparationScratch());
+  const packRef = useRef<PackState>(createPackState());
+  const visualRef = useRef(new Map<string, ForceBody>());
+  const packProjectOfRef = useRef(new Map<string, string>());
+  const packOrderRef = useRef<string[]>([]);
+  const syncPackProjectOf = () => {
+    const m = packProjectOfRef.current;
+    m.clear();
+    for (const [id, pid] of taskProjectMapRef.current) m.set(id, pid);
+    const subs = sceneSubgroupsRef.current;
+    for (let i = 0; i < subs.length; i++) {
+      m.set(`g:${subs[i].id}`, subs[i].projectId);
+    }
+    const projects = layerProjectsRef.current;
+    const order = packOrderRef.current;
+    order.length = 0;
+    for (let i = 0; i < projects.length; i++) order.push(projects[i].id);
+  };
+  const shiftOf = (id: string) => {
+    if (!layeredAllModeRef.current) return { x: 0, y: 0 };
+    const pid = packProjectOfRef.current.get(id);
+    const s = pid ? packRef.current.shifts.get(pid) : undefined;
+    return s ? { x: s.x, y: s.y } : { x: 0, y: 0 };
+  };
+  const paintPositions = () => {
+    const bodies = bodiesRef.current;
+    if (!layeredAllModeRef.current) return bodies;
+    syncPackProjectOf();
+    const shifts = packRef.current.shifts;
+    if (shifts.size === 0) return bodies;
+    const out = visualRef.current;
+    const projectOf = packProjectOfRef.current;
+    for (const id of out.keys()) if (!bodies.has(id)) out.delete(id);
+    for (const b of bodies.values()) {
+      const s = shifts.get(projectOf.get(b.id) ?? "");
+      const x = b.x + (s?.x ?? 0);
+      const y = b.y + (s?.y ?? 0);
+      const prev = out.get(b.id);
+      if (prev) {
+        prev.x = x;
+        prev.y = y;
+      } else {
+        out.set(b.id, { id: b.id, x, y, vx: 0, vy: 0 });
+      }
+    }
+    return out;
+  };
+  const packApiRef = useRef({ syncPackProjectOf, shiftOf, paintPositions });
+  packApiRef.current = { syncPackProjectOf, shiftOf, paintPositions };
   const svgFramesRef = useRef<SvgRectFrames>({
     projectOf: new Map(),
     frames: new Map(),
@@ -1223,6 +1542,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
     [],
   );
   const [findQ, setFindQ] = useState("");
+  const [hideAllSystems, setHideAllSystems] = useState(false);
+  const hideAllSystemsRef = useRef(hideAllSystems);
+  hideAllSystemsRef.current = hideAllSystems;
   const [findOpen, setFindOpen] = useState(false);
   const [findHi, setFindHi] = useState(0);
   const [findId, setFindId] = useState<string | null>(null);
@@ -1361,11 +1683,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
   );
 
   useEffect(() => {
-    if (showAll || egoTaskId || scopeGroupId || !rootGroups[0]) return;
-    setScopeGroupId(rootGroups[0].id);
-  }, [showAll, egoTaskId, scopeGroupId, rootGroups, setScopeGroupId]);
-
-  useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const ro = new ResizeObserver(() => {
@@ -1387,6 +1704,12 @@ export function GraphView({ active = true }: { active?: boolean }) {
   useEffect(() => {
     if (!active) return;
     refreshContainerRect();
+    const el = containerRef.current;
+    if (!el) return;
+    const w = el.clientWidth;
+    const h = el.clientHeight;
+    if (w < 2 || h < 2) return;
+    setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
   }, [active, refreshContainerRect]);
 
   const egoCenter = useMemo(
@@ -1433,7 +1756,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
     return groupChildren(groups, activeGroupId, pid);
   }, [groups, activeGroupId, projectId]);
 
-  const allMode = showAll && !egoTaskId;
+  // Task-group layer mode is gone. A saved graphShowAll of false still draws every node.
+  const allMode = !egoTaskId;
   const layeredAllMode = allMode && layerProjects.length >= 2;
   const depthActive = allMode && !egoTaskId;
   const sceneTasks = allMode ? allTasks : layerTasks;
@@ -1457,11 +1781,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
   layerProjectsRef.current = layerProjects;
   const projectRegionsRef = useRef<ProjectRegion[]>([]);
   const [projectRegions, setProjectRegions] = useState<ProjectRegion[]>([]);
-
-  const breadcrumb = useMemo(
-    () => (activeGroupId ? groupPath(groups, activeGroupId) : []),
-    [groups, activeGroupId],
-  );
 
   const sceneNodeIds = useMemo(() => {
     if (egoCenter) {
@@ -1573,6 +1892,134 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (selectedTaskIds.length !== 1 || !selectedId) return null;
     return allTasks.find((t) => t.id === selectedId) ?? null;
   }, [selectedId, selectedTaskIds.length, allTasks]);
+
+  const stepSiblings = useMemo(() => {
+    if (!selectedTask?.groupId) return [] as Task[];
+    return allTasks.filter((t) => t.groupId === selectedTask.groupId);
+  }, [selectedTask, allTasks]);
+  const stepSiblingIndex = selectedTask
+    ? stepSiblings.findIndex((t) => t.id === selectedTask.id)
+    : -1;
+  const stepPagerPrev =
+    stepSiblingIndex > 0 ? stepSiblings[stepSiblingIndex - 1]! : null;
+  const stepPagerNext =
+    stepSiblingIndex >= 0 && stepSiblingIndex < stepSiblings.length - 1
+      ? stepSiblings[stepSiblingIndex + 1]!
+      : null;
+  const focusedGroup =
+    focusedGroupId
+      ? (groups.find((g) => g.id === focusedGroupId) ?? null)
+      : null;
+  const processSiblings = useMemo(() => {
+    if (!focusedGroupProjectId) return [] as TaskGroup[];
+    return flattenGroupTree(groups, focusedGroupProjectId);
+  }, [focusedGroupProjectId, groups]);
+  const processIndex = focusedGroupId
+    ? processSiblings.findIndex((g) => g.id === focusedGroupId)
+    : -1;
+  const processPrev =
+    processIndex > 0 ? processSiblings[processIndex - 1]! : null;
+  const processNext =
+    processIndex >= 0 && processIndex < processSiblings.length - 1
+      ? processSiblings[processIndex + 1]!
+      : null;
+  const hopperKind: "step" | "process" | "system" = selectedTask
+    ? "step"
+    : focusedGroupId
+      ? "process"
+      : "system";
+  const [hopperProjectId, setHopperProjectId] = useState<string | null>(null);
+  const hopperIds = useMemo(
+    () => layerProjects.map((p) => p.id),
+    [layerProjects],
+  );
+  const currentHopperId =
+    hopperProjectId && hopperIds.includes(hopperProjectId)
+      ? hopperProjectId
+      : (hopperIds[0] ?? null);
+  const hopperIndex = currentHopperId
+    ? hopperIds.indexOf(currentHopperId)
+    : -1;
+  const hopperPrevId =
+    hopperIndex > 0 ? hopperIds[hopperIndex - 1]! : null;
+  const hopperNextId =
+    hopperIndex >= 0 && hopperIndex < hopperIds.length - 1
+      ? hopperIds[hopperIndex + 1]!
+      : null;
+  const hopperProject =
+    (currentHopperId
+      ? layerProjects.find((p) => p.id === currentHopperId)
+      : null) ?? null;
+  useEffect(() => {
+    const pid = selectedTask?.projectId;
+    if (!pid) return;
+    if (layerProjects.some((p) => p.id === pid)) setHopperProjectId(pid);
+  }, [selectedTask?.projectId, layerProjects]);
+  useEffect(() => {
+    if (!focusedProjectId) return;
+    if (layerProjects.some((p) => p.id === focusedProjectId)) {
+      setHopperProjectId(focusedProjectId);
+    }
+  }, [focusedProjectId, layerProjects]);
+  useEffect(() => {
+    if (!focusedGroupId) return;
+    const g = groups.find((x) => x.id === focusedGroupId);
+    if (g && layerProjects.some((p) => p.id === g.projectId)) {
+      setHopperProjectId(g.projectId);
+    }
+  }, [focusedGroupId, groups, layerProjects]);
+  const stepPagerNavRef = useRef({
+    open: true,
+    mode: "system" as "system" | "process" | "step",
+    prevId: null as string | null,
+    nextId: null as string | null,
+  });
+  stepPagerNavRef.current = {
+    open: true,
+    mode: hopperKind,
+    prevId:
+      hopperKind === "step"
+        ? (stepPagerPrev?.id ?? null)
+        : hopperKind === "process"
+          ? (processPrev?.id ?? null)
+          : hopperPrevId,
+    nextId:
+      hopperKind === "step"
+        ? (stepPagerNext?.id ?? null)
+        : hopperKind === "process"
+          ? (processNext?.id ?? null)
+          : hopperNextId,
+  };
+  const hopToSystemRef = useRef<(id: string) => void>(() => {});
+  const hopToProcessRef = useRef<(id: string) => void>(() => {});
+
+  const gridMass = useMemo(() => {
+    const m = new Map<string, number>();
+    const weights = buildDependentWeights(sceneTasks);
+    const max = maxPriority(sceneTasks, weights);
+    if (max <= 1) return m;
+    for (const t of sceneTasks) {
+      m.set(t.id, computePriority(t, sceneTasks, weights) / max);
+    }
+    return m;
+  }, [sceneTasks]);
+  const gridMassRef = useRef(gridMass);
+  gridMassRef.current = gridMass;
+  const priorityPullFresh = useMemo(
+    () => buildPriorityPull(gridMass, forceEdgesAll),
+    [gridMass, forceEdgesAll],
+  );
+  // Saving settled positions hands us a new tasks array with the same priorities.
+  // Key on the values so that doesn't wake the sim again (settle -> save -> wake loop).
+  const priorityPullSig = useMemo(() => {
+    const parts: string[] = [];
+    for (const [id, v] of priorityPullFresh) parts.push(`${id}:${v.toFixed(3)}`);
+    return parts.sort().join("|");
+  }, [priorityPullFresh]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const priorityPull = useMemo(() => priorityPullFresh, [priorityPullSig]);
+  const priorityPullRef = useRef(priorityPull);
+  priorityPullRef.current = priorityPull;
 
   const relatedNeedsGroups = useMemo(() => {
     if (!selectedTask) return [] as { groupId: string; names: string[] }[];
@@ -1686,6 +2133,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
       setSimRunning(false);
       bodiesRef.current.clear();
       pinnedRef.current.clear();
+      resetPackState(packRef.current);
       const drawn = new Map<string, { x: number; y: number }>();
       for (const id of ids) drawn.set(id, placedOf(id));
       algoPosRef.current = seed;
@@ -1702,6 +2150,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (sceneSpaceRef.current !== sceneSpace) {
       bodies.clear();
       pinned.clear();
+      resetPackState(packRef.current);
       sceneSpaceRef.current = sceneSpace;
     }
 
@@ -1757,6 +2206,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
         NODE_H / 2,
         GROUP_BLOB_PAD,
         projectRegionsRef.current,
+        priorityPullRef.current,
       );
     } else if (!(wrapFrames && reused)) {
       // A reseed over live wrap-frame bodies skips the instant quiet ticks so
@@ -1774,6 +2224,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
         edgeSigRef.current,
         projectRegionsRef.current,
         taskProjectMapRef.current,
+        priorityPullRef.current,
       );
       if (wrapFrames) {
         for (let i = 0; i < 200; i++) {
@@ -1789,11 +2240,27 @@ export function GraphView({ active = true }: { active?: boolean }) {
         }
       }
     }
+    // Column pack is a layout step, not a per-tick force. Frozen shifts keep
+    // projects from sliding while the sim or a drag runs.
+    if (layeredAllModeRef.current) {
+      packApiRef.current.syncPackProjectOf();
+      if (!(wrapFrames && reused) || packRef.current.shifts.size === 0) {
+        commitProjectPack(
+          packRef.current,
+          bodies.values(),
+          packProjectOfRef.current,
+          packOrderRef.current,
+          NODE_W / 2,
+          NODE_H / 2,
+        );
+      }
+    }
     algoPosRef.current = snapshotBodies(bodies);
     setAlgoPos(algoPosRef.current);
     setLivePos(snapshotBodies(bodies));
     setAllNodesPos(snapshotBodies(bodies));
     quietFrames.current = 0;
+    wakeForceScratch(scratchRef.current);
     simRunningRef.current = true;
     setSimRunning(true);
   }, [nodeIdSig, edgeSig, layoutTick, allLayoutGen, egoTaskId, isForce, sceneSpace, layeredAllMode]);
@@ -1804,7 +2271,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     wakeForceScratch(scratchRef.current);
     simRunningRef.current = true;
     setSimRunning(true);
-  }, [graphGrow, isForce, edgeSig, groupPhysics]);
+  }, [graphGrow, isForce, edgeSig, groupPhysics, priorityPull]);
 
   const depthOfForPaint = () =>
     depthActiveRef.current
@@ -1827,8 +2294,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const paintNow = useCallback(() => {
     if (!useSvgRenderer) {
       rendererRef.current?.setPositions(
-        positionsForPaint(bodiesRef.current, nodesRef.current),
+        positionsForPaint(packApiRef.current.paintPositions(), nodesRef.current),
       );
+      syncHoverRef.current();
       return;
     }
     const svg = svgRef.current;
@@ -1843,7 +2311,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     }
     const framesMoving = paintForceSvg(
       paintCacheRef.current,
-      bodiesRef.current,
+      packApiRef.current.paintPositions(),
       depthOfForPaint(),
       layeredAllModeRef.current && groupPhysicsRef.current
         ? {
@@ -1868,6 +2336,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     ) {
       setPaintEdgesPlain(paintCacheRef.current, true);
     }
+    syncHoverRef.current();
   }, [useSvgRenderer]);
   const paintNowRef = useRef(paintNow);
   paintNowRef.current = paintNow;
@@ -1888,7 +2357,12 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const last = dragEaseLastTRef.current;
     const dt = graphEaseDt(now, last);
     dragEaseLastTRef.current = now;
-    const settled = easeToward(body, { x: drag.targetX, y: drag.targetY }, dt);
+    const off = packApiRef.current.shiftOf(drag.id);
+    const settled = easeToward(
+      body,
+      { x: drag.targetX - off.x, y: drag.targetY - off.y },
+      dt,
+    );
     body.vx = 0;
     body.vy = 0;
     return settled;
@@ -2013,6 +2487,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
             NODE_H / 2,
             GROUP_BLOB_PAD,
             projectRegionsRef.current,
+            priorityPullRef.current,
           );
         } else {
           energy = stepForcesByPads(
@@ -2027,21 +2502,25 @@ export function GraphView({ active = true }: { active?: boolean }) {
             edgeSigRef.current,
             projectRegionsRef.current,
             taskProjectMapRef.current,
+            priorityPullRef.current,
           );
-          // Order: force tick per pad → project separation → (paint) frame ease.
-          const shift = layeredAllModeRef.current
-            ? separateProjects(
-                bodiesRef.current,
-                taskProjectMapRef.current,
-                pinnedRef.current,
-                NODE_W / 2,
-                NODE_H / 2,
-                sepScratchRef.current,
-              )
-            : 0;
-          energy = Math.max(maxBodySpeed(bodiesRef.current), shift);
         }
         noteGraphSimTick();
+      }
+      // Keep Systems lined up in their column (eased). Held during a drag so
+      // the dragged System doesn't slide under the cursor.
+      let packLeft = 0;
+      if (layeredAllModeRef.current && !dragNode.current) {
+        packApiRef.current.syncPackProjectOf();
+        packLeft = stepProjectPack(
+          packRef.current,
+          bodiesRef.current.values(),
+          packProjectOfRef.current,
+          packOrderRef.current,
+          NODE_W / 2,
+          NODE_H / 2,
+          now,
+        );
       }
       paintNow();
       // Ease the last bit of motion so the velocity cutoff isn't a hard stop.
@@ -2053,7 +2532,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
           b.vy *= damp;
         }
       }
-      const asleep = energy < FORCE_SLEEP_ENERGY && !dragNode.current;
+      const asleep = energy < FORCE_SLEEP_ENERGY && packLeft < FORCE_SLEEP_ENERGY && !dragNode.current;
       if (asleep) {
         quietFrames.current += 1;
         if (quietFrames.current >= FORCE_SLEEP_FRAMES) {
@@ -2204,11 +2683,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
       }
     }
     setLivePos(new Map());
-    if (showAll && !egoTaskId) setAllLayoutGen((n) => n + 1);
+    if (allMode) setAllLayoutGen((n) => n + 1);
     else setLayoutTick((n) => n + 1);
   }, [
-    showAll,
-    egoTaskId,
+    allMode,
     sceneTasks,
     sceneSubgroups,
     updateTask,
@@ -2232,33 +2710,15 @@ export function GraphView({ active = true }: { active?: boolean }) {
     wakeSim();
   }, [wakeSim, paintNow]);
 
-  const enterAllNodes = () => {
-    setEgoTaskId(null);
-    setShowAll(true);
-    settledKey.current = "";
-    setLivePos(new Map());
-    dragNode.current = null;
-    setAllLayoutGen((n) => n + 1);
+  const focusGroupInPlace = (groupId: string) => {
+    clearTaskSelection();
+    setGraphFocus(null);
+    focusedGroupIdRef.current = groupId;
+    groupSubtreeRef.current = groupSubtreeIds(groupsRef.current, groupId);
+    setGraphGroupFocus(groupId);
+    startGraphFocusEaseRef.current(groupId, null);
   };
-
-  const exitAllNodes = () => {
-    setShowAll(false);
-    setLivePos(new Map());
-    dragNode.current = null;
-  };
-
-  const enterGroupLayer = useCallback(
-    (groupId: string) => {
-      setShowAll(false);
-      setEgoTaskId(null);
-      setScopeGroupId(groupId);
-      settledKey.current = "";
-      dragNode.current = null;
-      setLivePos(new Map());
-      setLayoutTick((n) => n + 1);
-    },
-    [setEgoTaskId, setScopeGroupId, setShowAll],
-  );
+  hopToProcessRef.current = focusGroupInPlace;
 
   const findHits = useMemo(() => {
     const q = findQ.trim().toLowerCase();
@@ -2319,6 +2779,78 @@ export function GraphView({ active = true }: { active?: boolean }) {
     setFindQ("");
     setFindHi(0);
   }, [size.w, size.h, flushCamera]);
+
+  const easeCameraToNode = useCallback(
+    (id: string) => {
+      packApiRef.current.syncPackProjectOf();
+      const painted = packApiRef.current.paintPositions();
+      const p = painted.get(id) ?? bodiesRef.current.get(id);
+      if (!p) return;
+      refreshContainerRect();
+      const box = containerRectRef.current;
+      const w = box.width >= 2 ? box.width : size.w;
+      const h = box.height >= 2 ? box.height : size.h;
+      if (w < 2 || h < 2) return;
+      const s = scaleRef.current || 1;
+      releaseFocusCameraRef.current();
+      panReleasedRef.current = true;
+      panTargetRef.current = {
+        x: w / 2 - p.x * s,
+        y: h / 2 - p.y * s,
+      };
+      beginCameraGesture();
+      ensurePanEaseRaf();
+    },
+    [size.w, size.h, refreshContainerRect, beginCameraGesture, ensurePanEaseRaf],
+  );
+  const focusStep = useCallback(
+    (id: string) => {
+      selectTask(id);
+      easeCameraToNode(id);
+    },
+    [selectTask, easeCameraToNode],
+  );
+  const focusStepRef = useRef(focusStep);
+  focusStepRef.current = focusStep;
+
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!stepPagerNavRef.current.open) return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const t = e.target;
+      if (t instanceof HTMLElement) {
+        const tag = t.tagName;
+        if (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          t.isContentEditable
+        ) {
+          return;
+        }
+      }
+      if (e.key === "ArrowLeft") {
+        const id = stepPagerNavRef.current.prevId;
+        if (!id) return;
+        e.preventDefault();
+        const mode = stepPagerNavRef.current.mode;
+        if (mode === "step") focusStepRef.current(id);
+        else if (mode === "process") hopToProcessRef.current(id);
+        else hopToSystemRef.current(id);
+      } else if (e.key === "ArrowRight") {
+        const id = stepPagerNavRef.current.nextId;
+        if (!id) return;
+        e.preventDefault();
+        const mode = stepPagerNavRef.current.mode;
+        if (mode === "step") focusStepRef.current(id);
+        else if (mode === "process") hopToProcessRef.current(id);
+        else hopToSystemRef.current(id);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active]);
 
   useEffect(() => {
     if (!findId) return;
@@ -2677,14 +3209,424 @@ export function GraphView({ active = true }: { active?: boolean }) {
   nodeByIdRef.current = nodeById;
   edgeCountRef.current = visibleEdges.length;
 
-  const appearanceTheme = useStore((s) => s.settings.theme);
-  const appearanceAccent = useStore((s) => s.settings.accent);
-  const appearanceCustomAccent = useStore((s) => s.settings.customAccent);
-  const appearanceTint = useStore((s) => s.settings.tintStrength ?? 28);
-  const appearanceGlass = useStore((s) => s.settings.glassOpacity ?? 40);
-  const appearanceBright = useStore((s) => s.settings.brightness ?? 50);
-  const [themeEpoch, setThemeEpoch] = useState(0);
+  const sceneCardOffsets = () => {
+    const out = new Map<string, { x: number; y: number }>();
+    const scene = canvasSceneRef.current;
+    if (!scene) return out;
+    for (let i = 0; i < scene.nodes.length; i++) {
+      const sn = scene.nodes[i];
+      if (sn.depthScale === 1 && sn.depthTy === 0) continue;
+      out.set(
+        sn.id,
+        depthCardOffset({ scale: sn.depthScale, ty: sn.depthTy }, NODE_W, NODE_H),
+      );
+    }
+    return out;
+  };
 
+  const processHopFitFromScene = (groupId: string) => {
+    packApiRef.current.syncPackProjectOf();
+    const painted = packApiRef.current.paintPositions();
+    const projectOf = packProjectOfRef.current;
+    const nodes = nodesRef.current;
+    const visibleIds = new Set<string>();
+    const meta = new Map<string, FocusFitMeta>();
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      visibleIds.add(n.id);
+      meta.set(n.id, {
+        groupId: n.task?.groupId ?? n.group?.id ?? null,
+        projectId: n.task?.projectId ?? n.group?.projectId ?? null,
+        step: !!n.task,
+      });
+    }
+    const metaOf = (id: string): FocusFitMeta | undefined => {
+      const hit = meta.get(id);
+      if (hit) return hit;
+      const pid = projectOf.get(id);
+      if (!pid) return undefined;
+      return { groupId: null, projectId: pid, step: false };
+    };
+    const members = groupSubtreeIds(groupsRef.current, groupId);
+    const projectId =
+      groupsRef.current.find((g) => g.id === groupId)?.projectId ?? null;
+    // Aim at where cards are painted: depth layers shrink cards from their
+    // top-left and drop them, so the body point is not the card center.
+    const offsetOf = sceneCardOffsets();
+    const drawn: FocusFitPt[] = [];
+    const push = (id: string, x: number, y: number) => {
+      const o = offsetOf.get(id);
+      drawn.push({ id, x: x + (o?.x ?? 0), y: y + (o?.y ?? 0) });
+    };
+    if (painted.size > 0) {
+      for (const body of painted.values()) push(body.id, body.x, body.y);
+    } else {
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        const d = drawnNodePos(n, packApiRef.current.shiftOf(n.id));
+        push(n.id, d.x, d.y);
+      }
+    }
+    return processHopBounds(drawn, metaOf, {
+      memberGroupIds: members,
+      projectId,
+      visibleIds,
+      pad: FOCUS_FIT_PAD,
+      hw: NODE_W / 2,
+      hh: NODE_H / 2,
+    });
+  };
+
+  const startGraphFocusEase = (
+    groupId: string | null,
+    projectId: string | null,
+  ) => {
+    const prevEase = focusEaseRef.current;
+    if (prevEase?.raf) cancelAnimationFrame(prevEase.raf);
+    const hopper = hopperCamRef.current;
+    if (hopper?.raf) cancelAnimationFrame(hopper.raf);
+    hopperCamRef.current = null;
+
+    const subtree = groupId
+      ? groupSubtreeIds(groupsRef.current, groupId)
+      : null;
+    const groupProject = groupId
+      ? (groupsRef.current.find((g) => g.id === groupId)?.projectId ?? null)
+      : null;
+    const veil = layerProjectsRef.current.map((p) => ({
+      id: p.id,
+      from: focusOpacityRef.current.get(p.id) ?? 1,
+      to: groupId
+        ? p.id === groupProject
+          ? 1
+          : 0
+        : graphFocusTarget(p.id, projectId),
+    }));
+    const nodeVeil: { id: string; from: number; to: number }[] = [];
+    if (groupId && subtree) {
+      for (const n of nodesRef.current) {
+        const pid = n.task?.projectId ?? n.group?.projectId ?? "";
+        const gid = n.task?.groupId ?? n.group?.id ?? "";
+        nodeVeil.push({
+          id: n.id,
+          from:
+            nodeFocusOpacityRef.current.get(n.id) ??
+            focusOpacityRef.current.get(pid) ??
+            1,
+          to: subtree.has(gid) ? 1 : 0,
+        });
+      }
+    } else {
+      nodeFocusOpacityRef.current.clear();
+    }
+    const reduce =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const token = {};
+    const ease = {
+      raf: 0,
+      token,
+      groupId,
+      projectId,
+      camera: true,
+      t0: 0,
+      started: performance.now(),
+      dur: reduce ? 0 : FOCUS_FADE_MS,
+      camFrom: {
+        x: panRef.current.x,
+        y: panRef.current.y,
+        k: scaleRef.current || 1,
+      },
+      camTo: {
+        x: panRef.current.x,
+        y: panRef.current.y,
+        k: scaleRef.current || 1,
+      },
+      veil,
+      nodeVeil,
+      followIds: null as string[] | null,
+      followOffsets: null as { x: number; y: number }[] | null,
+      settled: false,
+      still: 0,
+    };
+    focusEaseRef.current = ease;
+    zoomTargetRef.current = null;
+    zoomAnchorRef.current = null;
+    panTargetRef.current = null;
+    if (panEaseRafRef.current) {
+      cancelAnimationFrame(panEaseRafRef.current);
+      panEaseRafRef.current = 0;
+    }
+    if (cameraRafRef.current) {
+      cancelAnimationFrame(cameraRafRef.current);
+      cameraRafRef.current = 0;
+    }
+    if (gestureEndTimerRef.current) {
+      clearTimeout(gestureEndTimerRef.current);
+      gestureEndTimerRef.current = 0;
+    }
+
+    const applyVeil = () => {
+      const scene = canvasSceneRef.current;
+      if (!scene) return;
+      packApiRef.current.syncPackProjectOf();
+      const projectOf = packProjectOfRef.current;
+      const taskOf = taskProjectMapRef.current;
+      const groupOn = !!focusedGroupIdRef.current;
+      const opOf = (id: string) => {
+        if (groupOn) return nodeFocusOpacityRef.current.get(id) ?? 0;
+        const pid = taskOf.get(id) ?? projectOf.get(id);
+        if (!pid) return 1;
+        return focusOpacityRef.current.get(pid) ?? 1;
+      };
+      for (let i = 0; i < scene.nodes.length; i++) {
+        scene.nodes[i].groupOpacity = opOf(scene.nodes[i].id);
+      }
+      for (let i = 0; i < scene.edges.length; i++) {
+        const edge = scene.edges[i];
+        edge.groupOpacity = Math.min(opOf(edge.from), opOf(edge.to));
+      }
+      for (let i = 0; i < scene.regions.length; i++) {
+        const region = scene.regions[i];
+        region.groupOpacity = focusOpacityRef.current.get(region.projectId) ?? 1;
+      }
+      rendererRef.current?.invalidate();
+    };
+
+    /**
+     * Fit box for a System (or every System). Points are painted card centers
+     * (pack shift + depth), nudged up by half the frame label so the drawn
+     * frame, not just the cards, is what ends up centered.
+     */
+    const boundsForProject = () => {
+      const projectOnly = projectId;
+      packApiRef.current.syncPackProjectOf();
+      const painted = packApiRef.current.paintPositions();
+      const projectOf = packProjectOfRef.current;
+      const cardOffset = sceneCardOffsets();
+      const ids: string[] = [];
+      const offsets: { x: number; y: number }[] = [];
+      const pts: { x: number; y: number }[] = [];
+      const add = (id: string, x: number, y: number) => {
+        const o = cardOffset.get(id);
+        const off = { x: o?.x ?? 0, y: (o?.y ?? 0) - REGION_LABEL_H / 2 };
+        ids.push(id);
+        offsets.push(off);
+        pts.push({ x: x + off.x, y: y + off.y });
+      };
+      if (painted.size > 0) {
+        for (const body of painted.values()) {
+          const n = nodeByIdRef.current.get(body.id);
+          const pid =
+            projectOf.get(body.id) ??
+            n?.task?.projectId ??
+            n?.group?.projectId ??
+            null;
+          if (projectOnly && pid !== projectOnly) continue;
+          add(body.id, body.x, body.y);
+        }
+      }
+      if (!pts.length) {
+        const nodes = nodesRef.current;
+        for (let i = 0; i < nodes.length; i++) {
+          const n = nodes[i];
+          const pid = n.task?.projectId ?? n.group?.projectId ?? null;
+          if (projectOnly && pid !== projectOnly) continue;
+          const d = drawnNodePos(n, packApiRef.current.shiftOf(n.id));
+          add(n.id, d.x, d.y);
+        }
+      }
+      if (!pts.length) return null;
+      return {
+        box: nodesWorldBounds(pts, FOCUS_FIT_PAD),
+        ids,
+        offsets,
+      };
+    };
+
+    const tick = (now: number) => {
+      const live = focusEaseRef.current;
+      if (!live || live.token !== token) return;
+      refreshContainerRect();
+      const w = containerRectRef.current.width;
+      const h = containerRectRef.current.height;
+      if (live.t0 === 0) {
+        const waitingViewport = w < 2 || h < 2 || nodesRef.current.length === 0;
+        if (live.groupId && !waitingViewport) {
+          const fit = processHopFitFromScene(live.groupId);
+          if (fit?.source !== "process") {
+            const members = groupSubtreeIds(groupsRef.current, live.groupId);
+            const hasStepCards = nodesRef.current.some(
+              (n) => n.task && members.has(n.task.groupId ?? ""),
+            );
+            if (hasStepCards && now - live.started < 1500) {
+              live.raf = requestAnimationFrame(tick);
+              return;
+            }
+          }
+        }
+        if (waitingViewport && now - live.started < 1500) {
+          live.raf = requestAnimationFrame(tick);
+          return;
+        }
+        if (
+          live.groupId &&
+          live.nodeVeil.length === 0 &&
+          nodesRef.current.length > 0
+        ) {
+          const members = groupSubtreeIds(groupsRef.current, live.groupId);
+          for (const n of nodesRef.current) {
+            const pid = n.task?.projectId ?? n.group?.projectId ?? "";
+            const gid = n.task?.groupId ?? n.group?.id ?? "";
+            live.nodeVeil.push({
+              id: n.id,
+              from:
+                nodeFocusOpacityRef.current.get(n.id) ??
+                focusOpacityRef.current.get(pid) ??
+                1,
+              to: members.has(gid) ? 1 : 0,
+            });
+          }
+        }
+        const groupFit =
+          w >= 2 && h >= 2 && live.groupId
+            ? processHopFitFromScene(live.groupId)
+            : null;
+        const projectFit =
+          w >= 2 && h >= 2 && !live.groupId && live.projectId
+            ? boundsForProject()
+            : null;
+        live.followIds = groupFit?.ids ?? projectFit?.ids ?? null;
+        if (groupFit) {
+          const offsetOf = sceneCardOffsets();
+          live.followOffsets = groupFit.ids.map(
+            (id) => offsetOf.get(id) ?? { x: 0, y: 0 },
+          );
+        } else if (projectFit) {
+          live.followOffsets = projectFit.offsets;
+        }
+        const b =
+          w >= 2 && h >= 2
+            ? live.groupId
+              ? (groupFit?.box ?? null)
+              : live.projectId
+                ? (projectFit?.box ?? null)
+                : (boundsForProject()?.box ?? null)
+            : null;
+        live.camFrom = {
+          x: panRef.current.x,
+          y: panRef.current.y,
+          k: scaleRef.current || 1,
+        };
+        live.camTo = b ? fitCameraToBounds(b, w, h) : live.camFrom;
+        if (!b) live.camera = false;
+        live.t0 = now;
+        if (live.camera) beginCameraGesture();
+      }
+      const t = live.dur <= 0 ? 1 : Math.min(1, (now - live.t0) / live.dur);
+      const eased = t >= 1 ? 1 : easeOutCubic(t);
+      if (!live.settled) {
+        for (let i = 0; i < live.nodeVeil.length; i++) {
+          const v = live.nodeVeil[i];
+          nodeFocusOpacityRef.current.set(v.id, v.from + (v.to - v.from) * eased);
+        }
+        for (let i = 0; i < live.veil.length; i++) {
+          const v = live.veil[i];
+          focusOpacityRef.current.set(v.id, v.from + (v.to - v.from) * eased);
+        }
+        applyVeil();
+      }
+      // The sim keeps nudging nodes (and the column pack shifts whole
+      // Systems) after the hop starts, so a target frozen at t0 drifts off
+      // center. Re-aim at the Process's current drawn center every frame,
+      // keeping the zoom picked at t0.
+      const follow =
+        live.camera && live.followIds
+          ? idsDrawnCenter(
+              packApiRef.current.paintPositions(),
+              live.followIds,
+              live.followOffsets,
+            )
+          : null;
+      if (follow) {
+        live.camTo.x = w / 2 - follow.x * live.camTo.k;
+        live.camTo.y = h / 2 - follow.y * live.camTo.k;
+      }
+      if (live.camera && !live.settled) {
+        panRef.current.x = live.camFrom.x + (live.camTo.x - live.camFrom.x) * eased;
+        panRef.current.y = live.camFrom.y + (live.camTo.y - live.camFrom.y) * eased;
+        scaleRef.current = live.camFrom.k + (live.camTo.k - live.camFrom.k) * eased;
+        writeCameraDom();
+      }
+      if (t < 1) {
+        live.raf = requestAnimationFrame(tick);
+        return;
+      }
+      if (!live.settled) {
+        live.settled = true;
+        if (live.camera) endCameraGestureSoon();
+      }
+      // After the ease: keep the focused Process centered while it settles.
+      // Any pan, zoom, or drag releases the camera (camera = false) and ends this.
+      if (follow && live.camera && focusedGroupIdRef.current === live.groupId) {
+        const dx = live.camTo.x - panRef.current.x;
+        const dy = live.camTo.y - panRef.current.y;
+        if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) {
+          panRef.current.x = live.camTo.x;
+          panRef.current.y = live.camTo.y;
+          writeCameraDom();
+          live.still = 0;
+        } else {
+          live.still += 1;
+        }
+        if (simRunningRef.current || live.still < 30) {
+          live.raf = requestAnimationFrame(tick);
+          return;
+        }
+      }
+      if (focusEaseRef.current?.token === token) focusEaseRef.current = null;
+    };
+
+    ease.raf = requestAnimationFrame(tick);
+    return token;
+  };
+  startGraphFocusEaseRef.current = startGraphFocusEase;
+
+  // A System hop focuses that System like clicking it in the sidebar does, so
+  // the other Systems dim and this one's nodes fade in. The focus effect runs
+  // the camera and fade ease (and keeps following the System while it settles).
+  const hopToSystem = useCallback(
+    (id: string) => {
+      clearTaskSelection();
+      setHopperProjectId(id);
+      const unchanged = getGraphFocus() === id && !getGraphGroupFocus();
+      setGraphGroupFocus(null);
+      setGraphFocus(id);
+      if (unchanged) startGraphFocusEaseRef.current(null, id);
+    },
+    [clearTaskSelection],
+  );
+  hopToSystemRef.current = hopToSystem;
+
+  const appearanceTheme = useStore((s) => s.settings.theme);
+  // Not a subscription: the toggle repaints <html>, and the observer below
+  // bumps themeEpoch once the new colors are live, so the scene rebuilds once.
+  const inkVivid = getVivid() && appearanceTheme !== "light";
+  const [themeEpoch, setThemeEpoch] = useState(0);
+  const groupShades = useMemo(
+    () => groupShadeById(allProjects, groups, layerFolders),
+    [allProjects, groups, layerFolders],
+  );
+  const focusedGroupPaint = useMemo(() => {
+    if (!focusedGroupId) return null;
+    const raw = groupShades.get(focusedGroupId);
+    if (!raw) return null;
+    return displayColor(raw, appearanceTheme === "light" ? "light" : "dark");
+  }, [focusedGroupId, groupShades, appearanceTheme]);
+
+  // Token transitions and the ink/paper view-transition snapshot both leave
+  // getComputedStyle on the previous theme for a moment. Resample once that
+  // motion ends so box fills, borders, labels, and group-shade mixes match.
   useEffect(() => {
     if (useSvgRenderer) return;
     const bump = () => {
@@ -2694,13 +3636,28 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const mo = new MutationObserver(bump);
     mo.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["style", "data-theme", "data-accent", "data-chrome"],
+      attributeFilter: ["style", "data-theme", "data-accent", "data-chrome", "data-studio", "data-vivid"],
     });
-    return () => mo.disconnect();
+    const unsubscribe = subscribeSettledThemeColors(bump);
+    return () => {
+      mo.disconnect();
+      unsubscribe();
+    };
   }, [useSvgRenderer]);
 
   const canvasScene = useMemo(() => {
     if (useSvgRenderer) return null;
+    const veilOf = (projectId: string | null) => {
+      if (!projectId) return 1;
+      return focusOpacityRef.current.get(projectId) ?? 1;
+    };
+    const nodeOpacityOf = (id: string, projectId: string | null) => {
+      if (focusedGroupIdRef.current) {
+        const v = nodeFocusOpacityRef.current.get(id);
+        if (v != null) return v;
+      }
+      return veilOf(projectId);
+    };
     return buildCanvasScene({
       visibleNodes,
       allVisibleEdges,
@@ -2721,6 +3678,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
       tintByProjectId,
       taskProjectMap,
       paper: appearanceTheme === "light",
+      vivid: inkVivid,
+      focusProjectId: focusedProjectId,
+      focusGroupId: focusedGroupId,
+      focusGroupShade: focusedGroupPaint,
+      groupSubtree,
+      veilOf,
+      nodeOpacityOf,
     });
   }, [
     useSvgRenderer,
@@ -2744,12 +3708,16 @@ export function GraphView({ active = true }: { active?: boolean }) {
     taskProjectMap,
     themeEpoch,
     appearanceTheme,
-    appearanceAccent,
-    appearanceCustomAccent,
-    appearanceTint,
-    appearanceGlass,
-    appearanceBright,
+    inkVivid,
+    focusedProjectId,
+    focusedGroupId,
+    focusedGroupPaint,
+    groupSubtree,
   ]);
+  // Point the ref at the scene the renderer actually holds (set in the layout
+  // effect below), not at whatever this render built. In dev StrictMode a
+  // render's memo can differ from the committed one, and the focus veil then
+  // wrote opacity into a scene nobody draws.
 
   const graphReady = !!projectId && groups.length > 0;
 
@@ -2762,6 +3730,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
     r.mount(el);
     r.resize(size.w, size.h, window.devicePixelRatio || 1);
     r.setTheme(resolveTheme());
+    r.setGridMass(gridMassRef.current);
+    r.setSceneHidden(hideAllSystemsRef.current);
     r.setCamera({ x: panRef.current.x, y: panRef.current.y, k: scaleRef.current });
     return () => {
       r.dispose();
@@ -2783,9 +3753,20 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const r = rendererRef.current;
     if (!r) return;
     r.setTheme(resolveTheme());
+    canvasSceneRef.current = canvasScene;
     r.setScene(canvasScene);
-    r.setPositions(positionsForPaint(bodiesRef.current, nodesRef.current));
-  }, [useSvgRenderer, canvasScene]);
+    r.setGridMass(gridMassRef.current);
+    // Republish the packed positions. Raw bodies are the layout inside each
+    // box; writing those here is what split the frames after settle.
+    r.setPositions(
+      positionsForPaint(packApiRef.current.paintPositions(), nodesRef.current),
+    );
+  }, [useSvgRenderer, canvasScene, gridMass]);
+
+  useLayoutEffect(() => {
+    if (useSvgRenderer) return;
+    rendererRef.current?.setSceneHidden(hideAllSystems);
+  }, [useSvgRenderer, hideAllSystems]);
 
   // Force paint caches live DOM handles. Hide/unhide remounts SVG nodes, so
   // rebuild whenever the visible set changes (not only full scene nodeIdSig).
@@ -2800,7 +3781,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
       paintCacheRef.current = rebuildPaintCache(svgRef.current);
       paintForceSvg(
         paintCacheRef.current,
-        bodiesRef.current,
+        packApiRef.current.paintPositions(),
         depthOfForPaint(),
         layeredAllModeRef.current && groupPhysicsRef.current
           ? {
@@ -2857,8 +3838,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const didFitZoom = useRef(false);
   useEffect(() => {
     if (size.w < 2 || size.h < 2 || !visibleNodes.length) return;
+    // A project or group focus eases the camera itself. An instant fit here would snap.
+    if (focusedProjectIdRef.current || focusedGroupIdRef.current) {
+      didFitZoom.current = true;
+      return;
+    }
     if (didFitZoom.current) return;
-    const b = nodesWorldBounds(visibleNodes, 80);
+    const b = nodesWorldBounds(packedFitNodes(visibleNodes, layerProjects), 80);
     const bw = Math.max(1, b.maxX - b.minX);
     const bh = Math.max(1, b.maxY - b.minY);
     const midX = (b.minX + b.maxX) / 2;
@@ -2877,24 +3863,27 @@ export function GraphView({ active = true }: { active?: boolean }) {
       panTargetRef.current = { x: panRef.current.x, y: panRef.current.y };
     }
     flushCamera();
-  }, [size.w, size.h, visibleNodes.length, flushCamera, visibleNodes]);
+  }, [size.w, size.h, visibleNodes.length, flushCamera, visibleNodes, layerProjects]);
 
-  const hopGroup = useCallback(
-    (dir: -1 | 1) => {
-      if (!rootGroups.length) return;
-      const currentRoot = breadcrumb[0]?.id ?? activeGroupId;
-      const i = Math.max(
-        0,
-        rootGroups.findIndex((g) => g.id === currentRoot),
-      );
-      const next = rootGroups[(i + dir + rootGroups.length) % rootGroups.length];
-      setScopeGroupId(next.id);
-      setEgoTaskId(null);
-    },
-    [rootGroups, breadcrumb, activeGroupId, setScopeGroupId, setEgoTaskId],
-  );
+  const lastFocusSig = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const sig = `${focusedProjectId ?? ""}\n${focusedGroupId ?? ""}`;
+    const empty = focusedProjectId == null && focusedGroupId == null;
+    if (lastFocusSig.current === undefined && empty) {
+      lastFocusSig.current = sig;
+      return;
+    }
+    if (lastFocusSig.current === sig && empty) return;
+    lastFocusSig.current = sig;
+    const token = startGraphFocusEase(focusedGroupId, focusedProjectId);
+    return () => {
+      const live = focusEaseRef.current;
+      if (live?.token === token && live.raf) cancelAnimationFrame(live.raf);
+    };
+  }, [focusedProjectId, focusedGroupId]);
 
   const zoomTo = useCallback((next: number, origin?: { x: number; y: number }) => {
+    releaseFocusCameraRef.current();
     zoomTargetRef.current = null;
     zoomAnchorRef.current = null;
     let cx: number;
@@ -2932,6 +3921,170 @@ export function GraphView({ active = true }: { active?: boolean }) {
     };
   };
 
+  const hoverCardRef = useRef<HTMLDivElement>(null);
+  const hoverNodeIdRef = useRef<string | null>(null);
+  const hoverOnRef = useRef(false);
+  const hoverPendingIdRef = useRef<string | null>(null);
+  const hoverTimerRef = useRef(0);
+  const [hoverOn, setHoverOn] = useState(false);
+  const [hoverCard, setHoverCard] = useState<{
+    name: string;
+    description: string;
+    pull: number;
+  } | null>(null);
+  const hoverFadeCss = useRef(
+    typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? "none"
+      : `opacity ${HOVER_FADE_MS}ms cubic-bezier(0.22, 0.61, 0.36, 1)`,
+  );
+
+  const placeHoverCard = (id: string) => {
+    const el = hoverCardRef.current;
+    if (!el || !hoverOnRef.current) return;
+    const n = nodeByIdRef.current.get(id);
+    if (!n) return;
+    const painted = packApiRef.current.paintPositions();
+    const p = painted.get(id) ?? bodiesRef.current.get(id);
+    const wx = p?.x ?? n.x;
+    const wy = p?.y ?? n.y;
+    const depth =
+      depthActiveRef.current && n.task
+        ? depthTransform(cardLayersRef.current.get(n.task.id) ?? 0)
+        : null;
+    const rect = screenNodeRect(
+      wx,
+      wy,
+      depth,
+      { x: panRef.current.x, y: panRef.current.y, k: scaleRef.current || 1 },
+      { left: 0, top: 0 },
+    );
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    const boundsW = containerRectRef.current.width;
+    const boundsH = containerRectRef.current.height;
+    let left = rect.x + rect.w / 2 - w / 2;
+    let top = rect.y - 8 - h;
+    if (top < 8) top = rect.y + rect.h + 8;
+    if (boundsW > 0) left = Math.max(8, Math.min(left, boundsW - w - 8));
+    if (boundsH > 0) top = Math.max(8, Math.min(top, boundsH - h - 8));
+    el.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
+  };
+
+  const hideHoverCard = () => {
+    if (hoverTimerRef.current) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = 0;
+    }
+    hoverPendingIdRef.current = null;
+    if (!hoverOnRef.current) return;
+    hoverOnRef.current = false;
+    hoverNodeIdRef.current = null;
+    setHoverOn(false);
+  };
+  hideHoverRef.current = hideHoverCard;
+
+  const showHoverCard = (id: string) => {
+    const n = nodeByIdRef.current.get(id);
+    if (!n) return;
+    const name = clipHoverText(n.task?.name ?? n.group?.name ?? n.label, HOVER_NAME_CHARS);
+    const description = clipHoverText(
+      n.task?.description ?? n.group?.body ?? "",
+      HOVER_DESC_CHARS,
+    );
+    hoverNodeIdRef.current = id;
+    hoverOnRef.current = true;
+    const pull = priorityPullRef.current.get(id) ?? 0;
+    setHoverCard((prev) =>
+      prev &&
+      prev.name === name &&
+      prev.description === description &&
+      prev.pull === pull
+        ? prev
+        : { name, description, pull },
+    );
+    setHoverOn(true);
+  };
+
+  syncHoverRef.current = () => {
+    const id = hoverNodeIdRef.current;
+    if (!hoverOnRef.current || !id) return;
+    placeHoverCard(id);
+  };
+
+  useLayoutEffect(() => {
+    if (!hoverOn) return;
+    const id = hoverNodeIdRef.current;
+    if (id) placeHoverCard(id);
+  }, [hoverOn, hoverCard]);
+
+  useEffect(
+    () => () => {
+      if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+    },
+    [],
+  );
+
+  const nodeIdUnderPointer = (clientX: number, clientY: number): string | null => {
+    const world = clientToWorld(clientX, clientY);
+    if (!useSvgRenderer) {
+      const hit = rendererRef.current?.hitTest(world.x, world.y) ?? null;
+      if (hit?.kind === "node" || hit?.kind === "pin") return hit.id;
+      return null;
+    }
+    const painted = packApiRef.current.paintPositions();
+    const nodes = nodesRef.current;
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const n = nodes[i];
+      if (!keptByFocus(n)) continue;
+      if (n.task && depthOpacityOf(n.task) < 0.15) continue;
+      const p = painted.get(n.id) ?? n;
+      const depth =
+        depthActiveRef.current && n.task
+          ? depthTransform(cardLayersRef.current.get(n.task.id) ?? 0)
+          : null;
+      const vis = depthVisualRect(p.x, p.y, depth);
+      if (Math.abs(world.x - vis.cx) <= vis.hw && Math.abs(world.y - vis.cy) <= vis.hh) {
+        return n.id;
+      }
+    }
+    return null;
+  };
+
+  const hoverBlocked = () =>
+    (!!dragNode.current && !dragNode.current.released) ||
+    !!dragPan.current ||
+    !!marqueeRef.current ||
+    cameraGesturingRef.current ||
+    shiftHeldRef.current;
+
+  const considerHover = (clientX: number, clientY: number) => {
+    if (hoverBlocked()) {
+      hideHoverCard();
+      return;
+    }
+    const id = nodeIdUnderPointer(clientX, clientY);
+    if (!id) {
+      hideHoverCard();
+      return;
+    }
+    if (hoverOnRef.current) {
+      if (hoverNodeIdRef.current !== id) showHoverCard(id);
+      else placeHoverCard(id);
+      return;
+    }
+    if (hoverPendingIdRef.current === id) return;
+    hoverPendingIdRef.current = id;
+    if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = window.setTimeout(() => {
+      hoverTimerRef.current = 0;
+      if (hoverPendingIdRef.current !== id) return;
+      hoverPendingIdRef.current = null;
+      if (hoverBlocked()) return;
+      showHoverCard(id);
+    }, HOVER_DELAY_MS);
+  };
+
   /** Bot-card drops: the task node under the pointer, from the same hit index the clicks use. */
   useEffect(() => {
     if (!active) return;
@@ -2946,14 +4099,15 @@ export function GraphView({ active = true }: { active?: boolean }) {
       const n = hit?.kind === "node" ? nodeByIdRef.current.get(hit.id) : null;
       if (!n?.task) return null;
       const p = bodiesRef.current.get(n.id) ?? n;
+      const off = packApiRef.current.shiftOf(n.id);
       const depth = depthActiveRef.current
         ? depthTransform(cardLayersRef.current.get(n.task.id) ?? 0)
         : null;
       return {
         taskId: n.task.id,
         rect: screenNodeRect(
-          p.x,
-          p.y,
+          p.x + off.x,
+          p.y + off.y,
           depth,
           { x: panRef.current.x, y: panRef.current.y, k: scaleRef.current || 1 },
           { left: box.left, top: box.top },
@@ -2961,6 +4115,17 @@ export function GraphView({ active = true }: { active?: boolean }) {
       };
     });
   }, [active, useSvgRenderer]);
+
+  const keptByFocus = (n: DrawNode) => {
+    const gidFocus = focusedGroupIdRef.current;
+    if (gidFocus) {
+      return groupSubtreeRef.current?.has(n.task?.groupId ?? n.group?.id ?? "") ?? false;
+    }
+    const focus = focusedProjectIdRef.current;
+    if (!focus) return true;
+    const pid = n.task?.projectId ?? n.group?.projectId;
+    return !pid || pid === focus;
+  };
 
   const applyMarqueeHits = () => {
     const m = marqueeRef.current;
@@ -2975,10 +4140,12 @@ export function GraphView({ active = true }: { active?: boolean }) {
       for (const n of nodesRef.current) {
         if (!n.task) continue;
         const p = bodiesRef.current.get(n.id) ?? n;
+        const off = packApiRef.current.shiftOf(n.id);
+        if (!keptByFocus(n)) continue;
         if (
           rectsOverlap(
-            p.x - NODE_W / 2,
-            p.y - NODE_H / 2,
+            p.x + off.x - NODE_W / 2,
+            p.y + off.y - NODE_H / 2,
             NODE_W,
             NODE_H,
             x,
@@ -2999,7 +4166,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
       const ids = r?.nodesInRect(x, y, x + w, y + h) ?? [];
       for (const id of ids) {
         const n = nodeByIdRef.current.get(id);
-        if (n?.task) m.hit.add(id);
+        if (!n?.task || !keptByFocus(n)) continue;
+        m.hit.add(id);
       }
     }
     selectTasks([...new Set([...m.base, ...m.hit])]);
@@ -3008,6 +4176,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
   const beginMarquee = (e: React.PointerEvent, seedId: string | null) => {
     e.preventDefault();
     killSelection();
+    hideHoverCard();
     dragPan.current = null;
     dragNode.current = null;
     const p = clientToWorld(e.clientX, e.clientY);
@@ -3037,6 +4206,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
   };
 
   const onBgPointerDown = (e: React.PointerEvent) => {
+    releaseFocusCameraRef.current();
     // Always drop wheel-routing held refs on click (unstick). Marquee uses Shift.
     altHeldRef.current = false;
     ctrlHeldRef.current = false;
@@ -3091,6 +4261,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
       lastX: e.clientX,
       lastY: e.clientY,
     };
+    hideHoverCard();
     try {
       (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     } catch {
@@ -3109,13 +4280,14 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (Math.hypot(dx, dy) > 2) {
       if (!drag.moved) {
         dragEaseLastTRef.current = 0;
+        releaseFocusCameraRef.current();
         wakeSim();
       }
       drag.moved = true;
     }
     if (!drag.moved) return;
-    drag.targetX = drag.origX + dx;
-    drag.targetY = drag.origY + dy;
+    drag.targetX = drag.origX + drag.startShiftX + dx;
+    drag.targetY = drag.origY + drag.startShiftY + dy;
     wakeSim();
     ensureDragEaseRaf();
   };
@@ -3126,8 +4298,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const s = scaleRef.current || 1;
     const dx = (e.clientX - drag.startX) / s;
     const dy = (e.clientY - drag.startY) / s;
-    const x = drag.origX + dx;
-    const y = drag.origY + dy;
+    const x = drag.origX + drag.startShiftX + dx;
+    const y = drag.origY + drag.startShiftY + dy;
     const id = drag.id;
     const moved = drag.moved || Math.hypot(dx, dy) > 2;
     const persistPin = (px: number, py: number) => {
@@ -3165,10 +4337,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
     dragNode.current = null;
     if (id && !drag.wasPinned) pinnedRef.current.delete(id);
     if (id.startsWith("g:")) {
-      enterGroupLayer(id.slice(2));
+      focusGroupInPlace(id.slice(2));
     } else if (id) {
       if (e.ctrlKey || e.metaKey) toggleTaskSelection(id);
-      else selectTask(id);
+      else focusStep(id);
     }
   };
 
@@ -3226,6 +4398,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
     const d = dragPan.current;
     if (!d) {
       if (!useSvgRenderer) updateCanvasHover(e.clientX, e.clientY);
+      considerHover(e.clientX, e.clientY);
       return;
     }
     e.preventDefault();
@@ -3297,6 +4470,26 @@ export function GraphView({ active = true }: { active?: boolean }) {
     }
     if (d && Math.hypot(e.clientX - d.px, e.clientY - d.py) < 4) {
       clearTaskSelection();
+      const world = clientToWorld(e.clientX, e.clientY);
+      const regions = projectRegionsRef.current;
+      let headerId: string | null = null;
+      for (let i = regions.length - 1; i >= 0; i--) {
+        const r = regions[i];
+        if (
+          world.x >= r.minX &&
+          world.x <= r.maxX &&
+          world.y >= r.minY &&
+          world.y <= r.minY + REGION_LABEL_H
+        ) {
+          headerId = r.projectId;
+          break;
+        }
+      }
+      if (headerId) {
+        setGraphGroupFocus(null);
+        setGraphFocus(getGraphFocus() === headerId ? null : headerId);
+        setHopperProjectId(headerId);
+      }
     }
     if (!useSvgRenderer) updateCanvasHover(e.clientX, e.clientY);
   };
@@ -3314,19 +4507,24 @@ export function GraphView({ active = true }: { active?: boolean }) {
     } catch {
       /* ignore */
     }
+    hideHoverCard();
     const body = bodiesRef.current.get(n.id);
     const ox = body?.x ?? n.x;
     const oy = body?.y ?? n.y;
+    packApiRef.current.syncPackProjectOf();
+    const off = packApiRef.current.shiftOf(n.id);
     dragNode.current = {
       id: n.id,
       startX: e.clientX,
       startY: e.clientY,
       origX: ox,
       origY: oy,
+      startShiftX: off.x,
+      startShiftY: off.y,
       moved: false,
       wasPinned: pinnedRef.current.has(n.id),
-      targetX: ox,
-      targetY: oy,
+      targetX: ox + off.x,
+      targetY: oy + off.y,
       released: false,
     };
     pinnedRef.current.add(n.id);
@@ -3364,6 +4562,22 @@ export function GraphView({ active = true }: { active?: boolean }) {
     }
   };
 
+  releaseFocusCameraRef.current = () => {
+    const hopper = hopperCamRef.current;
+    if (hopper?.raf) cancelAnimationFrame(hopper.raf);
+    hopperCamRef.current = null;
+    const ease = focusEaseRef.current;
+    if (ease) ease.camera = false;
+    if (gestureEndTimerRef.current) {
+      clearTimeout(gestureEndTimerRef.current);
+      gestureEndTimerRef.current = 0;
+    }
+    if (cameraGesturingRef.current) {
+      cameraGesturingRef.current = false;
+      if (useSvgRenderer) setPaintEdgesPlain(paintCacheRef.current, false);
+    }
+  };
+
   const onGraphPointerDown = (e: React.PointerEvent) => {
     if (useSvgRenderer) {
       onBgPointerDown(e);
@@ -3395,13 +4609,14 @@ export function GraphView({ active = true }: { active?: boolean }) {
     if (!n) return;
     e.stopPropagation();
     if (n.kind === "subgroup" && n.group) {
-      enterGroupLayer(n.group.id);
+      focusGroupInPlace(n.group.id);
     } else if (n.task) {
-      selectTask(n.task.id);
+      focusStep(n.task.id);
     }
   };
 
   const onGraphPointerLeave = () => {
+    hideHoverCard();
     if (useSvgRenderer) return;
     if (marqueeRef.current || dragNode.current) return;
     const el = containerRef.current;
@@ -3490,8 +4705,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
         break;
       }
       case "zoom": {
-        // Shift, pinch, or no depth. Shift+wheel often remaps to deltaX
-        // (deltaY=0) on Linux/WebKit/Chromium.
+        // Plain wheel, pinch, or Shift with depth off. wheelDeltaPx uses
+        // deltaY || deltaX so a Shift remap (deltaY=0) still zooms.
+        releaseFocusCameraRef.current();
         const pixels = wheelDeltaPx(e);
         if (pixels !== 0) {
           markCameraMoving();
@@ -3508,8 +4724,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
         break;
       }
       case "focusZ": {
-        // Plain scroll → focus Z
-        const step = e.deltaY < 0 ? -1 : e.deltaY > 0 ? 1 : 0;
+        // Shift+scroll → focus Z. Shift+wheel is often deltaX-only.
+        const delta = e.deltaY || e.deltaX;
+        const step = delta < 0 ? -1 : delta > 0 ? 1 : 0;
         if (step !== 0) {
           const live = depthLiveRef.current;
           const nextZ = Math.max(0, Math.min(live.maxWave, live.viewLayer + step));
@@ -3526,8 +4743,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
   if (!projectId) {
     return (
       <EmptyState
-        title="No project selected"
-        description="Select a project from the sidebar."
+        title="No system selected"
+        description="Select a system from the sidebar."
       />
     );
   }
@@ -3535,8 +4752,8 @@ export function GraphView({ active = true }: { active?: boolean }) {
   if (!groups.length) {
     return (
       <EmptyState
-        title="No task groups yet"
-        description="Create a task group in Edit outline — every task lives on a task group layer."
+        title="No processes yet"
+        description="Create a process in Edit outline — every step lives on a process layer."
       >
         <Button size="sm" onClick={() => openEditOutline()}>
           <ListTodo className="h-3.5 w-3.5" />
@@ -3545,6 +4762,17 @@ export function GraphView({ active = true }: { active?: boolean }) {
       </EmptyState>
     );
   }
+
+  const svgFocusVeil = (id: string) => {
+    const n = nodeById.get(id);
+    if (focusedGroupId) {
+      return groupSubtree?.has(n?.task?.groupId ?? n?.group?.id ?? "") ? 1 : 0;
+    }
+    return graphFocusTarget(
+      n?.task?.projectId ?? n?.group?.projectId ?? taskProjectMap.get(id),
+      focusedProjectId,
+    );
+  };
 
   const watermarkName = egoCenter
     ? egoCenter.name
@@ -3606,6 +4834,106 @@ export function GraphView({ active = true }: { active?: boolean }) {
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden overscroll-none">
+      <HopPager
+        presence="top"
+        open
+        label={
+          hopperKind === "step"
+            ? (selectedTask?.name ?? "")
+            : hopperKind === "process"
+              ? (focusedGroup?.name ?? "")
+              : (hopperProject?.name ?? "")
+        }
+        color={
+          hopperKind === "step"
+            ? null
+            : hopperKind === "process"
+              ? focusedGroup
+                ? groupColor(focusedGroup.id, groups)
+                : null
+              : hopperProject
+                ? projectColor(hopperProject, layerFolders)
+                : null
+        }
+        ariaLabel={
+          hopperKind === "step"
+            ? "Steps in this process"
+            : hopperKind === "process"
+              ? "Processes in this system"
+              : "Systems"
+        }
+        prevAriaLabel={
+          hopperKind === "step"
+            ? "Previous step"
+            : hopperKind === "process"
+              ? "Previous Process"
+              : "Previous System"
+        }
+        nextAriaLabel={
+          hopperKind === "step"
+            ? "Next step"
+            : hopperKind === "process"
+              ? "Next Process"
+              : "Next System"
+        }
+        items={
+          hopperKind === "step"
+            ? stepSiblings.map((t) => ({ id: t.id, label: t.name }))
+            : hopperKind === "process"
+              ? processSiblings.map((g) => ({
+                  id: g.id,
+                  label: g.name,
+                  color: groupColor(g.id, groups),
+                  count: allTasks.filter((t) => t.groupId === g.id).length,
+                }))
+              : layerProjects.map((p) => ({
+                  id: p.id,
+                  label: p.name,
+                  color: projectColor(p, layerFolders),
+                  count: allTasks.filter((t) => t.projectId === p.id).length,
+                }))
+        }
+        currentId={
+          hopperKind === "step"
+            ? (selectedTask?.id ?? null)
+            : hopperKind === "process"
+              ? focusedGroupId
+              : currentHopperId
+        }
+        onPick={
+          hopperKind === "step"
+            ? (id) => focusStep(id)
+            : hopperKind === "process"
+              ? (id) => focusGroupInPlace(id)
+              : (id) => hopToSystem(id)
+        }
+        onPrev={
+          hopperKind === "step"
+            ? stepPagerPrev
+              ? () => focusStep(stepPagerPrev.id)
+              : null
+            : hopperKind === "process"
+              ? processPrev
+                ? () => focusGroupInPlace(processPrev.id)
+                : null
+              : hopperPrevId
+                ? () => hopToSystem(hopperPrevId)
+                : null
+        }
+        onNext={
+          hopperKind === "step"
+            ? stepPagerNext
+              ? () => focusStep(stepPagerNext.id)
+              : null
+            : hopperKind === "process"
+              ? processNext
+                ? () => focusGroupInPlace(processNext.id)
+                : null
+              : hopperNextId
+                ? () => hopToSystem(hopperNextId)
+                : null
+        }
+      />
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-[11px] text-muted-foreground sm:px-4">
         {egoTaskId && egoCenter ? (
           <>
@@ -3618,15 +4946,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
                 settledKey.current = "";
                 setLivePos(new Map());
                 dragNode.current = null;
-                if (!showAll) {
-                  const gid = egoCenter.groupId;
-                  if (gid) setScopeGroupId(gid);
-                  setLayoutTick((n) => n + 1);
-                }
               }}
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              {showAll ? "All nodes" : "Task group layer"}
+              All nodes
             </Button>
             <span className="text-foreground">
               Ego: <strong>{egoCenter.name}</strong>
@@ -3638,32 +4961,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
             {forceBtn}
             {jostleBtn}
             {edgesBtn}
-            {!showAll && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-7 gap-1 px-2"
-                onClick={enterAllNodes}
-                title="Show every task in the project"
-              >
-                <Network className="h-3.5 w-3.5" />
-                All nodes
-              </Button>
-            )}
           </>
-        ) : allMode ? (
+        ) : (
           <>
             <span className="font-medium text-foreground/80">All nodes</span>
-            <Button
-              size="sm"
-              variant="secondary"
-              className="h-7 gap-1 px-2"
-              onClick={exitAllNodes}
-              title="Back to task group layers"
-            >
-              <Layers className="h-3.5 w-3.5" />
-              Task groups
-            </Button>
             {resetBtn}
             {forceBtn}
             {jostleBtn}
@@ -3672,7 +4973,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
               <>
                 <span
                   className="rounded-md border border-border bg-card/80 px-2 py-0.5 font-mono text-[10px] text-muted-foreground"
-                  title="Focus / max depth — scroll on graph (Shift+scroll zooms)"
+                  title="Focus / max depth — Shift+scroll on graph (scroll zooms)"
                   onWheel={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -3759,102 +5060,6 @@ export function GraphView({ active = true }: { active?: boolean }) {
               </>
             )}
           </>
-        ) : (
-          <>
-            <span className="font-medium text-foreground/80">Task group layer</span>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              className="h-7 w-7"
-              onClick={() => hopGroup(-1)}
-              aria-label="Previous task group"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <Select
-              value={breadcrumb[0]?.id ?? activeGroupId ?? undefined}
-              onValueChange={(id) => {
-                setScopeGroupId(id);
-                setEgoTaskId(null);
-              }}
-            >
-              <SelectTrigger className="h-7 w-[min(100%,11rem)] text-[11px]">
-                <SelectValue placeholder="Task group" />
-              </SelectTrigger>
-              <SelectContent>
-                {rootSections.map((sec) => (
-                  <SelectGroup key={sec.project.id}>
-                    {sec.label ? <SelectLabel>{sec.label}</SelectLabel> : null}
-                    {sec.roots.map((g) => (
-                      <SelectItem key={g.id} value={g.id} className="text-xs">
-                        <span className="inline-flex items-center gap-1.5">
-                          <span
-                            className="inline-block h-1.5 w-1.5 rounded-full"
-                            style={{ background: groupColor(g.id, groups) }}
-                          />
-                          {g.name}
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                ))}
-              </SelectContent>
-            </Select>
-            <div className="flex flex-wrap items-center gap-1">
-              {breadcrumb.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const parent = breadcrumb[breadcrumb.length - 2];
-                    if (parent) setScopeGroupId(parent.id);
-                  }}
-                  className="rounded-full border border-border px-2 py-0.5 text-[11px] hover:bg-secondary"
-                  title="Back to parent group"
-                >
-                  ← {breadcrumb[breadcrumb.length - 2]?.name}
-                </button>
-              )}
-              {activeGroup && (
-                <span className="rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] text-foreground">
-                  {activeGroup.name}
-                </span>
-              )}
-              {layerSubgroups.map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  onClick={() => enterGroupLayer(g.id)}
-                  className="rounded-full border border-border px-2 py-0.5 text-[11px] hover:bg-secondary"
-                  title={`Open ${g.name}`}
-                >
-                  {g.name}
-                </button>
-              ))}
-            </div>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              className="h-7 w-7"
-              onClick={() => hopGroup(1)}
-              aria-label="Next task group"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-            {resetBtn}
-            {forceBtn}
-            {jostleBtn}
-            {edgesBtn}
-            <Button
-              size="sm"
-              variant="secondary"
-              className="h-7 gap-1 px-2"
-              onClick={enterAllNodes}
-              title="Show every task in the project"
-            >
-              <Network className="h-3.5 w-3.5" />
-              All nodes
-            </Button>
-          </>
         )}
         <span className="ml-auto flex flex-wrap items-center gap-2">
           <div ref={findWrapRef} className="relative">
@@ -3937,6 +5142,19 @@ export function GraphView({ active = true }: { active?: boolean }) {
               </div>
             )}
           </div>
+          <IconButton
+            size="icon-xs"
+            type="button"
+            className="h-7 w-7"
+            variant={hideAllSystems ? "secondary" : "ghost"}
+            aria-pressed={hideAllSystems}
+            aria-label={hideAllSystems ? "Show all Systems" : "Hide all Systems"}
+            title={hideAllSystems ? "Show all Systems" : "Hide all Systems"}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => setHideAllSystems((v) => !v)}
+          >
+            {hideAllSystems ? <EyeOff /> : <Eye />}
+          </IconButton>
           <span
             className={cn(
               "text-[10px] tabular-nums",
@@ -3996,23 +5214,53 @@ export function GraphView({ active = true }: { active?: boolean }) {
         onWheel={onWheel}
         onDragStart={(e) => e.preventDefault()}
       >
+        <div
+          ref={hoverCardRef}
+          aria-hidden
+          className={cn(
+            "pointer-events-none absolute left-0 top-0 z-30 w-max max-w-[16rem] rounded-[10px] border border-border bg-card px-2.5 py-1.5",
+            hoverOn ? "opacity-100" : "opacity-0",
+          )}
+          style={{ transition: hoverFadeCss.current }}
+        >
+          {hoverCard ? (
+            <>
+              <div className="text-[12px] font-medium leading-snug text-foreground">
+                {hoverCard.name}
+              </div>
+              {hoverCard.description ? (
+                <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                  {hoverCard.description}
+                </div>
+              ) : null}
+              {hoverCard.pull > 0 ? (
+                <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                  Pull {hoverCard.pull.toFixed(2)}
+                </div>
+              ) : null}
+            </>
+          ) : null}
+        </div>
         {reachTip && (
           <div className="pointer-events-none absolute bottom-3 right-3 z-30 rounded-md border border-border bg-card/95 px-2 py-1 font-mono text-[10px] text-foreground shadow-sm">
             {reachTip}
           </div>
         )}
-        {isForce && showForces && (
+        <FloatPresence open={isForce && showForces}>
           <GraphForcePanel
             paramsRef={forceParamsRef}
             groupPhysicsRef={groupPhysicsRef}
             groupPullRef={groupPullRef}
             onWake={wakeSim}
+            onLookChange={onLookChange}
           />
-        )}
-        {isForce && showJostle && (
+        </FloatPresence>
+        <FloatPresence open={isForce && showJostle}>
           <GraphJostlePanel paramsRef={jostleParamsRef} onJostle={jostle} />
-        )}
-        {showEdges && <GraphEdgePanel onEdgeStyle={onEdgeStyle} />}
+        </FloatPresence>
+        <FloatPresence open={showEdges}>
+          <GraphEdgePanel onEdgeStyle={onEdgeStyle} />
+        </FloatPresence>
         {(allMode || !!egoTaskId) ? (
           <GraphGroupLegend
             rows={legendRows}
@@ -4020,7 +5268,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
             hiddenIds={hiddenGroupIds}
             isEffectivelyHidden={isEffectivelyHidden}
             onToggle={toggleHiddenGroup}
+            selectedId={focusedGroupId}
+            onSelect={focusGroupInPlace}
           />
+        ) : null}
+
+        {useSvgRenderer ? (
+          <div ref={graphGridRef} aria-hidden className="graph-dot-grid" />
         ) : null}
 
         {watermarkName ? (
@@ -4068,17 +5322,35 @@ export function GraphView({ active = true }: { active?: boolean }) {
             </marker>
           </defs>
           <g ref={cameraGRef} style={{ willChange: "transform" }}>
+            <g
+              style={{
+                opacity: hideAllSystems ? 0 : 1,
+                transition: HIDE_SYSTEMS_CSS,
+                pointerEvents: hideAllSystems ? "none" : undefined,
+              }}
+            >
             {layeredAllMode &&
               projectRegions.map((r) => {
                 const project = layerProjects.find((p) => p.id === r.projectId);
                 const tint = tintByProjectId.get(r.projectId);
-                const fill = graphRegionFill(appearanceTheme === "light");
+                const fill = graphRegionFill(appearanceTheme === "light", inkVivid);
                 const stroke =
                   appearanceTheme === "light"
                     ? PAPER_RULE
                     : (tint ?? "var(--app-border, #2a2e38)");
                 return (
-                  <g key={r.projectId} pointerEvents="none">
+                  <g
+                    key={r.projectId}
+                    pointerEvents="none"
+                    style={{
+                      opacity: focusedGroupId
+                        ? r.projectId === focusedGroupProjectId
+                          ? 1
+                          : 0
+                        : graphFocusTarget(r.projectId, focusedProjectId),
+                      transition: focusFadeCss.current,
+                    }}
+                  >
                     {groupPhysics ? (
                       <path
                         data-region-frame={r.projectId}
@@ -4118,7 +5390,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
                       fontSize={11}
                       fontWeight={600}
                     >
-                      {project?.name ?? "Project"}
+                      {project?.name ?? "System"}
                     </text>
                   </g>
                 );
@@ -4179,8 +5451,13 @@ export function GraphView({ active = true }: { active?: boolean }) {
                       : "color-mix(in oklab, var(--app-accent) 28%, transparent)"
                   : baseColor;
                 const stroke = hasSel ? solidStroke : `url(#${gid})`;
+                const edgeVeil =
+                  svgFocusVeil(e.from) === 0 || svgFocusVeil(e.to) === 0 ? 0 : 1;
                 return (
-                  <g key={`${e.from}->${e.to}:${e.kind ?? "dep"}`}>
+                  <g
+                    key={`${e.from}->${e.to}:${e.kind ?? "dep"}`}
+                    style={{ opacity: edgeVeil, transition: focusFadeCss.current }}
+                  >
                     {!hasSel && (
                       <defs>
                         <linearGradient
@@ -4301,6 +5578,10 @@ export function GraphView({ active = true }: { active?: boolean }) {
                 const nodeOpacity = onFocusFloor
                   ? 1
                   : Math.min(faded ? 0.72 : 1, depthOp);
+                const nodeVeil = svgFocusVeil(n.id);
+                const shadeOn =
+                  !!focusedGroupPaint &&
+                  !!groupSubtree?.has(n.task?.groupId ?? n.group?.id ?? "");
                 return (
                   <g
                     key={n.id}
@@ -4310,14 +5591,16 @@ export function GraphView({ active = true }: { active?: boolean }) {
                     onDoubleClick={(e) => {
                       e.stopPropagation();
                       if (n.kind === "subgroup" && n.group) {
-                        enterGroupLayer(n.group.id);
+                        focusGroupInPlace(n.group.id);
                       } else if (n.task) {
-                        selectTask(n.task.id);
+                        focusStep(n.task.id);
                       }
                     }}
                     style={{
                       cursor: "grab",
-                      pointerEvents: depthPointer ? undefined : "none",
+                      pointerEvents: depthPointer && nodeVeil > 0 ? undefined : "none",
+                      opacity: nodeVeil,
+                      transition: focusFadeCss.current,
                     }}
                   >
                     <rect
@@ -4325,10 +5608,27 @@ export function GraphView({ active = true }: { active?: boolean }) {
                       height={h}
                       rx={10}
                       fill={
-                        appearanceTheme === "light" || !n.projectTint
-                          ? graphCardFill(appearanceTheme === "light")
-                          : `color-mix(in oklab, ${n.projectTint} ${faded ? "12%" : "22%"}, ${GLASS_CARD_FILL})`
+                        shadeOn
+                          ? groupFocusCardFill(
+                              focusedGroupPaint!,
+                              appearanceTheme === "light",
+                              faded,
+                              graphCardFill(appearanceTheme === "light", inkVivid),
+                              inkVivid,
+                            )
+                          : appearanceTheme === "light" || !n.projectTint
+                            ? graphCardFill(appearanceTheme === "light", inkVivid)
+                            : projectCardTintFill(
+                                n.projectTint,
+                                faded,
+                                false,
+                                inkVivid,
+                                graphCardFill(false, inkVivid),
+                              )
                       }
+                      style={{
+                        transition: "fill 300ms cubic-bezier(0.22,0.61,0.36,1)",
+                      }}
                       stroke={
                         appearanceTheme === "light"
                           ? nodeSel || findId === n.id
@@ -4414,6 +5714,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
                 );
               })}
             </g>
+            </g>
             {marqueeBox && marqueeBox.w + marqueeBox.h > 0 && (
               <rect
                 x={marqueeBox.x}
@@ -4497,9 +5798,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
                   key={g.groupId}
                   type="button"
                   className="mr-2 text-foreground hover:underline"
-                  onClick={() => enterGroupLayer(g.groupId)}
+                  onClick={() => focusGroupInPlace(g.groupId)}
                 >
-                  {groups.find((x) => x.id === g.groupId)?.name ?? "Task group"}
+                  {groups.find((x) => x.id === g.groupId)?.name ?? "Process"}
                   <span className="text-muted-foreground">
                     {" "}
                     ({g.names.join(", ")})
@@ -4516,9 +5817,9 @@ export function GraphView({ active = true }: { active?: boolean }) {
                   key={g.groupId}
                   type="button"
                   className="mr-2 text-foreground hover:underline"
-                  onClick={() => enterGroupLayer(g.groupId)}
+                  onClick={() => focusGroupInPlace(g.groupId)}
                 >
-                  {groups.find((x) => x.id === g.groupId)?.name ?? "Task group"}
+                  {groups.find((x) => x.id === g.groupId)?.name ?? "Process"}
                   <span className="text-muted-foreground">
                     {" "}
                     ({g.names.join(", ")})
@@ -4530,6 +5831,7 @@ export function GraphView({ active = true }: { active?: boolean }) {
         </div>
       )}
       <GraphFpsOverlay active={active} />
+      <GraphQuickBuild active={active} onCreated={focusStep} />
     </div>
   );
 }

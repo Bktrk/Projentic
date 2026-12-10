@@ -148,7 +148,7 @@ export function CreateChecklistDialog({
           <DialogTitle>Create checklist</DialogTitle>
           <DialogDescription>
             Name your checklist and add steps in order. Only unlocked chain-root
-            tasks can be picked from the list on the right.
+            steps can be picked from the list on the right.
           </DialogDescription>
         </DialogHeader>
 
@@ -180,7 +180,7 @@ export function CreateChecklistDialog({
               size="sm"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder="New task name — Enter to add"
+              placeholder="New step name — Enter to add"
               autoCapitalize="sentences"
               autoCorrect="on"
               autoComplete="off"
@@ -193,7 +193,7 @@ export function CreateChecklistDialog({
               }}
             />
             <p className="mb-2 mt-1 text-[10px] text-muted-foreground">
-              Enter adds a new task · Esc closes
+              Enter adds a new step · Esc closes
             </p>
 
             <div
@@ -211,8 +211,8 @@ export function CreateChecklistDialog({
               {steps.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-border px-3 py-8 text-center text-xs text-muted-foreground">
                   {groups.length === 0
-                    ? "Add a task group in Edit outline first."
-                    : "Type a name or pick an unlocked task on the right."}
+                    ? "Add a process in Edit outline first."
+                    : "Type a name or pick an unlocked step on the right."}
                 </p>
               ) : (
                 <ol className="space-y-1">

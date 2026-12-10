@@ -22,6 +22,11 @@ import {
   DEFAULT_GROUP_PULL,
   normalizeGroupPull,
 } from "@/lib/graph-group-physics";
+import {
+  getHeatLook,
+  setHeatLook,
+  type HeatLook,
+} from "@/lib/graph-render/draw-dot-grid";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { GraphFloatingPanel } from "@/components/views/graph-floating-panel";
@@ -59,11 +64,23 @@ const GROW: {
   { dir: "free", icon: CircleDot, label: "Free" },
 ];
 
+const LOOK_SLIDERS: {
+  key: keyof HeatLook;
+  label: string;
+  hint: string;
+}[] = [
+  { key: "brightness", label: "Brightness", hint: "How bright the heat dots are" },
+  { key: "saturation", label: "Saturation", hint: "How colorful the heat dots are" },
+  { key: "intensity", label: "Intensity", hint: "How strong the heat glow is" },
+];
+
 type Props = {
   paramsRef: { current: ForceParams };
   groupPhysicsRef: { current: boolean };
   groupPullRef: { current: number };
   onWake: () => void;
+  /** Visual-only; does not wake physics. */
+  onLookChange: () => void;
 };
 
 /** Isolated from the graph render loop so slider drags keep pointer capture. */
@@ -72,6 +89,7 @@ export const GraphForcePanel = memo(function GraphForcePanel({
   groupPhysicsRef,
   groupPullRef,
   onWake,
+  onLookChange,
 }: Props) {
   const stored = useStore((s) => s.settings.graphForces);
   const grow = useStore((s) => s.settings.graphGrow ?? "right");
@@ -87,6 +105,7 @@ export const GraphForcePanel = memo(function GraphForcePanel({
   const [groupPull, setGroupPull] = useState(() =>
     normalizeGroupPull(storedPull ?? groupPullRef.current ?? DEFAULT_GROUP_PULL),
   );
+  const [heat, setHeat] = useState<HeatLook>(() => getHeatLook());
 
   const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pullTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -175,7 +194,7 @@ export const GraphForcePanel = memo(function GraphForcePanel({
         />
       </label>
       <label className="mb-2 flex cursor-pointer items-center justify-between gap-2">
-        <span className="text-[10px] text-muted-foreground">Group physics</span>
+        <span className="text-[10px] text-muted-foreground">Process physics</span>
         <Switch
           checked={groupPhysics}
           onCheckedChange={(v) => {
@@ -183,7 +202,7 @@ export const GraphForcePanel = memo(function GraphForcePanel({
             updateSettings({ graphGroupPhysics: v });
             onWake();
           }}
-          aria-label="Group physics"
+          aria-label="Process physics"
         />
       </label>
       {groupPhysics && (
@@ -192,7 +211,7 @@ export const GraphForcePanel = memo(function GraphForcePanel({
           title="Pull nodes toward their family center"
         >
           <span className="flex items-center justify-between text-[10px]">
-            <span className="text-muted-foreground">Group pull</span>
+            <span className="text-muted-foreground">Process pull</span>
             <span className="tabular-nums text-muted-foreground">{groupPull}</span>
           </span>
           <input
@@ -201,7 +220,7 @@ export const GraphForcePanel = memo(function GraphForcePanel({
             max={100}
             step={1}
             value={groupPull}
-            aria-label="Group pull"
+            aria-label="Process pull"
             onPointerDown={(e) => {
               e.stopPropagation();
             }}
@@ -243,6 +262,39 @@ export const GraphForcePanel = memo(function GraphForcePanel({
             />
           </label>
         ))}
+      </div>
+      <div className="mt-2 border-t border-border pt-2">
+        <span className="mb-1 block text-[10px] text-muted-foreground">Dots</span>
+        <div className="flex flex-col gap-1.5">
+          {LOOK_SLIDERS.map((s) => (
+            <label key={s.key} className="flex flex-col gap-0.5" title={s.hint}>
+              <span className="flex items-center justify-between text-[10px]">
+                <span className="text-muted-foreground">{s.label}</span>
+                <span className="tabular-nums text-muted-foreground">
+                  {heat[s.key].toFixed(2)}
+                </span>
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={2}
+                step={0.01}
+                value={heat[s.key]}
+                aria-label={s.label}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                }}
+                onChange={(e) => {
+                  const value = Number(e.target.value);
+                  setHeatLook({ [s.key]: value });
+                  setHeat(getHeatLook());
+                  onLookChange();
+                }}
+                className="tint-slider h-6 w-full cursor-pointer touch-auto"
+              />
+            </label>
+          ))}
+        </div>
       </div>
     </GraphFloatingPanel>
   );

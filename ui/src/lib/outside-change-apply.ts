@@ -385,7 +385,7 @@ async function applyParsedPayload(
     }
   } else if (isOutlineFile(clean)) {
     if (!boundId) {
-      throw new Error("No project bound to that file path");
+      throw new Error("No system bound to that file path");
     }
     applyOutlineHardReplace(boundId, clean);
   } else {

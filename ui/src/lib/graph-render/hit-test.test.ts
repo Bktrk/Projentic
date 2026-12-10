@@ -2,6 +2,12 @@
  * Hit-index unit tests. Run with `npm test` from ui/.
  * Same runner as graph-physics.test.ts (node + jiti).
  */
+import {
+  LOD_FULL_K,
+  LOD_HIT_MIN_SCREEN_PX,
+  lodHitSize,
+  lodSquareWorld,
+} from "./draw-nodes";
 import { NODE_H, NODE_W, depthVisualRect, rectsOverlap } from "./graph-geometry";
 import { buildHitIndex, hitTest, nodesInRect, type HitIndex } from "./hit-test";
 import type { Hit, SceneNode } from "./types";
@@ -16,6 +22,10 @@ function assert(cond: unknown, msg: string): asserts cond {
 
 function assertEqual<T>(a: T, b: T, msg: string) {
   if (a !== b) fail(`${msg}: ${String(a)} vs ${String(b)}`);
+}
+
+function assertClose(a: number, b: number, msg: string, eps = 1e-9) {
+  if (!(Math.abs(a - b) <= eps)) fail(`${msg}: ${a} vs ${b}`);
 }
 
 function assertDeepEqual(a: unknown, b: unknown, msg: string) {
@@ -440,6 +450,69 @@ function testMissingPosSkipped() {
   assertDeepEqual(nodesInRect(idx, -1000, -1000, 1000, 1000), [], "no pos rect");
 }
 
+function testLodHitUsesDrawnSizeAndFloor() {
+  const n = sceneNode({ id: "a" });
+  const p = { x: 200, y: 100 };
+  const idx = indexOf([n], [["a", p]]);
+  const c = cardCenterWorld(p, n);
+
+  assertDeepEqual(
+    hitTest(idx, c.x, c.y, LOD_FULL_K),
+    { kind: "node", id: "a" },
+    "center at k=0.5",
+  );
+  const cardLeft = c.x - NODE_W / 2 + 1;
+  assertDeepEqual(
+    hitTest(idx, cardLeft, c.y, LOD_FULL_K),
+    { kind: "node", id: "a" },
+    "card edge still hits at k=0.5",
+  );
+
+  const k = 0.25;
+  const size = { hw: 0, hh: 0, rx: 0 };
+  lodHitSize(1, k, 1, size);
+  assertDeepEqual(
+    hitTest(idx, c.x, c.y, k),
+    { kind: "node", id: "a" },
+    "square center hits",
+  );
+  assertEqual(
+    hitTest(idx, cardLeft, c.y, k),
+    null,
+    "old card edge misses the square",
+  );
+
+  const drawnHalf = lodSquareWorld(k) / 2;
+  const floorHalf = LOD_HIT_MIN_SCREEN_PX / k / 2;
+  assert(floorHalf > drawnHalf, "floor is larger than the square");
+  assertClose(size.hw, floorHalf, "hit half uses the 16px floor");
+  const insideFloor = c.x + (drawnHalf + floorHalf) / 2;
+  assertDeepEqual(
+    hitTest(idx, insideFloor, c.y, k),
+    { kind: "node", id: "a" },
+    "point outside the square but inside the hit floor",
+  );
+  assertEqual(
+    hitTest(idx, c.x + floorHalf + 2, c.y, k),
+    null,
+    "past the hit floor misses",
+  );
+
+  const pinned = sceneNode({ id: "p", pinned: true });
+  const idxP = indexOf([pinned], [["p", p]]);
+  const pin = pinWorld(p, pinned);
+  assertDeepEqual(
+    hitTest(idxP, pin.x, pin.y, LOD_FULL_K),
+    { kind: "pin", id: "p" },
+    "pin hits at full card zoom",
+  );
+  assertEqual(
+    hitTest(idxP, pin.x, pin.y, k),
+    null,
+    "pin chrome is not hittable in square mode",
+  );
+}
+
 function testThousandMatchesBrute() {
   const rand = mulberry32(0xc0ffee);
   const nodes: SceneNode[] = [];
@@ -520,6 +593,7 @@ const tests: [string, () => void][] = [
   ["marquee overlap uses depthVisualRect", testMarqueeDepthVisualRect],
   ["marquee edge-touch is a miss", testMarqueeEdgeTouchMiss],
   ["nodes without positions are omitted", testMissingPosSkipped],
+  ["lod hit uses drawn size with a 16px floor", testLodHitUsesDrawnSizeAndFloor],
   ["1000-node random index matches brute force", testThousandMatchesBrute],
 ];
 

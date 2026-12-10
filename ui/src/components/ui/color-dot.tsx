@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import { displayColor } from "@/lib/color";
 import { useStore } from "@/lib/store";
+import { useVivid } from "@/lib/vivid";
 
 export function ColorDot({
   color,
@@ -12,6 +13,7 @@ export function ColorDot({
   title?: string;
 }) {
   const theme = useStore((s) => s.settings.theme);
+  useVivid();
   // Dots stay closer to stored hex but still white-balanced for light greens.
   const painted = displayColor(color, theme);
   return (

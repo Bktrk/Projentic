@@ -99,6 +99,8 @@ export function drawEdges(
 ): void {
   for (let i = 0; i < edges.length; i++) {
     const edge = edges[i];
+    const veil = edge.groupOpacity ?? 1;
+    if (veil <= 0) continue;
     const clipped = clipEnds(edge.from, edge.to, nodes, pos);
     if (!clipped) continue;
     if (clipped.fromOp <= 0 || clipped.toOp <= 0) continue;
@@ -117,7 +119,7 @@ export function drawEdges(
     const lineEndY = end.y - uy * cut;
 
     ctx.save();
-    ctx.globalAlpha = edge.opacity;
+    ctx.globalAlpha *= edge.opacity * veil;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     ctx.lineWidth = edge.width;

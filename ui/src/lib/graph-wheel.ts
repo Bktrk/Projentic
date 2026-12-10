@@ -44,8 +44,15 @@ export function wheelHeldAfter(
  * 1. Marquee or a zero-delta event → none
  * 2. Depth + held Ctrl (not Shift, not Alt) → reachBack
  * 3. Depth + held Alt (not Shift, not Ctrl) → reachAhead
- * 4. Shift, trackpad pinch, or depth off → zoom
- * 5. Plain scroll with depth on → focusZ
+ * 4. Trackpad pinch (ctrl/meta on the event, Ctrl not held) → zoom
+ * 5. Shift + depth on → focusZ
+ * 6. Plain wheel, or Shift with depth off → zoom
+ *
+ * Pinch reads the incoming Ctrl latch, not the post-Shift latch: Shift
+ * cancels a real hold, and the wheel still reports ctrlKey, which would
+ * otherwise look like a pinch and steal focusZ. Shift+wheel is often
+ * deltaX-only (deltaY 0) on Linux/Windows. Callers that zoom or step
+ * focusZ must use `deltaY || deltaX`, not deltaY alone.
  */
 export function wheelMode(e: WheelModeEvent, s: WheelModeState): WheelMode {
   if (s.marquee) return "none";
@@ -53,10 +60,11 @@ export function wheelMode(e: WheelModeEvent, s: WheelModeState): WheelMode {
 
   const shift = e.shiftKey;
   const { ctrlHeld: ctrlDown, altHeld: altDown } = wheelHeldAfter(e, s);
-  const pinchZoom = (e.ctrlKey || e.metaKey) && !ctrlDown;
+  const pinchZoom = (e.ctrlKey || e.metaKey) && !s.ctrlHeld;
 
   if (s.depthActive && ctrlDown && !shift && !altDown) return "reachBack";
   if (s.depthActive && altDown && !shift && !ctrlDown) return "reachAhead";
-  if (shift || pinchZoom || !s.depthActive) return "zoom";
-  return "focusZ";
+  if (pinchZoom) return "zoom";
+  if (shift && s.depthActive) return "focusZ";
+  return "zoom";
 }

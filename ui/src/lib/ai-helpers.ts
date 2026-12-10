@@ -55,7 +55,7 @@ export function suggestRelatedTasks(name: string, description: string): string[]
     return parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1));
   }
 
-  const base = name.replace(/[.!?]+$/, "").trim() || "Task";
+  const base = name.replace(/[.!?]+$/, "").trim() || "Step";
   return [
     `Clarify scope for “${base}”`,
     `Draft initial approach`,

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ElementType } from "react";
 import {
   CheckSquare,
   Layers,
@@ -18,6 +18,14 @@ import { Input } from "@/components/ui/input";
 import { markdownSnippet } from "@/lib/markdown-snippet";
 import { cn } from "@/lib/utils";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import {
+  projectChoiceClass,
+  projectChoiceStyle,
+  useProjectPaint,
+} from "@/components/ui/project-choice";
+import { SectionHeader } from "@/components/ui/section-header";
+import { projectColor } from "@/lib/types";
+import { requestOutlineReveal } from "@/components/tasks/outline-reveal";
 
 type Hit =
   | { kind: "task"; id: string; title: string; hint?: string; projectId: string }
@@ -35,6 +43,7 @@ const MAX_PER_PROJECT = 6;
 export function GlobalSearch() {
   const projectId = useStore((s) => s.activeProjectId);
   const layerProjects = useOnLayerProjects();
+  const layerFolders = useStore((s) => s.layerFolders ?? []);
   const tasks = useLayerTasks();
   const groups = useLayerGroups();
   const notes = useLayerNotes();
@@ -121,7 +130,7 @@ export function GlobalSearch() {
             id: t.id,
             title: t.name,
             projectId: t.projectId,
-            hint: `${count} task${count === 1 ? "" : "s"}`,
+            hint: `${count} step${count === 1 ? "" : "s"}`,
           });
           if (tagHits.length >= MAX_PER_PROJECT) break;
         }
@@ -177,6 +186,7 @@ export function GlobalSearch() {
     if (hit.kind === "task") {
       selectTask(hit.id);
       setView("list");
+      requestOutlineReveal(hit.id);
     } else if (hit.kind === "group") {
       openGroupGraph(hit.id);
     } else if (hit.kind === "note") {
@@ -217,10 +227,10 @@ export function GlobalSearch() {
         }}
         onFocus={() => setOpen(true)}
         placeholder={
-          layerProjects.length > 1 ? "Search layers…" : "Search project…"
+          layerProjects.length > 1 ? "Search layers…" : "Search system…"
         }
         className="h-8 pl-8 text-xs"
-        aria-label="Search on-layer projects"
+        aria-label="Search on-layer systems"
         autoComplete="off"
       />
 
@@ -238,32 +248,45 @@ export function GlobalSearch() {
               {projectBlocks.map((block) => (
                 <div key={block.project.id} className="py-0.5">
                   {block.label ? (
-                    <p className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-foreground/80">
-                      {block.label}
-                    </p>
+                    <SectionHeader
+                      name={block.label}
+                      count={
+                        block.tasks.length +
+                        block.groups.length +
+                        block.notes.length +
+                        block.tags.length
+                      }
+                      systemColor={projectColor(block.project, layerFolders)}
+                      className="px-3 py-1"
+                      nameClassName="text-[10px] font-semibold"
+                    />
                   ) : null}
                   <ResultSection
-                    label="Tasks"
+                    label="Steps"
                     icon={CheckSquare}
                     hits={block.tasks}
+                    color={projectColor(block.project, layerFolders)}
                     onPick={go}
                   />
                   <ResultSection
-                    label="Groups"
+                    label="Processes"
                     icon={Layers}
                     hits={block.groups}
+                    color={projectColor(block.project, layerFolders)}
                     onPick={go}
                   />
                   <ResultSection
                     label="Notes"
                     icon={NotebookPen}
                     hits={block.notes}
+                    color={projectColor(block.project, layerFolders)}
                     onPick={go}
                   />
                   <ResultSection
                     label="Tags"
                     icon={Tags}
                     hits={block.tags}
+                    color={projectColor(block.project, layerFolders)}
                     onPick={go}
                   />
                 </div>
@@ -280,13 +303,16 @@ function ResultSection({
   label,
   icon: Icon,
   hits,
+  color,
   onPick,
 }: {
   label: string;
-  icon: React.ElementType;
+  icon: ElementType;
   hits: Hit[];
+  color: string;
   onPick: (h: Hit) => void;
 }) {
+  const painted = useProjectPaint(color);
   if (!hits.length) return null;
   return (
     <div className="px-1 py-1">
@@ -301,9 +327,11 @@ function ResultSection({
               type="button"
               role="option"
               className={cn(
-                "flex w-full min-w-0 flex-col rounded-lg px-2.5 py-1.5 text-left transition-colors",
-                "hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none",
+                "flex w-full min-w-0 flex-col rounded-lg px-2.5 py-1.5 text-left",
+                projectChoiceClass,
+                "focus-visible:outline-none",
               )}
+              style={projectChoiceStyle(painted)}
               onClick={() => onPick(h)}
             >
               <MiddleTruncate className="text-xs font-medium text-foreground">

@@ -4,12 +4,10 @@ import {
   Trash2,
   CornerDownRight,
   GripVertical,
-  ChevronRight,
-  ChevronDown,
   X,
 } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { useProjectGroups } from "@/lib/selectors";
+import { useProjectGroups, useProjectTasks } from "@/lib/selectors";
 import { groupColor, MAX_GROUPS_PER_PROJECT } from "@/lib/types";
 import {
   canAddSubgroup,
@@ -25,6 +23,7 @@ import { Panel } from "@/components/ui/panel";
 import { HslColorControl } from "@/components/ui/hsl-color-control";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { ColorDot } from "@/components/ui/color-dot";
+import { SectionHeader } from "@/components/ui/section-header";
 import { cn } from "@/lib/utils";
 
 import {
@@ -34,7 +33,6 @@ import {
   gripHandleClassName,
   onPointerDrop,
   startGripDrag,
-  usePointerDropHover,
 } from "@/lib/drag-drop";
 
 interface GroupsEditorProps {
@@ -56,6 +54,7 @@ export function GroupsEditor({
   focusId = null,
 }: GroupsEditorProps) {
   const groups = useProjectGroups(projectId);
+  const tasks = useProjectTasks(projectId);
   const createGroup = useStore((s) => s.createGroup);
   const updateGroup = useStore((s) => s.updateGroup);
   const deleteGroup = useStore((s) => s.deleteGroup);
@@ -82,14 +81,7 @@ export function GroupsEditor({
     id: string;
     mode: "into" | "before" | "after";
   } | null>(null);
-  const hover = usePointerDropHover();
-  const shownDrop =
-    dragId && hover && (hover.zone === "row" || hover.zone === "group")
-      ? {
-          id: hover.id,
-          mode: (hover.mode ?? "into") as "into" | "before" | "after",
-        }
-      : dropTarget;
+  const shownDrop = dropTarget;
 
   const flatAll = useMemo(
     () => flattenGroupTree(groups, projectId),
@@ -209,8 +201,8 @@ export function GroupsEditor({
     <div className={cn("space-y-2", className)}>
       {emphasize && groups.length === 0 && (
         <div className="rounded-lg border border-primary/40 bg-primary/10 px-2.5 py-2 text-[11px] leading-snug text-foreground">
-          Create at least one task group before you can add tasks. Use the nest
-          button on a group to start adding under it.
+          Create at least one process before you can add steps. Use the nest
+          button on a process to start adding under it.
         </div>
       )}
       <div className="space-y-1.5">
@@ -241,7 +233,7 @@ export function GroupsEditor({
             placeholder={
               addParent
                 ? `Name — Enter adds under ${addParent.name}`
-                : "New top-level task group"
+                : "New top-level process"
             }
             autoCapitalize="sentences"
             autoCorrect="on"
@@ -270,7 +262,7 @@ export function GroupsEditor({
             className="h-8 shrink-0"
             onClick={submit}
             disabled={!draft.trim() || !addCheck.ok}
-            title={!addCheck.ok ? addCheck.reason : "Add task group"}
+            title={!addCheck.ok ? addCheck.reason : "Add process"}
           >
             <Plus className="h-3.5 w-3.5" />
             Add
@@ -293,7 +285,7 @@ export function GroupsEditor({
       >
         {groups.length === 0 && (
           <p className="px-2 py-3 text-xs text-muted-foreground">
-            No task groups yet. Type a name and press Enter. Nest with the
+            No processes yet. Type a name and press Enter. Nest with the
             corner button, then keep typing.
           </p>
         )}
@@ -339,7 +331,7 @@ export function GroupsEditor({
                     dragId === g.id,
                     isDropInto || isDropBefore || isDropAfter,
                     isDropInto ? "into" : isDropBefore ? "before" : isDropAfter ? "after" : null,
-                    "gap-1 px-1 py-1",
+                    "gap-1 px-1 py-1 data-[drag-source]:opacity-50 data-[drop-over]:bg-primary/10 data-[drop-over]:ring-1 data-[drop-over]:ring-primary/30 data-[drop-mode=before]:border-t-2 data-[drop-mode=before]:border-primary data-[drop-mode=after]:border-b-2 data-[drop-mode=after]:border-primary data-[drop-mode=into]:ring-2 data-[drop-mode=into]:ring-primary/40",
                     isAddRoot && "ring-1 ring-primary/40 bg-primary/5",
                   )}
                   style={{ paddingLeft: 4 + g.depth * 14 }}
@@ -347,8 +339,9 @@ export function GroupsEditor({
                   <span
                     draggable
                     onPointerDown={(e) => {
+                      (e.currentTarget.closest("[data-drop-id]") as HTMLElement | null)?.setAttribute("data-drag-source", "");
+                      dragIdRef.current = g.id;
                       startGripDrag(e, [g.id], "group");
-                      setDragId(g.id);
                     }}
                     onDragStart={(e) => {
                       e.dataTransfer.effectAllowed = "move";
@@ -365,73 +358,75 @@ export function GroupsEditor({
                   >
                     <GripVertical className="h-3.5 w-3.5" />
                   </span>
-                  {hasKids ? (
-                    <button
-                      type="button"
-                      className="flex h-6 w-5 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground"
-                      onClick={() => toggleCollapse(g.id)}
-                      aria-label={isCollapsed ? "Expand" : "Collapse"}
-                    >
-                      {isCollapsed ? (
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                  ) : (
-                    <span className="inline-block w-5 shrink-0" />
-                  )}
-                  {g.parentId ? (
-                    <span className="flex h-7 w-8 shrink-0 items-center justify-center">
-                      <ColorDot
-                        color={groupColor(g.id, groups)}
-                        className="h-3.5 w-3.5"
-                        title="Follows parent color"
+                  <SectionHeader
+                    name={
+                      <Input
+                        size="sm"
+                        value={g.name}
+                        onChange={(e) =>
+                          updateGroup(g.id, { name: e.target.value })
+                        }
+                        className="min-w-0 flex-1"
+                        aria-label={`Rename ${g.name}`}
                       />
-                    </span>
-                  ) : (
-                    <HslColorControl
-                      value={groupColor(g.id, groups)}
-                      onChange={(hex) => updateGroup(g.id, { color: hex })}
-                      title={`Color for ${g.name}`}
-                    />
-                  )}
-                  <Input
-                    size="sm"
-                    value={g.name}
-                    onChange={(e) => updateGroup(g.id, { name: e.target.value })}
-                    className="min-w-0 flex-1"
-                    aria-label={`Rename ${g.name}`}
-                  />
-                  <IconButton
-                    type="button"
-                    variant={isAddRoot ? "secondary" : "ghost"}
-                    title={
-                      childOk.ok
-                        ? isAddRoot
-                          ? `Adding under ${g.name} — type names above`
-                          : `Start adding nested groups under ${g.name}`
-                        : childOk.reason
                     }
-                    disabled={!childOk.ok}
-                    onClick={() => setRoot(isAddRoot ? null : g.id)}
+                    count={tasks.filter((t) => t.groupId === g.id).length}
+                    collapsed={isCollapsed}
+                    canCollapse={hasKids}
+                    onToggle={
+                      hasKids ? () => toggleCollapse(g.id) : undefined
+                    }
+                    foldLabel=""
+                    leading={
+                      g.parentId ? (
+                        <span className="flex h-7 w-8 shrink-0 items-center justify-center">
+                          <ColorDot
+                            color={groupColor(g.id, groups)}
+                            className="h-3.5 w-3.5"
+                            title="Follows parent color"
+                          />
+                        </span>
+                      ) : (
+                        <HslColorControl
+                          value={groupColor(g.id, groups)}
+                          onChange={(hex) => updateGroup(g.id, { color: hex })}
+                          title={`Color for ${g.name}`}
+                        />
+                      )
+                    }
+                    className="min-w-0 flex-1 px-0"
+                    nameClassName="normal-case tracking-normal"
                   >
-                    <CornerDownRight
-                      className={cn(
-                        isAddRoot ? "text-primary" : "text-muted-foreground",
-                      )}
-                    />
-                  </IconButton>
-                  <IconButton
-                    type="button"
-                    title={`Delete ${g.name} (and its nested task groups)`}
-                    onClick={() => {
-                      if (addParentId === g.id) setAddParentId(null);
-                      deleteGroup(g.id);
-                    }}
-                  >
-                    <Trash2 className="text-muted-foreground" />
-                  </IconButton>
+                    <IconButton
+                      type="button"
+                      variant={isAddRoot ? "secondary" : "ghost"}
+                      title={
+                        childOk.ok
+                          ? isAddRoot
+                            ? `Adding under ${g.name} — type names above`
+                            : `Start adding nested processes under ${g.name}`
+                          : childOk.reason
+                      }
+                      disabled={!childOk.ok}
+                      onClick={() => setRoot(isAddRoot ? null : g.id)}
+                    >
+                      <CornerDownRight
+                        className={cn(
+                          isAddRoot ? "text-primary" : "text-muted-foreground",
+                        )}
+                      />
+                    </IconButton>
+                    <IconButton
+                      type="button"
+                      title={`Delete ${g.name} (and its nested processes)`}
+                      onClick={() => {
+                        if (addParentId === g.id) setAddParentId(null);
+                        deleteGroup(g.id);
+                      }}
+                    >
+                      <Trash2 className="text-muted-foreground" />
+                    </IconButton>
+                  </SectionHeader>
                 </div>
                 {isDropAfter && (
                   <div className={cn(dropIndicatorClassName(), "mt-0.5")} />

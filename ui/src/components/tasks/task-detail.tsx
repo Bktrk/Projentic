@@ -50,6 +50,7 @@ import {
 } from "@/lib/types";
 import { formatDate, readFileAsDataUrl, cn, safeImageSrc } from "@/lib/utils";
 import { GroupSelect } from "@/components/groups/group-select";
+import { SectionHeader } from "@/components/ui/section-header";
 import { TagsEditorDialog } from "@/components/tags/tags-editor";
 import { MultiTaskDetail } from "@/components/tasks/multi-task-detail";
 import {
@@ -171,7 +172,7 @@ function SingleTaskDetail() {  const task = useSelectedTask();
         ? `Added tags: ${newNames.join(", ")}`
         : existingIds.length
           ? "Matched existing tags."
-          : "No tag suggestions for this task.",
+          : "No tag suggestions for this step.",
     );
   };
 
@@ -191,13 +192,13 @@ function SingleTaskDetail() {  const task = useSelectedTask();
     }
     setAiMsg(
       created
-        ? `Created ${created} related tasks (chained relationships).`
-        : "Could not create related tasks.",
+        ? `Created ${created} related steps (chained relationships).`
+        : "Could not create related steps.",
     );
   };
 
   const groupName = (id: string) =>
-    groups.find((g) => g.id === id)?.name ?? "Task group";
+    groups.find((g) => g.id === id)?.name ?? "Process";
 
   const exportDescriptionMd = async () => {
     setMdBusy(true);
@@ -236,7 +237,7 @@ function SingleTaskDetail() {  const task = useSelectedTask();
   return (
     <DetailPanel>
       <DetailPanelHeader
-        title="Task details"
+        title="Step details"
         onClose={() => selectTask(null)}
       />
 
@@ -264,10 +265,10 @@ function SingleTaskDetail() {  const task = useSelectedTask();
                   onClick={() => openGroupGraph(task.groupId)}
                 >
                   <Network className="h-3 w-3 shrink-0" />
-                  <span className="truncate">Task group</span>
+                  <span className="truncate">Process</span>
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>View task groups graph</TooltipContent>
+              <TooltipContent>View processes graph</TooltipContent>
             </Tooltip>
             {hasDependencyLinks && (
               <Tooltip>
@@ -365,7 +366,7 @@ function SingleTaskDetail() {  const task = useSelectedTask();
                 />
               </div>
               <p className="text-[10px] leading-snug text-muted-foreground">
-                Node weight: this task plus everything that rides on it. The
+                Node weight: this step plus everything that rides on it. The
                 start of a chain is always the highest. No 100 cap.
               </p>
             </Section>
@@ -381,7 +382,7 @@ function SingleTaskDetail() {  const task = useSelectedTask();
               }
             />
           </Field>
-          <Field label="Task group">
+          <Field label="Process">
             <GroupSelect
               projectId={task.projectId}
               value={task.groupId}
@@ -586,7 +587,7 @@ function SingleTaskDetail() {  const task = useSelectedTask();
               Suggest tags
             </Button>
             <Button size="sm" variant="secondary" onClick={applyRelatedTasks}>
-              Break into tasks
+              Break into steps
             </Button>
           </div>
           {aiMsg && (
@@ -599,7 +600,7 @@ function SingleTaskDetail() {  const task = useSelectedTask();
           <div className="space-y-1.5">
             <Label className="flex items-center gap-1 text-muted-foreground">
               <ArrowDownLeft className="h-3 w-3" />
-              Depends on (task groups)
+              Depends on (processes)
             </Label>
             {dependsOnGroups.length === 0 ? (
               <p className="text-[11px] text-muted-foreground">
@@ -612,20 +613,14 @@ function SingleTaskDetail() {  const task = useSelectedTask();
                     key={groupId}
                     className="rounded-lg border border-border bg-card/60 p-2"
                   >
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 text-left text-xs font-medium hover:text-primary"
-                      onClick={() => openEgoGraph(task.id)}
-                    >
-                      <span
-                        className="inline-block h-2 w-2 rounded-full"
-                        style={{ background: groupColor(groupId, groups) }}
-                      />
-                      {groupName(groupId)}
-                      <span className="ml-auto text-[10px] text-muted-foreground tabular">
-                        {tasks.length}
-                      </span>
-                    </button>
+                    <SectionHeader
+                      name={groupName(groupId)}
+                      count={tasks.length}
+                      color={groupColor(groupId, groups)}
+                      onSelect={() => openEgoGraph(task.id)}
+                      className="px-0"
+                      nameClassName="text-xs font-medium normal-case tracking-normal text-foreground hover:text-primary"
+                    />
                     <ul className="mt-1 space-y-0.5 pl-4">
                       {tasks.map((t) => (
                         <li key={t.id}>
@@ -648,7 +643,7 @@ function SingleTaskDetail() {  const task = useSelectedTask();
           <div className="space-y-1.5">
             <Label className="flex items-center gap-1 text-muted-foreground">
               <ArrowUpRight className="h-3 w-3" />
-              Precedes (task groups)
+              Precedes (processes)
             </Label>
             {neededByGroups.length === 0 ? (
               <p className="text-[11px] text-muted-foreground">
@@ -661,20 +656,14 @@ function SingleTaskDetail() {  const task = useSelectedTask();
                     key={groupId}
                     className="rounded-lg border border-border bg-card/60 p-2"
                   >
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 text-left text-xs font-medium hover:text-primary"
-                      onClick={() => openEgoGraph(task.id)}
-                    >
-                      <span
-                        className="inline-block h-2 w-2 rounded-full"
-                        style={{ background: groupColor(groupId, groups) }}
-                      />
-                      {groupName(groupId)}
-                      <span className="ml-auto text-[10px] text-muted-foreground tabular">
-                        {tasks.length}
-                      </span>
-                    </button>
+                    <SectionHeader
+                      name={groupName(groupId)}
+                      count={tasks.length}
+                      color={groupColor(groupId, groups)}
+                      onSelect={() => openEgoGraph(task.id)}
+                      className="px-0"
+                      nameClassName="text-xs font-medium normal-case tracking-normal text-foreground hover:text-primary"
+                    />
                     <ul className="mt-1 space-y-0.5 pl-4">
                       {tasks.map((t) => (
                         <li key={t.id}>
@@ -704,7 +693,7 @@ function SingleTaskDetail() {  const task = useSelectedTask();
           onClick={() => setConfirmDelete(true)}
         >
           <Trash2 className="h-3.5 w-3.5" />
-          Delete task
+          Delete step
         </Button>
       </div>
 
@@ -724,7 +713,7 @@ function SingleTaskDetail() {  const task = useSelectedTask();
       <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Delete task?</DialogTitle>
+            <DialogTitle>Delete step?</DialogTitle>
             <DialogDescription>
               “{task.name}” will be permanently removed. This cannot be undone.
             </DialogDescription>
@@ -745,7 +734,7 @@ function SingleTaskDetail() {  const task = useSelectedTask();
                 setConfirmDelete(false);
               }}
             >
-              Delete task
+              Delete step
             </Button>
           </div>
         </DialogContent>

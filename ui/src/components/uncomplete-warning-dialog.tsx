@@ -33,7 +33,7 @@ export function UncompleteWarningDialog() {
                 Uncomplete “{warning.taskName}”?
               </DialogTitle>
               <DialogDescription>
-                These tasks depend on it and are currently{" "}
+                These steps depend on it and are currently{" "}
                 <strong>In Progress</strong>. If you continue, they will be
                 locked in place (not moved) and hidden on the board until you
                 unhide locked cards — and until this dependency is completed

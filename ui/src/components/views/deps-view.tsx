@@ -248,12 +248,20 @@ export function DepsView() {
   applyDropRef.current = applyDrop;
 
   useEffect(() => {
+    let hot: HTMLElement | null = null;
     const onMove = (e: PointerEvent) => {
       const hit = hitPointerDrop(e.clientX, e.clientY);
-      setHoverHalf(hit?.zone === "rel" ? (hit.id as DropHalf) : null);
+      const next = hit?.zone === "rel" ? hit.el : null;
+      if (hot === next) return;
+      if (hot) delete hot.dataset.dropOver;
+      hot = next;
+      if (next) next.dataset.dropOver = "";
     };
     window.addEventListener("pointermove", onMove);
-    return () => window.removeEventListener("pointermove", onMove);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      if (hot) delete hot.dataset.dropOver;
+    };
   }, []);
 
   useEffect(() => {
@@ -306,8 +314,8 @@ export function DepsView() {
   if (!projectId) {
     return (
       <EmptyState
-        title="No project selected"
-        description="Select a project from the sidebar."
+        title="No system selected"
+        description="Select a system from the sidebar."
       />
     );
   }
@@ -364,8 +372,8 @@ export function DepsView() {
           }}
         >
           <div className="absolute inset-0 z-[1] grid grid-cols-2">
-            <div data-drop-rel="left" className="min-h-0" />
-            <div data-drop-rel="right" className="min-h-0" />
+            <div data-drop-rel="left" className="min-h-0 data-[drop-over]:bg-primary/10" />
+            <div data-drop-rel="right" className="min-h-0 data-[drop-over]:bg-primary/10" />
           </div>
           <div className="pointer-events-none absolute inset-0 grid grid-cols-2">
             <div
@@ -606,7 +614,7 @@ function DropPocket({
     <div
       data-drop-rel={zone}
       className={cn(
-        "rounded-xl border border-dashed border-border bg-card/50 px-3 py-2.5",
+        "rounded-xl border border-dashed border-border bg-card/50 px-3 py-2.5 data-[drop-over]:border-primary data-[drop-over]:bg-primary/10",
         hover && "border-primary bg-primary/10",
       )}
       onDragOver={onDragOver}
@@ -641,7 +649,7 @@ function DropPocket({
                   <MiddleTruncate className="text-sm font-semibold">{top.name}</MiddleTruncate>
                   <p className="flex min-w-0 items-baseline text-[11px] text-muted-foreground">
                     <MiddleTruncate className="min-w-0 flex-1">
-                      {groupById.get(top.groupId)?.name ?? "Task group"}
+                      {groupById.get(top.groupId)?.name ?? "Process"}
                     </MiddleTruncate>
                     {tasks.length > 1 && (
                       <span className="shrink-0 tabular"> · {tasks.length} linked</span>
@@ -736,7 +744,7 @@ function FocusStack({
               <MiddleTruncate className="text-sm font-semibold">{top.name}</MiddleTruncate>
               <p className="flex min-w-0 items-baseline text-[11px] text-muted-foreground">
                 <MiddleTruncate className="min-w-0 flex-1">
-                  {groupById.get(top.groupId)?.name ?? "Task group"}
+                  {groupById.get(top.groupId)?.name ?? "Process"}
                 </MiddleTruncate>
                 {tasks.length > 1 && (
                   <span className="shrink-0 tabular"> · {tasks.length} focused</span>

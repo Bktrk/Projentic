@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Group,
   Panel,
@@ -44,6 +44,42 @@ function remFromPixels(px: number): number {
 
 function clampRem(v: number, min: number, max: number) {
   return Math.max(min, Math.min(max, Math.round(v * 100) / 100));
+}
+
+/** Keep the right rail mounted through its exit so width and slide can ease. */
+function useRailPresence(open: boolean) {
+  const [mounted, setMounted] = useState(open);
+  const [phase, setPhase] = useState<"open" | "closed">(open ? "open" : "closed");
+
+  useLayoutEffect(() => {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (open) {
+      setMounted(true);
+      if (reduce) {
+        setPhase("open");
+        return;
+      }
+      setPhase("closed");
+      let inner = 0;
+      const outer = requestAnimationFrame(() => {
+        inner = requestAnimationFrame(() => setPhase("open"));
+      });
+      return () => {
+        cancelAnimationFrame(outer);
+        if (inner) cancelAnimationFrame(inner);
+      };
+    }
+    if (reduce) {
+      setPhase("closed");
+      setMounted(false);
+      return;
+    }
+    setPhase("closed");
+    const t = window.setTimeout(() => setMounted(false), 260);
+    return () => window.clearTimeout(t);
+  }, [open]);
+
+  return { mounted, phase };
 }
 
 /**
@@ -123,6 +159,8 @@ export function ResizableRails({
     });
   };
 
+  const rightPresence = useRailPresence(!!right?.open);
+
   const markDrag = {
     onPointerDown: () => {
       dragging.current = true;
@@ -186,22 +224,28 @@ export function ResizableRails({
               {main}
             </div>
           </Panel>
-          {right?.open ? (
+          {rightPresence.mounted && right ? (
             <>
               <Separator
-                className="hidden w-px shrink-0 bg-border outline-none data-[separator=hover]:bg-accent data-[separator=active]:bg-accent md:block"
+                className={cn(
+                  "detail-rail-sep hidden w-px shrink-0 bg-border outline-none data-[separator=hover]:bg-accent data-[separator=active]:bg-accent md:block",
+                  rightPresence.phase === "closed" && "detail-rail-sep-closed",
+                )}
                 {...markDrag}
               />
               <Panel
                 id={right.spec.id}
-                className="relative z-[70] hidden min-h-0 md:block"
+                className={cn(
+                  "detail-rail relative z-[70] hidden min-h-0 md:block",
+                  rightPresence.phase === "open" ? "detail-rail-open" : "detail-rail-closed",
+                )}
                 defaultSize={rightDefault}
                 minSize={`${right.spec.baseRem}rem`}
                 maxSize={`${right.spec.maxRem}rem`}
                 groupResizeBehavior="preserve-pixel-size"
                 onResize={onRightResize}
               >
-                <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
+                <div className="detail-rail-body flex h-full min-h-0 w-full flex-col overflow-hidden">
                   {right.children}
                 </div>
               </Panel>

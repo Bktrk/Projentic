@@ -10,11 +10,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { SectionCount, SectionHeader } from "@/components/ui/section-header";
 
 export const HOP_NONE = "none";
 
-export type HopOption = { id: string; label: ReactNode };
-export type HopSection = { label: string; options: HopOption[] };
+export type HopOption = { id: string; label: ReactNode; count?: number };
+export type HopSection = { label: string; options: HopOption[]; color?: string };
 
 export function HopSelect({
   value,
@@ -69,18 +70,43 @@ export function HopSelect({
             ? sections.map((s, i) => (
                 <SelectGroup key={`${s.label || "sec"}-${i}`}>
                   {showLabels && s.label ? (
-                    <SelectLabel>{s.label}</SelectLabel>
+                    <SelectLabel className="p-0">
+                      {s.color ? (
+                        <SectionHeader
+                          name={s.label}
+                          count={s.options.length}
+                          systemColor={s.color}
+                          className="px-2 py-1.5"
+                        />
+                      ) : (
+                        <SectionHeader
+                          name={s.label}
+                          count={s.options.length}
+                          className="px-2 py-1.5"
+                        />
+                      )}
+                    </SelectLabel>
                   ) : null}
                   {s.options.map((o) => (
                     <SelectItem key={o.id} value={o.id} className="text-xs">
-                      {o.label}
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="min-w-0">{o.label}</span>
+                        {typeof o.count === "number" ? (
+                          <SectionCount count={o.count} />
+                        ) : null}
+                      </span>
                     </SelectItem>
                   ))}
                 </SelectGroup>
               ))
             : flat.map((o) => (
                 <SelectItem key={o.id} value={o.id} className="text-xs">
-                  {o.label}
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="min-w-0">{o.label}</span>
+                    {typeof o.count === "number" ? (
+                      <SectionCount count={o.count} />
+                    ) : null}
+                  </span>
                 </SelectItem>
               ))}
         </SelectContent>

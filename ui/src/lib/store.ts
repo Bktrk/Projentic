@@ -26,8 +26,8 @@ import type {
   StoriesView,
 } from "./types";
 import {
-  DEFAULT_NAV_ORDER,
   DEFAULT_SETTINGS,
+  coerceNavView,
   normalizeAppSettings,
   normalizeAppearance,
   normalizeProjectSettings,
@@ -816,7 +816,7 @@ export const useStore = create<Store>()(
         }),
       openTaskChecklist: (taskId) => {
         set({
-          activeView: "checklists",
+          activeView: "planning",
           selectedTaskId: taskId,
           selectedTaskIds: [taskId],
           checklistFilterTaskId: taskId,
@@ -1454,7 +1454,7 @@ export const useStore = create<Store>()(
         if (!keepFocused) {
           const baseName =
             opts?.name?.trim() ||
-            `${snap.projects.find((p) => p.id === focused)?.name ?? "Project"} stack`;
+            `${snap.projects.find((p) => p.id === focused)?.name ?? "System"} stack`;
           targetId = get().createProject(baseName, "", {
             focus: true,
             layerOn: true,
@@ -1615,12 +1615,12 @@ export const useStore = create<Store>()(
 
       setView: (view) =>
         set((s) => {
-          const next = DEFAULT_NAV_ORDER.includes(view) ? view : "list";
+          const next = coerceNavView(view, "list");
           return {
             activeView: next,
             calendarDetailOpen:
-              next === "calendar" || next === "deps" ? s.calendarDetailOpen : false,
-            calendarOpenDay: next === "calendar" ? s.calendarOpenDay : null,
+              next === "deps" ? s.calendarDetailOpen : false,
+            calendarOpenDay: null,
           };
         }),
       setStoriesView: (view) => set({ storiesView: view }),
@@ -3457,9 +3457,10 @@ export const useStore = create<Store>()(
             selectedIndexId: null,
             selectedEventId: null,
             editTimelineOpen: false,
-            activeView: DEFAULT_NAV_ORDER.includes(p.activeView as ViewType)
-              ? (p.activeView as ViewType)
-              : "list",
+            activeView: coerceNavView(
+              typeof p.activeView === "string" ? p.activeView : null,
+              "list",
+            ),
             storiesView:
               p.storiesView === "settings" ||
               p.storiesView === "indexes" ||

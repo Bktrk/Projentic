@@ -1,7 +1,9 @@
 import { useEffect } from "react";
 import { ArrowUpRight, BookOpen, CalendarRange, Download, Settings } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { applyThemeColors, isThemeStreaming } from "@/lib/color";
+import { applyThemeColors } from "@/lib/color";
+import { applyThemeColorOverrides, studioFromTheme } from "@/mocks/theme-colors";
+import { getVivid, useVivid } from "@/lib/vivid";
 import { useStoreHydration } from "@/lib/use-store-hydration";
 import type { StoriesView } from "@/lib/types";
 import {
@@ -154,7 +156,7 @@ function StoriesSettings() {
             <div className="min-w-0">
               <p className="text-sm font-semibold tracking-tight">Projentic</p>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Open the projects workspace
+                Open the systems workspace
               </p>
             </div>
             <ArrowUpRight className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -189,11 +191,7 @@ export function StoriesShell() {
   const storyId = useStore((s) => s.activeStoryId);
   const storyName = stories.find((st) => st.id === storyId)?.name ?? null;
   const theme = useStore((s) => s.settings.theme);
-  const accent = useStore((s) => s.settings.accent);
-  const customAccent = useStore((s) => s.settings.customAccent);
-  const tintStrength = useStore((s) => s.settings.tintStrength ?? 28);
-  const brightness = useStore((s) => s.settings.brightness ?? 50);
-  const chromeStyle = useStore((s) => s.settings.chromeStyle ?? "sheet");
+  const vivid = useVivid();
   const sidePanelWidth = useStore(
     (s) => s.settings.sidePanelWidth ?? SIDE_PANEL_RAIL_BASE_REM,
   );
@@ -208,22 +206,26 @@ export function StoriesShell() {
     const root = document.documentElement;
     root.dataset.theme = theme;
     root.dataset.studio = theme === "light" ? "paper" : "ink";
+    root.dataset.vivid = getVivid() ? "on" : "off";
     root.classList.toggle("dark", theme === "dark");
-    root.dataset.accent = customAccent ? "custom" : accent;
-    root.dataset.chrome = chromeStyle === "classic" ? "classic" : "sheet";
+    root.dataset.accent = "slate";
+    root.dataset.chrome = "sheet";
     root.style.setProperty("--side-panel-rail", `${sidePanelWidth}rem`);
+    root.style.removeProperty("--app-glass");
+    root.style.removeProperty("--app-glass-border");
+    root.style.removeProperty("--app-glass-soft");
     const id = requestAnimationFrame(() => {
-      if (isThemeStreaming()) return;
       applyThemeColors({
         theme,
-        accent,
-        customAccent,
-        tintStrength: tintStrength ?? 0,
-        brightness: brightness ?? 50,
+        accent: "slate",
+        customAccent: null,
+        tintStrength: 0,
+        brightness: 50,
       });
+      applyThemeColorOverrides(studioFromTheme(theme));
     });
     return () => cancelAnimationFrame(id);
-  }, [theme, accent, customAccent, tintStrength, brightness, chromeStyle, sidePanelWidth]);
+  }, [theme, sidePanelWidth, vivid]);
 
   if (!hydrated) {
     return (

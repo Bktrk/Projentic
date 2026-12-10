@@ -7,10 +7,15 @@ import {
   GRAPH_EASE_DT_MAX,
   GRAPH_EASE_SETTLE_EPS,
   GRAPH_EASE_TAU,
+  SCENE_HIDE_BEZIER_X1,
+  SCENE_HIDE_BEZIER_X2,
+  SCENE_HIDE_BEZIER_Y1,
+  SCENE_HIDE_BEZIER_Y2,
   easeToward,
   graphEaseDt,
   graphEaseK,
   panZoomAboutPoint,
+  unitBezierY,
   type GraphPt,
 } from "./graph-ease";
 
@@ -139,7 +144,24 @@ function testPinchPanThenZoomAboutNewMid() {
   assertClose(out.y, newMid.y - worldY * next, "same for y");
 }
 
+function testUnitBezierHideCurve() {
+  const y = (x: number) =>
+    unitBezierY(
+      SCENE_HIDE_BEZIER_X1,
+      SCENE_HIDE_BEZIER_Y1,
+      SCENE_HIDE_BEZIER_X2,
+      SCENE_HIDE_BEZIER_Y2,
+      x,
+    );
+  assertClose(y(0), 0, "t=0 is 0");
+  assertClose(y(1), 1, "t=1 is 1");
+  const mid = y(0.5);
+  assert(mid > 0.05 && mid < 0.99, `mid is a fraction, not a snap (${mid})`);
+  assert(y(0.2) < y(0.8), "curve is increasing");
+}
+
 const tests: [string, () => void][] = [
+  ["hide-all-Systems cubic-bezier does not snap", testUnitBezierHideCurve],
   ["graphEaseK matches 1-exp(-dt/tau)", testEaseK],
   ["graphEaseDt fallback and hitch clamp", testGraphEaseDt],
   ["easeToward one step is pos+=(target-pos)*k", testEaseTowardStep],

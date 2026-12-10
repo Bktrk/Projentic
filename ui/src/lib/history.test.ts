@@ -122,7 +122,7 @@ eq(undoDepth(pid), 0, "untracked writes are not steps");
 
 console.log("berk's sequence:");
 // 1. make group, undo group, make group
-check(pid, "1a make group / undo group", "add group", () => S().createGroup(pid, "Group A")!, {
+check(pid, "1a make group / undo group", "add process", () => S().createGroup(pid, "Group A")!, {
   after: (g) => ok(S().groups.some((x) => x.id === g) && mdOf(pid).includes("Group A"), "group present"),
   undone: (g) => ok(!S().groups.some((x) => x.id === g) && !mdOf(pid).includes("Group A"), "group gone"),
   keepUndone: true,
@@ -134,7 +134,7 @@ ok(mdOf(pid).includes("Group A"), "1b group made again");
 console.log("  ok  1b make group again (redo cleared)");
 
 // 2. make task, undo task, make task
-check(pid, "2a make task / undo task", "add task", () => S().createTask(pid, { name: "Task 1", groupId: gA })!, {
+check(pid, "2a make task / undo task", "add step", () => S().createTask(pid, { name: "Task 1", groupId: gA })!, {
   after: (t) => ok(task(t) && mdOf(pid).includes("Task 1"), "task present"),
   undone: (t) => {
     ok(!task(t) && !mdOf(pid).includes("Task 1"), "task gone");
@@ -156,7 +156,7 @@ tick();
 const tagU = S().createTag(pid, "urgent");
 
 // 4. add tag to task, undo
-check(pid, "4 add tag to task / undo", "change task tags", () => S().updateTask(t1, { tagIds: [tagU] }), {
+check(pid, "4 add tag to task / undo", "change step tags", () => S().updateTask(t1, { tagIds: [tagU] }), {
   after: () => ok(mdOf(pid).includes("`urgent`"), "tag on task in md"),
   undone: () => {
     eq(task(t1)!.tagIds, [], "tag detached");
@@ -167,7 +167,7 @@ check(pid, "4 add tag to task / undo", "change task tags", () => S().updateTask(
 });
 
 // 5. make task 2
-const t2 = check(pid, "5 make task 2", "add task", () => S().createTask(pid, { name: "Task 2", groupId: gA })!);
+const t2 = check(pid, "5 make task 2", "add step", () => S().createTask(pid, { name: "Task 2", groupId: gA })!);
 
 // 6. relationship task1 -> task2, undo
 check(
@@ -183,7 +183,7 @@ check(
 );
 
 console.log("tasks:");
-check(pid, "rename task (typing burst = one step)", "rename task", () => {
+check(pid, "rename task (typing burst = one step)", "rename step", () => {
   for (const name of ["T", "Ta", "Tas", "Task", "Task one"]) {
     S().updateTask(t1, { name });
     tick(120);
@@ -207,12 +207,12 @@ check(pid, "due date", "set due date", () => S().updateTask(t1, { dueDate: "2026
 check(pid, "gallery image", "change image", () => S().attachCompletionImage(t1, "data:image/png;base64,AAAA"), {
   undone: () => eq(task(t1)!.completionImage, null, "no image"),
 });
-const gB = check(pid, "make group B", "add group", () => S().createGroup(pid, "Group B")!);
-check(pid, "move task between groups (regroup)", "move task", () => S().updateTask(t1, { groupId: gB }), {
+const gB = check(pid, "make group B", "add process", () => S().createGroup(pid, "Group B")!);
+check(pid, "move task between groups (regroup)", "move step", () => S().updateTask(t1, { groupId: gB }), {
   after: () => eq(task(t1)!.groupId, gB, "in B"),
   undone: () => eq(task(t1)!.groupId, gA, "back in A"),
 });
-check(pid, "reorder tasks", "reorder tasks", () => S().reorderTasks([t2, t1]));
+check(pid, "reorder tasks", "reorder steps", () => S().reorderTasks([t2, t1]));
 check(pid, "uses link", "change relationship", () => S().updateTask(t1, { utilizeIds: [t2] }));
 check(pid, "may-use link", "change relationship", () => S().updateTask(t1, { mayUtilizeIds: [t2] }));
 
@@ -225,7 +225,7 @@ tick();
 const nLink = S().createNote(pid, "Linked note");
 tick();
 S().updateNote(nLink, { taskIds: [t1] });
-check(pid, "delete task", "delete task", () => S().deleteTask(t1), {
+check(pid, "delete task", "delete step", () => S().deleteTask(t1), {
   after: () => {
     ok(!task(t1), "task gone");
     eq(task(t2)!.dependsOnIds, [], "edge dropped");
@@ -245,11 +245,11 @@ tick();
 undo(); // bring t1 back for the rest
 ok(task(t1), "t1 restored");
 writeFixture("after-delete-undo");
-const t3 = check(pid, "make task 3", "add task", () => S().createTask(pid, { name: "Task 3", groupId: gA })!);
-check(pid, "delete tasks (multi)", "delete tasks", () => S().deleteTasks([t3]));
+const t3 = check(pid, "make task 3", "add step", () => S().createTask(pid, { name: "Task 3", groupId: gA })!);
+check(pid, "delete tasks (multi)", "delete steps", () => S().deleteTasks([t3]));
 tick();
 S().deleteTask(t3);
-check(pid, "recover task from trash", "recover task", () => S().recoverTask(t3));
+check(pid, "recover task from trash", "recover step", () => S().recoverTask(t3));
 tick();
 S().deleteTask(t3);
 check(pid, "empty trash item", "empty trash item", () => S().permanentlyDeleteTask(t3), {
@@ -265,7 +265,7 @@ tick();
 S().deleteTask(t4);
 check(pid, "empty trash", "empty trash", () => S().permanentlyDeleteAll(pid));
 check(pid, "multi-select status", "change status", () => S().setTasksStatus([t1, t2], "completed"));
-check(pid, "multi-select edit", "change task tags", () => S().updateTasks([t1, t2], { tagIds: [] }));
+check(pid, "multi-select edit", "change step tags", () => S().updateTasks([t1, t2], { tagIds: [] }));
 
 console.log("tags:");
 check(pid, "rename tag", "edit tag", () => S().updateTag(tagU, { name: "hot" }));
@@ -281,11 +281,11 @@ check(pid, "delete tag (detaches from tasks)", "delete tag", () => S().deleteTag
 });
 
 console.log("groups:");
-check(pid, "rename group", "edit group", () => S().updateGroup(gB, { name: "Group Bee" }));
-const gSub = check(pid, "make subgroup", "add group", () => S().createGroup(pid, "Sub", gA)!);
-check(pid, "move group (nest)", "move group", () => S().moveGroup(gSub, gB));
-check(pid, "group relink (group depends on group)", "edit group", () => S().updateGroup(gB, { dependsOnIds: [gA] }));
-check(pid, "delete group", "delete group", () => S().deleteGroup(gB), {
+check(pid, "rename group", "edit process", () => S().updateGroup(gB, { name: "Group Bee" }));
+const gSub = check(pid, "make subgroup", "add process", () => S().createGroup(pid, "Sub", gA)!);
+check(pid, "move group (nest)", "move process", () => S().moveGroup(gSub, gB));
+check(pid, "group relink (group depends on group)", "edit process", () => S().updateGroup(gB, { dependsOnIds: [gA] }));
+check(pid, "delete group", "delete process", () => S().deleteGroup(gB), {
   undone: () => {
     ok(S().groups.some((g) => g.id === gB), "group back, same id");
     eq(task(t1)!.groupId, gB, "its tasks back in it");
@@ -309,7 +309,7 @@ check(pid, "node drag (60 moves = one step)", "move node", () => {
 tick();
 S().setTaskGraphPos(t1, 10, 10);
 check(pid, "unpin node", "unpin node", () => S().setTaskGraphPos(t1, null, null));
-check(pid, "group node drag", "move group node", () => {
+check(pid, "group node drag", "move process node", () => {
   for (let i = 0; i < 10; i += 1) {
     S().setGroupGraphPos(gB, i, i);
     tick(16);
@@ -382,11 +382,11 @@ check(pid, "delete checklist", "delete checklist", () => S().deleteCustomCheckli
 });
 
 console.log("project:");
-check(pid, "rename project", "rename project", () => S().renameProject(pid, "Undo demo 2"), {
+check(pid, "rename project", "rename system", () => S().renameProject(pid, "Undo demo 2"), {
   undone: () => ok(mdOf(pid).startsWith("# Undo demo\n"), "md title back"),
 });
-check(pid, "edit project description", "edit project", () => S().updateProject(pid, { description: "about" }));
-check(pid, "set project mode", "edit project", () => S().updateProject(pid, { markdownMode: "build" }));
+check(pid, "edit project description", "edit system", () => S().updateProject(pid, { description: "about" }));
+check(pid, "set project mode", "edit system", () => S().updateProject(pid, { markdownMode: "build" }));
 
 console.log("not recorded:");
 {
@@ -410,19 +410,19 @@ console.log("per-project isolation:");
 const pB = S().createProject("Other", "", { focus: false, layerOn: false });
 tick();
 const gOther = S().createGroup(pB, "Other group")!;
-eq(historyLabels(pB).undo, ["add group"], "other project has its own step");
+eq(historyLabels(pB).undo, ["add process"], "other project has its own step");
 tick();
 S().updateTask(t1, { name: "Task 1b" });
 tick();
-eq(undo(), "rename task", "undo hits the on-screen project only");
+eq(undo(), "rename step", "undo hits the on-screen project only");
 ok(S().groups.some((g) => g.id === gOther), "hidden project untouched by Ctrl+Z");
-eq(historyLabels(pB).undo, ["add group"], "hidden project's stack intact");
+eq(historyLabels(pB).undo, ["add process"], "hidden project's stack intact");
 tick();
-eq(redo(), "rename task", "redo on the on-screen project");
+eq(redo(), "rename step", "redo on the on-screen project");
 tick();
 S().setActiveProject(pB);
 S().setProjectLayerOn(pid, false);
-eq(undo(), "add group", "switching projects undoes that project's history");
+eq(undo(), "add process", "switching projects undoes that project's history");
 ok(!S().groups.some((g) => g.id === gOther), "other group undone");
 ok(task(t1), "first project untouched");
 redo();
@@ -431,7 +431,7 @@ S().setProjectLayerOn(pB, false);
 console.log("  ok  separate stacks per project");
 
 console.log("cross-project move:");
-check(pid, "move task to another project", "move task", () => S().updateTask(t2, { groupId: gOther }), {
+check(pid, "move task to another project", "move step", () => S().updateTask(t2, { groupId: gOther }), {
   after: () => eq(task(t2)!.projectId, pB, "now in B"),
   undone: () => {
     eq(task(t2)!.projectId, pid, "back in A");
@@ -506,7 +506,7 @@ console.log("uncomplete warning, import, merge:");
     after: () => ok(mdOf(pid).includes("Imported task"), "imported"),
     undone: () => ok(!mdOf(pid).includes("Imported task"), "import undone"),
   });
-  check(pid, "merge layers into focused project", "merge projects", () =>
+  check(pid, "merge layers into focused project", "merge systems", () =>
     S().mergeOnLayers({ keepFocused: true, projectIds: [pid, pC] }), {
     after: (id) => eq(id, pid, "merged into the focused project"),
   });

@@ -1,7 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
-import { NotebookPen, Plus, Sparkles, Trash2, ChevronDown, Download, Upload } from "lucide-react";
+import { ImageIcon, NotebookPen, Plus, Sparkles, Trash2, ChevronDown, Download, Upload } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import { SectionCount, SectionHeader } from "@/components/ui/section-header";
+import { Segmented } from "@/components/ui/segmented";
+import {
+  ProjectChoiceLabel,
+  projectChoiceClass,
+  projectChoiceStyle,
+} from "@/components/ui/project-choice";
+import { displayColor } from "@/lib/color";
+import { useVivid } from "@/lib/vivid";
 import {
   useLayerGroups,
   useLayerNotes,
@@ -29,13 +38,130 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { groupColor } from "@/lib/types";
-import { formatDate, cn } from "@/lib/utils";
+import { groupColor, projectColor, type Note, type Task } from "@/lib/types";
+import { formatDate, cn, safeImageSrc } from "@/lib/utils";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+
+type NotesFilter = "all" | "notes" | "images";
+
+const FILTERS: readonly { value: NotesFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "notes", label: "Notes" },
+  { value: "images", label: "Images" },
+];
+
+const FILTER_ROW = "notes-filter-row";
+
+type RailRow = {
+  key: string;
+  kind: "note" | "image";
+  id: string;
+  projectId: string;
+  title: string;
+  when: string;
+  note?: Note;
+  task?: Task;
+  visible: boolean;
+};
+
+function ImagePane({
+  task,
+  projectName,
+  color,
+  onOpenTask,
+  onRemove,
+}: {
+  task: Task;
+  projectName: string;
+  color: string;
+  onOpenTask: () => void;
+  onRemove: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const src = safeImageSrc(task.completionImage);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" && e.code !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      setOpen(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open]);
+  if (!src) return null;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+        <div className="min-w-0 flex-1">
+          <MiddleTruncate className="text-sm font-semibold">{task.name}</MiddleTruncate>
+          <ProjectChoiceLabel name={projectName} color={color} className="text-[11px]" />
+        </div>
+        <Button size="sm" variant="secondary" onClick={onOpenTask}>
+          Open task
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onRemove}>
+          Remove image
+        </Button>
+      </div>
+      <div className="flex-1 overflow-y-auto p-3 sm:p-4">
+        <button
+          type="button"
+          aria-label={`Open image for ${task.name}`}
+          onClick={() => setOpen(true)}
+          className="group block w-full max-w-xl overflow-hidden rounded-xl border border-border bg-card text-left transition-colors duration-300 hover:border-[var(--app-border-strong)]"
+        >
+          <div className="aspect-[4/3] overflow-hidden bg-secondary">
+            <img
+              src={src}
+              alt={task.name}
+              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+            />
+          </div>
+        </button>
+        <p className="mt-2 text-[11px] text-muted-foreground">
+          Completed {formatDate(task.completedAt)}
+        </p>
+      </div>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent data-notes-lightbox="" className="max-w-3xl gap-3 p-3 sm:p-4">
+          <DialogHeader className="pr-8">
+            <DialogTitle>{task.name}</DialogTitle>
+            <DialogDescription>
+              Completed {formatDate(task.completedAt)}
+            </DialogDescription>
+          </DialogHeader>
+          <img
+            src={src}
+            alt={task.name}
+            className="max-h-[70vh] w-full rounded-lg object-contain"
+          />
+          <div className="flex justify-end gap-2">
+            <Button size="sm" variant="secondary" onClick={onOpenTask}>
+              Open task
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setOpen(false);
+                onRemove();
+              }}
+            >
+              Remove image
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
 
 export function NotesView({ search = "" }: { search?: string }) {
   const projectId = useStore((s) => s.activeProjectId);
@@ -49,8 +175,18 @@ export function NotesView({ search = "" }: { search?: string }) {
   const createTag = useStore((s) => s.createTag);
   const updateNote = useStore((s) => s.updateNote);
   const deleteNote = useStore((s) => s.deleteNote);
+  const projects = useStore((s) => s.projects);
+  const layerFolders = useStore((s) => s.layerFolders ?? []);
+  const theme = useStore((s) => s.settings.theme);
+  useVivid();
+  const selectTask = useStore((s) => s.selectTask);
+  const setView = useStore((s) => s.setView);
+  const attachCompletionImage = useStore((s) => s.attachCompletionImage);
 
   const [summary, setSummary] = useState<string | null>(null);
+  const [filter, setFilter] = useState<NotesFilter>("all");
+  const [focus, setFocus] = useState<"note" | "image">("note");
+  const [imageId, setImageId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [mdBusy, setMdBusy] = useState(false);
 
@@ -118,6 +254,8 @@ export function NotesView({ search = "" }: { search?: string }) {
         tagIds: links.tagIds,
       });
       selectNote(id);
+      setFocus("note");
+      setFilter((f) => (f === "images" ? "all" : f));
       setSummary(null);
       toast.success("Note imported");
     } catch (err) {
@@ -128,17 +266,77 @@ export function NotesView({ search = "" }: { search?: string }) {
   };
 
   const q = search.trim().toLowerCase();
-  const filtered = useMemo(() => {
-    if (!q) return notes;
-    return notes.filter(
-      (n) =>
-        n.title.toLowerCase().includes(q) ||
-        n.content.toLowerCase().includes(q),
-    );
-  }, [notes, q]);
-
+  const images = useMemo(
+    () =>
+      tasks.filter(
+        (t) => safeImageSrc(t.completionImage) && t.status === "completed",
+      ),
+    [tasks],
+  );
+  const rows = useMemo<RailRow[]>(() => {
+    const kindOn = (kind: RailRow["kind"]) =>
+      filter === "all" ||
+      (filter === "notes" && kind === "note") ||
+      (filter === "images" && kind === "image");
+    const items = [
+      ...notes.map((n) => ({
+        key: `note-${n.id}`,
+        kind: "note" as const,
+        id: n.id,
+        projectId: n.projectId,
+        title: n.title,
+        when: n.updatedAt,
+        note: n,
+        text: `${n.title}\n${n.content}`.toLowerCase(),
+      })),
+      ...images.map((t) => ({
+        key: `image-${t.id}`,
+        kind: "image" as const,
+        id: t.id,
+        projectId: t.projectId,
+        title: t.name,
+        when: t.completedAt ?? t.createdAt,
+        task: t,
+        text: t.name.toLowerCase(),
+      })),
+    ];
+    return items
+      .sort((a, b) =>
+        a.when < b.when ? 1 : a.when > b.when ? -1 : a.title.localeCompare(b.title),
+      )
+      .map(({ text, ...row }) => ({
+        ...row,
+        visible: kindOn(row.kind) && (!q || text.includes(q)),
+      }));
+  }, [notes, images, q, filter]);
+  const visibleNotes = rows.flatMap((r) =>
+    r.kind === "note" && r.visible && r.note ? [r.note] : [],
+  );
+  const visibleImages = rows.flatMap((r) =>
+    r.kind === "image" && r.visible && r.task ? [r.task] : [],
+  );
   const note =
-    filtered.find((n) => n.id === selectedId) ?? filtered[0] ?? null;
+    visibleNotes.find((n) => n.id === selectedId) ?? visibleNotes[0] ?? null;
+  const activeImage =
+    visibleImages.find((t) => t.id === imageId) ?? visibleImages[0] ?? null;
+  const imageOpen =
+    filter === "images" || (filter === "all" && focus === "image");
+  const tone = theme === "light" ? "light" : "dark";
+  const projectOf = (projectId: string) => {
+    const project = projects.find((p) => p.id === projectId);
+    return {
+      name: project?.name ?? "System",
+      color: projectColor(project, layerFolders),
+    };
+  };
+  const noteCount = rows.filter((r) => r.visible && r.kind === "note").length;
+  const imageCount = rows.filter((r) => r.visible && r.kind === "image").length;
+  const countLabel =
+    filter === "notes"
+      ? `${noteCount} note${noteCount === 1 ? "" : "s"}`
+      : filter === "images"
+        ? `${imageCount} image${imageCount === 1 ? "" : "s"}`
+        : `${noteCount} note${noteCount === 1 ? "" : "s"} · ${imageCount} image${imageCount === 1 ? "" : "s"}`;
 
   useEffect(() => {
     if (note && note.id !== selectedId) {
@@ -149,7 +347,7 @@ export function NotesView({ search = "" }: { search?: string }) {
   if (!projectId) {
     return (
       <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-        Select a project
+        Select a system
       </div>
     );
   }
@@ -157,9 +355,20 @@ export function NotesView({ search = "" }: { search?: string }) {
   return (
     <div className="flex flex-1 overflow-hidden">
       <div className="flex w-full max-w-[16rem] flex-col border-r border-border sm:w-64">
-        <div className="flex items-center justify-between gap-1 border-b border-border px-3 py-2">
+        <div className="flex flex-col gap-2 border-b border-border px-2.5 py-2">
+          <Segmented
+            ariaLabel="Show notes, images, or both"
+            value={filter}
+            options={FILTERS}
+            onChange={(v) => {
+              setFilter(v);
+              if (v === "images") setFocus("image");
+              if (v === "notes") setFocus("note");
+            }}
+          />
+          <div className="flex items-center justify-between gap-1">
           <span className="text-xs font-medium text-muted-foreground">
-            {filtered.length} notes
+            {countLabel}
           </span>
           <div className="flex items-center gap-0.5">
             <Button
@@ -174,48 +383,148 @@ export function NotesView({ search = "" }: { search?: string }) {
             <Button
               size="icon-sm"
               variant="ghost"
-              onClick={() => createNote(projectId)}
+              onClick={() => {
+                setFocus("note");
+                setFilter((f) => (f === "images" ? "all" : f));
+                createNote(projectId);
+              }}
             >
               <Plus className="h-4 w-4" />
             </Button>
           </div>
+          </div>
         </div>
         <div className="flex-1 overflow-y-auto p-1.5">
-          {filtered.length === 0 && (
-            <div className="flex flex-col items-center gap-2 px-3 py-10 text-center">
-              <NotebookPen className="h-6 w-6 text-muted-foreground/50" />
-              <p className="text-xs text-muted-foreground">No notes yet</p>
-              <Button size="sm" onClick={() => createNote(projectId)}>
-                New note
-              </Button>
+          <div
+            className={cn("grid", FILTER_ROW)}
+            style={{
+              gridTemplateRows: noteCount + imageCount === 0 ? "1fr" : "0fr",
+              opacity: noteCount + imageCount === 0 ? 1 : 0,
+            }}
+          >
+            <div className="min-h-0 overflow-hidden">
+              <div className="flex flex-col items-center gap-2 px-3 py-10 text-center">
+                {filter === "images" ? (
+                  <ImageIcon className="h-6 w-6 text-muted-foreground/50" />
+                ) : (
+                  <NotebookPen className="h-6 w-6 text-muted-foreground/50" />
+                )}
+                <p className="text-xs text-muted-foreground">
+                  {filter === "images"
+                    ? "No completion images yet"
+                    : filter === "notes"
+                      ? "No notes yet"
+                      : "Nothing here yet"}
+                </p>
+                {filter === "images" ? (
+                  <p className="max-w-[14rem] text-[11px] text-muted-foreground">
+                    Complete a step, then attach an image from its details.
+                  </p>
+                ) : (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setFocus("note");
+                      createNote(projectId);
+                    }}
+                  >
+                    New note
+                  </Button>
+                )}
+              </div>
             </div>
-          )}
-          {filtered.map((n) => (
-            <button
-              key={n.id}
-              type="button"
-              onClick={() => {
-                selectNote(n.id);
-                setSummary(null);
-              }}
-              className={cn(
-                "mb-0.5 w-full rounded-lg px-2.5 py-2 text-left transition-colors",
-                note?.id === n.id
-                  ? "bg-secondary"
-                  : "hover:bg-secondary/50",
-              )}
-            >
-              <MiddleTruncate className="note-title text-sm font-medium">{n.title}</MiddleTruncate>
-              <p className="truncate text-[11px] text-muted-foreground">
-                {formatDate(n.updatedAt)}
-              </p>
-            </button>
-          ))}
+          </div>
+          {rows.map((row) => {
+            const meta = projectOf(row.projectId);
+            const selected =
+              row.kind === "image"
+                ? imageOpen && activeImage?.id === row.id
+                : !imageOpen && note?.id === row.id;
+            const src = row.task ? safeImageSrc(row.task.completionImage) : null;
+            return (
+              <div
+                key={row.key}
+                className={cn("grid", FILTER_ROW)}
+                style={{
+                  gridTemplateRows: row.visible ? "1fr" : "0fr",
+                  opacity: row.visible ? 1 : 0,
+                }}
+                inert={row.visible ? undefined : true}
+              >
+                <div className="min-h-0 overflow-hidden">
+                  <button
+                    type="button"
+                    data-active={selected ? "true" : undefined}
+                    tabIndex={row.visible ? 0 : -1}
+                    onClick={() => {
+                      if (row.kind === "note") {
+                        setFocus("note");
+                        selectNote(row.id);
+                        setSummary(null);
+                        return;
+                      }
+                      setFocus("image");
+                      setImageId(row.id);
+                    }}
+                    className={cn(
+                      "mb-0.5 w-full rounded-lg px-2.5 py-2 text-left",
+                      projectChoiceClass,
+                    )}
+                    style={projectChoiceStyle(displayColor(meta.color, tone))}
+                  >
+                    {row.kind === "image" && src ? (
+                      <span className="flex items-start gap-2">
+                        <img
+                          src={src}
+                          alt=""
+                          className="h-12 w-16 shrink-0 rounded-md object-cover"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <MiddleTruncate className="text-sm font-medium">
+                            {row.title}
+                          </MiddleTruncate>
+                          <ProjectChoiceLabel
+                            name={meta.name}
+                            color={meta.color}
+                            className="mt-0.5 text-[10px]"
+                          />
+                          <span className="block truncate text-[11px] text-muted-foreground">
+                            Completed {formatDate(row.when)}
+                          </span>
+                        </span>
+                      </span>
+                    ) : (
+                      <>
+                        <MiddleTruncate className="note-title text-sm font-medium">
+                          {row.title}
+                        </MiddleTruncate>
+                        <ProjectChoiceLabel
+                          name={meta.name}
+                          color={meta.color}
+                          className="mt-0.5 text-[10px]"
+                        />
+                        <p className="truncate text-[11px] text-muted-foreground">
+                          {formatDate(row.when)}
+                        </p>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
 
+      <div className="relative min-w-0 flex-1">
+        <div
+          className={cn(
+            "absolute inset-0 flex min-w-0 flex-col transition-opacity duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]",
+            imageOpen ? "pointer-events-none opacity-0" : "opacity-100",
+          )}
+        >
       {note ? (
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
             <Input
               value={note.title}
@@ -282,7 +591,7 @@ export function NotesView({ search = "" }: { search?: string }) {
                   <button
                     key={`g-${id}`}
                     type="button"
-                    title="Unlink group"
+                    title="Unlink process"
                     onClick={() => {
                       updateNote(note.id, {
                         groupIds: (note.groupIds ?? []).filter((x) => x !== id),
@@ -333,7 +642,7 @@ export function NotesView({ search = "" }: { search?: string }) {
                   <button
                     key={`t-${id}`}
                     type="button"
-                    title="Unlink task"
+                    title="Unlink step"
                     onClick={() => {
                       updateNote(note.id, {
                         taskIds: note.taskIds.filter((x) => x !== id),
@@ -368,7 +677,7 @@ export function NotesView({ search = "" }: { search?: string }) {
                     {groups.length > 0 && (
                       <div className="border-b border-border p-1.5">
                         <div className="px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                          Groups
+                          Processes
                         </div>
                         <ul className="space-y-0.5">
                           {[...groups]
@@ -413,6 +722,12 @@ export function NotesView({ search = "" }: { search?: string }) {
                                     <MiddleTruncate className="min-w-0">
                                       {g.name}
                                     </MiddleTruncate>
+                                    <SectionCount
+                                      count={
+                                        tasks.filter((t) => t.groupId === g.id)
+                                          .length
+                                      }
+                                    />
                                   </button>
                                 </li>
                               );
@@ -486,7 +801,7 @@ export function NotesView({ search = "" }: { search?: string }) {
                     )}
                     <div className="p-1.5">
                       <div className="px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                        Tasks
+                        Steps
                       </div>
                       {(() => {
                         const groupOrder = [...groups].sort(
@@ -516,7 +831,7 @@ export function NotesView({ search = "" }: { search?: string }) {
                             ? [
                                 {
                                   id: "__none",
-                                  name: "No task group",
+                                  name: "No process",
                                   list: ungrouped,
                                 },
                               ]
@@ -526,22 +841,20 @@ export function NotesView({ search = "" }: { search?: string }) {
                         if (sections.length === 0) {
                           return (
                             <p className="px-2 py-2 text-xs text-muted-foreground">
-                              No tasks in this project
+                              No steps in this system
                             </p>
                           );
                         }
 
                         return sections.map((sec) => (
                           <div key={sec.id} className="mb-2 last:mb-0">
-                            <div className="sticky top-0 z-[1] flex items-center gap-1.5 bg-popover px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                              <span
-                                className="h-1.5 w-1.5 rounded-full"
-                                style={{
-                                  background: groupColor(sec.id, groups),
-                                }}
-                              />
-                              {sec.name}
-                            </div>
+                            <SectionHeader
+                              name={sec.name}
+                              count={sec.list.length}
+                              color={groupColor(sec.id, groups)}
+                              className="sticky top-0 z-[1] bg-popover px-1.5 py-1"
+                              nameClassName="text-[10px]"
+                            />
                             <ul className="space-y-0.5">
                               {sec.list.map((t) => {
                                 const on = note.taskIds.includes(t.id);
@@ -628,6 +941,38 @@ export function NotesView({ search = "" }: { search?: string }) {
           Select or create a note
         </div>
       )}
+        </div>
+        <div
+          className={cn(
+            "absolute inset-0 flex min-w-0 flex-col transition-opacity duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]",
+            imageOpen ? "opacity-100" : "pointer-events-none opacity-0",
+          )}
+        >
+          {activeImage ? (
+            <ImagePane
+              task={activeImage}
+              projectName={projectOf(activeImage.projectId).name}
+              color={projectOf(activeImage.projectId).color}
+              onOpenTask={() => {
+                selectTask(activeImage.id);
+                setView("list");
+              }}
+              onRemove={() => attachCompletionImage(activeImage.id, null)}
+            />
+          ) : (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+              <ImageIcon className="h-8 w-8 text-muted-foreground/40" />
+              <div>
+                <p className="font-medium">No completion images yet</p>
+                <p className="mt-1 max-w-sm text-sm text-muted-foreground">
+                  When you complete a step, open its details and attach an image.
+                  Those photos land here.
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

@@ -61,7 +61,7 @@ export async function saveProjectMarkdown(
     return { saved: true, path: rawPath };
   }
 
-  const safe = safeMarkdownStem(project?.name || "project");
+  const safe = safeMarkdownStem(project?.name || "system");
   const date = new Date().toISOString().slice(0, 10);
   try {
     const result = await saveTextLocal(`${safe}-${date}.md`, md);

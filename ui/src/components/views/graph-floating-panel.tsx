@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useLayoutEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -11,6 +12,46 @@ import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 function clamp(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, n));
+}
+
+const FLOAT_MS = "240ms cubic-bezier(0.22, 0.61, 0.36, 1) both";
+
+/** Keeps a floating panel mounted through its exit so open and close both ease. */
+export function FloatPresence({ open, children }: { open: boolean; children: ReactNode }) {
+  const [present, setPresent] = useState(open);
+  const [phase, setPhase] = useState<"in" | "out">(open ? "in" : "out");
+
+  useLayoutEffect(() => {
+    if (open) {
+      setPresent(true);
+      setPhase("in");
+      return;
+    }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setPhase("out");
+      setPresent(false);
+      return;
+    }
+    setPhase("out");
+    const t = window.setTimeout(() => setPresent(false), 240);
+    return () => window.clearTimeout(t);
+  }, [open]);
+
+  if (!present) return null;
+
+  return (
+    <div
+      className={cn(
+        "pointer-events-none absolute inset-0 z-30",
+        phase === "out" && "[&_*]:pointer-events-none",
+      )}
+      style={{
+        animation: `${phase === "in" ? "float-panel-in" : "float-panel-out"} ${FLOAT_MS}`,
+      }}
+    >
+      {children}
+    </div>
+  );
 }
 
 export type GraphPanelPos = { left: number; top: number };

@@ -3,7 +3,14 @@
  * Same runner as graph-physics.test.ts (node + jiti).
  */
 import { NODE_H, NODE_W } from "./graph-geometry";
-import { drawNodes } from "./draw-nodes";
+import {
+  LOD_FULL_K,
+  LOD_SQUARE_K,
+  drawNodes,
+  lodSquareRxWorld,
+  lodSquareWorld,
+  nodeLodT,
+} from "./draw-nodes";
 import type { SceneNode, Theme } from "./types";
 
 function fail(msg: string): never {
@@ -564,6 +571,106 @@ function testSaveRestoreBalanced() {
   );
 }
 
+function testLodTIsCardThenSquare() {
+  assertClose(nodeLodT(LOD_FULL_K), 0, "t=0 at k=0.5");
+  assertClose(nodeLodT(1), 0, "t=0 zoomed in");
+  assertClose(nodeLodT(2.4), 0, "t=0 at max zoom");
+  assertClose(nodeLodT(LOD_SQUARE_K), 1, "t=1 at k=0.35");
+  assertClose(nodeLodT(0.25), 1, "t=1 at min zoom");
+  const a = nodeLodT(0.45);
+  const b = nodeLodT(0.4);
+  assert(a > 0 && a < 1, "mid is morphing");
+  assert(b > a, "t rises as zoom drops");
+  assert(b < 1, "still morphing at 0.4");
+}
+
+function testFullCardAtLodThreshold() {
+  const pos = new Map([["n", { x: 10, y: 20 }]]);
+  const { ctx: a, calls: full } = recordingContext();
+  drawNodes(a, [node({ id: "n", pinned: true })], pos, theme);
+  const { ctx: b, calls: atK } = recordingContext();
+  drawNodes(b, [node({ id: "n", pinned: true })], pos, theme, LOD_FULL_K);
+  const rect = ops(atK, "roundRect")[0];
+  assertEqual(rect.args[0], 0, "rect x");
+  assertEqual(rect.args[1], 0, "rect y");
+  assertEqual(rect.args[2], NODE_W, "rect w");
+  assertEqual(rect.args[3], NODE_H, "rect h");
+  assertEqual(rect.args[4], 10, "rx");
+  assertEqual(ops(atK, "fillText").length, 1, "label at k=0.5");
+  assertEqual(ops(atK, "translate").length, 1, "card transform");
+  assertEqual(
+    ops(full, "roundRect").length,
+    ops(atK, "roundRect").length,
+    "same chrome as default k",
+  );
+  assertEqual(ops(full, "fillText").length, ops(atK, "fillText").length, "same text");
+}
+
+function testSquareAtLowZoom() {
+  const { ctx, calls } = recordingContext();
+  const pos = new Map([["n", { x: 40, y: 80 }]]);
+  const k = 0.25;
+  drawNodes(
+    ctx,
+    [
+      node({
+        id: "n",
+        fill: "rgb(20, 24, 32)",
+        pinned: true,
+        labelStrike: true,
+        outsideLinks: 2,
+      }),
+    ],
+    pos,
+    theme,
+    k,
+  );
+  const size = lodSquareWorld(k);
+  const rx = lodSquareRxWorld(k);
+  const rect = ops(calls, "roundRect")[0];
+  assert(rect, "square drawn");
+  assertClose(rect.args[2] as number, size, "square w");
+  assertClose(rect.args[3] as number, size, "square h");
+  assertClose(rect.args[4] as number, rx, "rx ~2 screen px");
+  assertClose(rect.args[0] as number, 40 - size / 2, "centered x");
+  assertClose(rect.args[1] as number, 80 - size / 2, "centered y");
+  const fill = ops(calls, "fill")[0];
+  assertEqual(fill.args[0], "rgb(20, 24, 32)", "uses card fill");
+  assertEqual(ops(calls, "fillText").length, 0, "no label");
+  assertEqual(ops(calls, "font").length, 0, "no font work");
+  assertEqual(ops(calls, "measureText").length, 0, "no measure");
+  assertEqual(ops(calls, "translate").length, 0, "no per-card transform");
+  assertEqual(ops(calls, "scale").length, 0, "no per-card scale");
+  assertEqual(ops(calls, "save").length, 0, "no save/restore");
+  assertEqual(ops(calls, "restore").length, 0, "no restore");
+  assertEqual(ops(calls, "stroke").length, 0, "solid fill, no stroke");
+  assertEqual(ops(calls, "arc").length, 0, "no badge/pin");
+  assertEqual(ops(calls, "fillRect").length, 0, "no strike");
+  assert(size >= 10 / k && size <= 14 / k, "10–14 screen px");
+}
+
+function testMorphShrinksTowardSquare() {
+  const pos = new Map([["n", { x: 0, y: 0 }]]);
+  const { ctx: cMid, calls: mid } = recordingContext();
+  drawNodes(cMid, [node({ id: "n" })], pos, theme, 0.4);
+  const { ctx: cNear, calls: near } = recordingContext();
+  drawNodes(cNear, [node({ id: "n" })], pos, theme, 0.45);
+  const rMid = ops(mid, "roundRect")[0];
+  const rNear = ops(near, "roundRect")[0];
+  const sq = lodSquareWorld(0.4);
+  const wMid = rMid.args[2] as number;
+  const hMid = rMid.args[3] as number;
+  const wNear = rNear.args[2] as number;
+  assert(wMid < NODE_W && wMid > sq, "mid width between card and square");
+  assert(hMid < NODE_H && hMid > sq, "mid height between card and square");
+  assert(wNear > wMid, "closer to 0.5 is closer to the card");
+  assertEqual(ops(mid, "fillText").length, 1, "label still drawn while morphing");
+  const text = ops(mid, "fillText")[0];
+  assert((text.args[4] as number) < 1, "label fades during morph");
+  assert((text.args[4] as number) > 0, "label not gone yet");
+  assertEqual(ops(mid, "translate").length, 1, "card transform during morph");
+}
+
 const tests: [string, () => void][] = [
   ["skips nodes with depthOp <= 0", testSkipsNonPositiveDepth],
   ["skips nodes missing from pos", testSkipsMissingPosition],
@@ -583,6 +690,10 @@ const tests: [string, () => void][] = [
   ["outside-link ring falls back to badgeFill", testOutsideLinkRingFallsBackToBadgeFill],
   ["no outside ring when outsideLinks is 0", testNoOutsideRingWhenCountZero],
   ["save/restore is balanced", testSaveRestoreBalanced],
+  ["lod t is 0 at k>=0.5 and 1 at low k", testLodTIsCardThenSquare],
+  ["k=0.5 draws the same full card as today", testFullCardAtLodThreshold],
+  ["low k draws a cheap solid square, no labels", testSquareAtLowZoom],
+  ["between 0.5 and 0.35 the card shrinks and the label fades", testMorphShrinksTowardSquare],
 ];
 
 let failed = 0;

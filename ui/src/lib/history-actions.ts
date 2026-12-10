@@ -15,16 +15,16 @@ type ActionName = {
 function taskChange(partial: Partial<Task> = {}): string {
   const keys = Object.keys(partial);
   const has = (...k: (keyof Task)[]) => k.some((x) => keys.includes(x));
-  if (has("name")) return "rename task";
-  if (has("tagIds")) return "change task tags";
+  if (has("name")) return "rename step";
+  if (has("tagIds")) return "change step tags";
   if (has("dependsOnIds", "utilizeIds", "mayUtilizeIds")) return "change relationship";
-  if (has("groupId", "projectId")) return "move task";
+  if (has("groupId", "projectId")) return "move step";
   if (has("status", "kanbanColumn")) return "change status";
   if (has("dueDate")) return "set due date";
   if (has("description")) return "edit description";
   if (has("graphX", "graphY")) return "move node";
   if (has("completionImage")) return "change image";
-  return "edit task";
+  return "edit step";
 }
 
 export const ACTION_LABELS: Record<ActionName, ActionLabel | null> = {
@@ -82,9 +82,9 @@ export const ACTION_LABELS: Record<ActionName, ActionLabel | null> = {
   // Projects: create/delete start or end a history; rename is a step.
   createProject: null,
   deleteProject: null,
-  renameProject: "rename project",
-  updateProject: "edit project",
-  mergeOnLayers: "merge projects",
+  renameProject: "rename system",
+  updateProject: "edit system",
+  mergeOnLayers: "merge systems",
   // Stories are their own mode, outside project history.
   createStory: null,
   renameStory: null,
@@ -104,17 +104,17 @@ export const ACTION_LABELS: Record<ActionName, ActionLabel | null> = {
   updateTag: "edit tag",
   deleteTag: "delete tag",
   reorderTags: "reorder tags",
-  createGroup: "add group",
-  updateGroup: "edit group",
-  deleteGroup: "delete group",
-  moveGroup: "move group",
-  setGroupGraphPos: (_id: string, x: number | null) => (x === null ? "unpin group" : "move group node"),
-  createTask: "add task",
+  createGroup: "add process",
+  updateGroup: "edit process",
+  deleteGroup: "delete process",
+  moveGroup: "move process",
+  setGroupGraphPos: (_id: string, x: number | null) => (x === null ? "unpin process" : "move process node"),
+  createTask: "add step",
   updateTask: (_id: string, partial?: Partial<Task>) => taskChange(partial),
   updateTasks: (_ids: string[], partial?: Partial<Task>) => taskChange(partial),
-  deleteTask: "delete task",
-  deleteTasks: "delete tasks",
-  reorderTasks: "reorder tasks",
+  deleteTask: "delete step",
+  deleteTasks: "delete steps",
+  reorderTasks: "reorder steps",
   setTaskStatus: "change status",
   setTasksStatus: "change status",
   moveTaskKanban: "move card",
@@ -127,7 +127,7 @@ export const ACTION_LABELS: Record<ActionName, ActionLabel | null> = {
   deleteCustomChecklist: "delete checklist",
   permanentlyDeleteTask: "empty trash item",
   permanentlyDeleteAll: "empty trash",
-  recoverTask: "recover task",
+  recoverTask: "recover step",
   recoverAllDeleted: "recover all",
   confirmUncompleteWarning: "change status",
   importData: "import",

@@ -89,7 +89,7 @@ export function SettingsView() {
         }
       }
       markWatchedMemoryClean();
-      toast.success("Project imported");
+      toast.success("System imported");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not import");
     } finally {
@@ -102,11 +102,11 @@ export function SettingsView() {
       <div className="mx-auto max-w-xl space-y-8 p-4 sm:p-6">
         {projectId ? (
           <section className="space-y-3">
-            <h2 className="text-sm font-semibold tracking-tight">Project</h2>
+            <h2 className="text-sm font-semibold tracking-tight">System</h2>
             <div className="space-y-4 rounded-xl border border-border bg-card p-4">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <Label className="text-sm text-foreground">Project mode</Label>
+                  <Label className="text-sm text-foreground">System mode</Label>
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     Review: read and report only. Build: you may create and edit files.
                   </p>
@@ -148,7 +148,7 @@ export function SettingsView() {
 
         <p className="text-xs text-muted-foreground">
           Appearance is app-wide. Graph, default view, and nav order are saved
-          per project.
+          per system.
         </p>
 
         <AppearanceSettings />
@@ -237,11 +237,9 @@ export function SettingsView() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="list">Outline</SelectItem>
-                  <SelectItem value="kanban">Board</SelectItem>
+                  <SelectItem value="planning">Planning</SelectItem>
                   <SelectItem value="graph">Graph</SelectItem>
                   <SelectItem value="deps">Relationships</SelectItem>
-                  <SelectItem value="checklists">Checklists</SelectItem>
-                  <SelectItem value="calendar">Calendar</SelectItem>
                   <SelectItem value="notes">Notes</SelectItem>
                 </SelectContent>
               </Select>
@@ -261,16 +259,12 @@ export function SettingsView() {
               {mergeNavOrder(settings.navOrder).map((id) => {
                 const labels: Record<string, string> = {
                   list: "Outline",
-                  kanban: "Board",
+                  planning: "Planning",
                   graph: "Graph",
                   deps: "Relationships",
-                  checklists: "Checklists",
-                  calendar: "Calendar",
                   notes: "Notes",
-                  gallery: "Gallery",
                   "agent-jobs": "Agent jobs",
                   settings: "Settings",
-                  test: "Test",
                 };
                 return (
                   <SortableRow
@@ -309,16 +303,16 @@ export function SettingsView() {
         {projectId && (
           <section className="space-y-3">
             <h2 className="text-sm font-semibold tracking-tight">
-              Deleted tasks
+              Deleted steps
             </h2>
             <p className="text-xs text-muted-foreground">
-              Soft-deleted tasks stay here for recovery and abandoned tracking.
+              Soft-deleted steps stay here for recovery and abandoned tracking.
               Hard delete removes them permanently.
             </p>
             <div className="space-y-2 rounded-xl border border-border bg-card p-3">
               {deleted.length === 0 ? (
                 <p className="px-1 py-2 text-xs text-muted-foreground">
-                  No deleted tasks in this project.
+                  No deleted steps in this system.
                 </p>
               ) : (
                 <ul className="space-y-1">
@@ -377,7 +371,7 @@ export function SettingsView() {
 
         {projectId && (
           <section className="space-y-3">
-            <h2 className="text-sm font-semibold tracking-tight">Task groups</h2>
+            <h2 className="text-sm font-semibold tracking-tight">Processes</h2>
             <GroupsEditor projectId={projectId} />
           </section>
         )}
@@ -392,7 +386,7 @@ export function SettingsView() {
         <section className="space-y-3">
           <h2 className="text-sm font-semibold tracking-tight">Data</h2>
           <p className="text-xs text-muted-foreground">
-            Projects are markdown outlines. Ctrl+S writes every loaded project
+            Systems are markdown outlines. Ctrl+S writes every loaded system
             back to its file.
           </p>
           <div className="flex flex-wrap gap-2">
@@ -402,7 +396,7 @@ export function SettingsView() {
               disabled={busy || !projectId}
             >
               <Download className="h-4 w-4" />
-              Export project
+              Export system
             </Button>
             <Button
               variant="outline"
@@ -410,7 +404,7 @@ export function SettingsView() {
               disabled={busy}
             >
               <Upload className="h-4 w-4" />
-              Import project
+              Import system
             </Button>
           </div>
           <ExportProjectDialog
@@ -424,9 +418,9 @@ export function SettingsView() {
       <Dialog open={confirmPurge} onOpenChange={setConfirmPurge}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Delete all recovered tasks?</DialogTitle>
+            <DialogTitle>Delete all recovered steps?</DialogTitle>
             <DialogDescription>
-              Permanently remove every deleted task in this project. This cannot
+              Permanently remove every deleted step in this system. This cannot
               be undone.
             </DialogDescription>
           </DialogHeader>

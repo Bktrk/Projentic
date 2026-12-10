@@ -15,14 +15,19 @@ import { isBrowserShell } from "@/mocks/browser-shell";
 
 const VIEW_ALIASES: Record<string, ViewType> = {
   outline: "list",
-  board: "kanban",
+  planning: "planning",
+  board: "planning",
+  kanban: "planning",
+  checklists: "planning",
+  calendar: "planning",
   relationships: "deps",
   relationship: "deps",
   "agent jobs": "agent-jobs",
   agents: "agent-jobs",
+  gallery: "notes",
 };
 
-/** `?view=graph` (or a nav label such as Board) selects that view after load. */
+/** `?view=planning` (or a nav label such as Outline) selects that view after load. */
 export function openRequestedView() {
   if (typeof window === "undefined") return;
   const raw = new URLSearchParams(window.location.search).get("view");
@@ -324,6 +329,20 @@ export function seedBrowserWorkspace(): boolean {
       ]);
     }
     if (triangleId) {
+      const noteId = store.createNote(triangleId, "Stamp proof notes");
+      store.updateNote(noteId, {
+        content:
+          "The stamp path paints on the CPU, then uploads. Keep the camera drive with the texture sample.",
+      });
+    }
+    if (engineId) {
+      const noteId = store.createNote(engineId, "Slice direction");
+      store.updateNote(noteId, {
+        content:
+          "The first slice is the quad. Direction notes stay with the decision list.",
+      });
+    }
+    if (triangleId) {
       useStore.setState({
         activeProjectId: triangleId,
         selectedTaskId: null,
@@ -331,50 +350,7 @@ export function seedBrowserWorkspace(): boolean {
         selectedNoteId: null,
       });
     }
-    layoutGraph([triangleId, engineId].filter((id): id is string => !!id));
     useStore.getState().updateSettings({ graphDepthReachAhead: 64 });
   });
   return true;
-}
-
-/**
- * Pin a wide, group-by-column arrangement.
- * The default pack turns a long dependency chain into a tower, and fitting
- * that tower next to the second project shrinks every node.
- */
-function layoutGraph(projectIds: string[]) {
-  const store = useStore.getState();
-  const groups = store.groups;
-  const tasks = store.tasks;
-  let y0 = 40;
-  const colW = 210;
-  const rowH = 86;
-  for (const projectId of projectIds) {
-    const pGroups = groups
-      .filter((g) => g.projectId === projectId)
-      .slice()
-      .sort((a, b) => a.order - b.order);
-    const roots = pGroups.filter((g) => !g.parentId);
-    const columns: string[][] = [];
-    const tasksIn = (groupId: string) =>
-      tasks
-        .filter((t) => t.groupId === groupId)
-        .slice()
-        .sort((a, b) => a.order - b.order)
-        .map((t) => t.id);
-    const pushGroup = (groupId: string) => {
-      const ids = tasksIn(groupId);
-      if (ids.length) columns.push(ids);
-      for (const child of pGroups.filter((g) => g.parentId === groupId)) pushGroup(child.id);
-    };
-    for (const root of roots) pushGroup(root.id);
-    let maxRows = 1;
-    columns.forEach((ids, ci) => {
-      maxRows = Math.max(maxRows, ids.length);
-      ids.forEach((id, ri) => {
-        store.updateTask(id, { graphX: 120 + ci * colW, graphY: y0 + ri * rowH });
-      });
-    });
-    y0 += maxRows * rowH + 180;
-  }
 }

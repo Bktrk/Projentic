@@ -9,9 +9,13 @@ import {
 } from "./graph-group-physics";
 import {
   DEFAULT_FORCE_PARAMS,
+  PRIORITY_PULL_CUTOFF,
+  PRIORITY_PULL_DECAY,
+  buildPriorityPull,
   createForceScratch,
   padCacheVersion,
   stepForcesByPads,
+  wakeForceScratch,
   type ForceBody,
   type ForceEdge,
   type ForcePad,
@@ -367,7 +371,138 @@ function testTwoPadsConvergeToOwnBBoxCentersNotShared() {
   );
 }
 
+/**
+ * Quiet ticks / a previous settle mark pads asleep. The next live tick must
+ * not skip them after wakeForceScratch — otherwise the graph sits still until
+ * a drag or Reset kicks the sim.
+ */
+function testAsleepPadsSkipUntilWoken() {
+  const mk = () => {
+    const bodies = new Map<string, ForceBody>([
+      ["a", body("a", 0, 0)],
+      ["b", body("b", 8, 0)],
+    ]);
+    const scratch = createForceScratch();
+    const pinned = new Set<string>();
+    stepForcesByPads(
+      bodies,
+      [],
+      pinned,
+      0,
+      0,
+      DEFAULT_FORCE_PARAMS,
+      "right",
+      scratch,
+      "wake",
+    );
+    return { bodies, scratch, pinned };
+  };
+
+  const asleep = mk();
+  const seed = posKey(asleep.bodies);
+  for (const sl of asleep.scratch.padCache.slices) sl.awake = false;
+  asleep.bodies.get("a")!.x = 0;
+  asleep.bodies.get("a")!.y = 0;
+  asleep.bodies.get("a")!.vx = 0;
+  asleep.bodies.get("a")!.vy = 0;
+  asleep.bodies.get("b")!.x = 8;
+  asleep.bodies.get("b")!.y = 0;
+  asleep.bodies.get("b")!.vx = 0;
+  asleep.bodies.get("b")!.vy = 0;
+  const frozen = posKey(asleep.bodies);
+  stepForcesByPads(
+    asleep.bodies,
+    [],
+    asleep.pinned,
+    0,
+    0,
+    DEFAULT_FORCE_PARAMS,
+    "right",
+    asleep.scratch,
+    "wake",
+  );
+  assert(
+    posKey(asleep.bodies) === frozen,
+    "asleep pads must not move until woken",
+  );
+
+  const woken = mk();
+  for (const sl of woken.scratch.padCache.slices) sl.awake = false;
+  woken.bodies.get("a")!.x = 0;
+  woken.bodies.get("a")!.y = 0;
+  woken.bodies.get("a")!.vx = 0;
+  woken.bodies.get("a")!.vy = 0;
+  woken.bodies.get("b")!.x = 8;
+  woken.bodies.get("b")!.y = 0;
+  woken.bodies.get("b")!.vx = 0;
+  woken.bodies.get("b")!.vy = 0;
+  wakeForceScratch(woken.scratch);
+  stepForcesByPads(
+    woken.bodies,
+    [],
+    woken.pinned,
+    0,
+    0,
+    DEFAULT_FORCE_PARAMS,
+    "right",
+    woken.scratch,
+    "wake",
+  );
+  assert(
+    posKey(woken.bodies) !== posKey(asleep.bodies) ||
+      posKey(woken.bodies) !== frozen,
+    "waking asleep pads applies forces again",
+  );
+  assert(
+    posKey(woken.bodies) !== frozen,
+    "overlapping nodes must move after wake",
+  );
+  assert(seed.length > 0, "first tick built a pad cache");
+}
+
+function testPriorityPullDecayMaxAndCutoff() {
+  const chain: ForceEdge[] = [
+    { from: "a", to: "b" },
+    { from: "b", to: "c" },
+    { from: "c", to: "d" },
+    { from: "d", to: "e" },
+    { from: "e", to: "f" },
+    { from: "f", to: "g" },
+  ];
+  const p = buildPriorityPull(new Map([["a", 1]]), chain);
+  assertClose(p.get("a")!, 1, "seed stays 1");
+  assertClose(p.get("b")!, PRIORITY_PULL_DECAY, "1 hop");
+  assertClose(p.get("c")!, PRIORITY_PULL_DECAY ** 2, "2 hops");
+  assertClose(p.get("d")!, PRIORITY_PULL_DECAY ** 3, "3 hops");
+  const hop4 = PRIORITY_PULL_DECAY ** 4;
+  assert(hop4 >= PRIORITY_PULL_CUTOFF, "4 hops still at/above cutoff");
+  assertClose(p.get("e")!, hop4, "4 hops kept");
+  const hop5 = PRIORITY_PULL_DECAY ** 5;
+  assert(hop5 < PRIORITY_PULL_CUTOFF, "5 hops below cutoff");
+  assert((p.get("f") ?? 0) === 0, "fades to 0 past cutoff");
+  assert((p.get("g") ?? 0) === 0, "further hops stay 0");
+
+  const twoPaths = buildPriorityPull(
+    new Map([
+      ["hi", 1],
+      ["lo", 0.2],
+    ]),
+    [
+      { from: "hi", to: "mid" },
+      { from: "lo", to: "mid" },
+    ],
+  );
+  assertClose(
+    twoPaths.get("mid")!,
+    PRIORITY_PULL_DECAY,
+    "max over paths takes the stronger source",
+  );
+  assert(twoPaths.get("mid")! > 0.2 * PRIORITY_PULL_DECAY, "weaker path is ignored");
+}
+
 const tests: [string, () => void][] = [
+  ["priority pull decays per hop, max over paths, fades to 0", testPriorityPullDecayMaxAndCutoff],
+  ["asleep pads skip until wakeForceScratch", testAsleepPadsSkipUntilWoken],
   ["alloc-free circle radius equals 4-corner result", testCircleRadiusMatchesFourCorners],
   ["per-pad cache matches uncached positions", testPadCacheMatchesUncached],
   ["pad cache rebuilds when membership or edges change", testPadCacheRebuildsOnMembershipChange],

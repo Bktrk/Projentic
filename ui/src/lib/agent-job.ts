@@ -72,8 +72,8 @@ export function dropToJob(input: {
 }): { ok: true; payload: JobPayload } | { ok: false; error: string } {
   const { task, project } = input;
   if (!project?.sourcePath)
-    return { ok: false, error: "This project has no md file yet, so there is nothing for the bot to read." };
-  if (task.projectId !== project.id) return { ok: false, error: "That task is not in this project." };
+    return { ok: false, error: "This system has no md file yet, so there is nothing for the bot to read." };
+  if (task.projectId !== project.id) return { ok: false, error: "That step is not in this system." };
   const byId = new Map(input.tasks.map((t) => [t.id, t]));
   const cl = pickSessionChecklist(input.checklists, project.id, [task.id], input.sinceISO);
   const items = cl ? cl.taskIds.map((id) => byId.get(id)).filter((t): t is Titled => !!t) : [];

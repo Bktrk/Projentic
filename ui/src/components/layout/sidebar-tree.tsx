@@ -1,10 +1,9 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
-import { ColorDot } from "@/components/ui/color-dot";
-import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { sidebarNavRowClass } from "@/components/layout/app-sidebar";
-import { colorChipStyle } from "@/lib/color";
+import { SectionHeader } from "@/components/ui/section-header";
+import { colorChipStyle, displayColor } from "@/lib/color";
 import { useStore } from "@/lib/store";
+import { useVivid } from "@/lib/vivid";
 import { cn } from "@/lib/utils";
 import { parseStoredExpanded, toggleExpanded } from "@/lib/sidebar-tree";
 
@@ -14,8 +13,12 @@ export type SidebarTreeItem = {
   id: string;
   label: string;
   icon?: React.ElementType;
-  /** Project swatch; omit on groups. */
+  /** Project swatch, or a shade of it on a task group. */
   color?: string;
+  /** Steps in this System/Process, or child rows under Graph. */
+  count: number;
+  /** Paint the name in the System color (project rows). */
+  system?: boolean;
   children?: SidebarTreeItem[];
 };
 
@@ -66,6 +69,7 @@ export function SidebarTree({
       <TreeRow
         label={root.label}
         icon={root.icon}
+        count={items.length}
         depth={0}
         active={!!rootActive}
         expandable={items.length > 0}
@@ -115,6 +119,8 @@ function TreeBranch({
         label={item.label}
         icon={item.icon}
         color={item.color}
+        system={item.system}
+        count={item.count}
         depth={depth}
         active={activeId === item.id}
         expandable={kids.length > 0}
@@ -145,6 +151,8 @@ function TreeRow({
   label,
   icon: Icon,
   color,
+  system,
+  count,
   depth,
   active,
   expandable,
@@ -155,6 +163,8 @@ function TreeRow({
   label: string;
   icon?: React.ElementType;
   color?: string;
+  system?: boolean;
+  count: number;
   depth: number;
   active: boolean;
   expandable: boolean;
@@ -163,48 +173,41 @@ function TreeRow({
   onToggle: () => void;
 }) {
   const theme = useStore((s) => s.settings.theme);
+  useVivid();
   const tint = color && active ? colorChipStyle(color, theme) : undefined;
+  const painted = color ? displayColor(color, theme === "light" ? "light" : "dark") : undefined;
   return (
-    <div className="relative">
-      <button
-        type="button"
-        onClick={onSelect}
-        onDoubleClick={(e) => {
-          if (!expandable) return;
-          e.preventDefault();
-          onToggle();
-        }}
-        className={cn(sidebarNavRowClass(active), "select-none", expandable && "pr-8")}
-        style={{
-          ...(depth > 0 ? { paddingLeft: `calc(0.625rem + ${depth * 1.625}rem)` } : {}),
-          ...tint,
-        }}
-      >
-        {Icon ? <Icon className="h-4 w-4 shrink-0 opacity-80" /> : null}
-        {color ? <ColorDot color={color} className="h-2.5 w-2.5" /> : null}
-        <MiddleTruncate className="flex-1">{label}</MiddleTruncate>
-      </button>
-      {expandable ? (
-        <button
-          type="button"
-          aria-label={open ? `Collapse ${label}` : `Expand ${label}`}
-          aria-expanded={open}
-          className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            onToggle();
-          }}
-        >
-          <ChevronRight
-            className={cn(
-              "h-3.5 w-3.5 transition-transform duration-[280ms] ease-out",
-              open && "rotate-90",
-            )}
-          />
-        </button>
-      ) : null}
-    </div>
+    <SectionHeader
+      name={label}
+      count={count}
+      color={system ? undefined : color}
+      systemColor={system ? color : undefined}
+      collapsed={!open}
+      canCollapse={expandable ? true : undefined}
+      onToggle={expandable ? onToggle : undefined}
+      onSelect={onSelect}
+      onNameDoubleClick={
+        expandable
+          ? (e) => {
+              e.preventDefault();
+              onToggle();
+            }
+          : undefined
+      }
+      foldLabel={label}
+      leading={Icon ? <Icon className="h-4 w-4 shrink-0 opacity-80" /> : undefined}
+      className={cn(
+        sidebarNavRowClass(active),
+        "select-none px-2.5 py-2 transition-[background-color,color] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]",
+        painted && "hover:bg-[color-mix(in_oklab,var(--project)_16%,transparent)]",
+      )}
+      nameClassName="text-sm font-medium normal-case tracking-normal text-inherit"
+      style={{
+        ...(depth > 0 ? { paddingLeft: `calc(0.625rem + ${depth * 1.625}rem)` } : {}),
+        ...(painted ? { ["--project" as string]: painted } : {}),
+        ...tint,
+      }}
+    />
   );
 }
 
