@@ -31,7 +31,7 @@ import {
 } from "@/components/ui/project-choice";
 import { cn } from "@/lib/utils";
 import {
-  clampPopupPos,
+  placePopupAtCursor,
   eventInQuickBuild,
   pickDefaultGroupId,
   setLastUsedGroupId,
@@ -204,7 +204,7 @@ export function QuickBuildStepPopup({
   const [status, setStatus] = useState<TaskStatus>("active");
   const [tagIds, setTagIds] = useState<string[]>([]);
   const [tagDraft, setTagDraft] = useState("");
-  const [pos, setPos] = useState(() => clampPopupPos(x + 8, y + 8, 280, 200));
+  const [pos, setPos] = useState(() => placePopupAtCursor(x, y, 280, 200));
 
   const boxRef = useRef<HTMLDivElement | null>(null);
   // The box mounts a render after `open` flips (it sits behind the presence
@@ -260,15 +260,14 @@ export function QuickBuildStepPopup({
     setStatus("active");
     setTagIds([]);
     setTagDraft("");
-    setPos(clampPopupPos(x + 8, y + 8, 280, 200));
+    setPos(placePopupAtCursor(x, y, 280, 200));
   }, [open, x, y, initialProjectId, initialGroupId, layerProjects, groups]);
 
   useLayoutEffect(() => {
     if (!open) return;
     const el = boxRef.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
-    setPos(clampPopupPos(x + 8, y + 8, r.width, r.height));
+    setPos(placePopupAtCursor(x, y, el.offsetWidth, el.offsetHeight));
   }, [open, box, x, y, more, showSystemPicker, processItems.length]);
 
   // "More details" grows over ~160ms, so a one-time measure is too early.
@@ -278,8 +277,7 @@ export function QuickBuildStepPopup({
     const el = box;
     if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      const r = el.getBoundingClientRect();
-      const next = clampPopupPos(x + 8, y + 8, r.width, r.height);
+      const next = placePopupAtCursor(x, y, el.offsetWidth, el.offsetHeight);
       setPos((cur) =>
         Math.abs(cur.left - next.left) < 0.5 && Math.abs(cur.top - next.top) < 0.5
           ? cur
@@ -287,7 +285,14 @@ export function QuickBuildStepPopup({
       );
     });
     ro.observe(el);
-    return () => ro.disconnect();
+    const onResize = () => {
+      setPos(placePopupAtCursor(x, y, el.offsetWidth, el.offsetHeight));
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", onResize);
+    };
   }, [open, box, x, y]);
 
   useEffect(() => {
@@ -353,7 +358,7 @@ export function QuickBuildStepPopup({
         aria-label="New Step"
         className={cn(
           "w-[18.5rem] rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-xl",
-          more && "max-h-[min(32rem,calc(100vh-16px))] overflow-y-auto",
+          "flex max-h-[calc(100vh-32px)] flex-col overflow-hidden",
         )}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
@@ -363,47 +368,55 @@ export function QuickBuildStepPopup({
           }
         }}
       >
-        <p className="mb-2 text-sm font-semibold tracking-tight">New Step</p>
-        <div className="space-y-2">
-          {showSystemPicker ? (
+        <p className="mb-2 shrink-0 text-sm font-semibold tracking-tight">New Step</p>
+        <div className="flex min-h-0 flex-1 flex-col gap-2">
+          <div className="shrink-0 space-y-2">
+            {showSystemPicker ? (
+              <ColorChoiceSelect
+                label="System"
+                items={systemItems}
+                value={projectId}
+                onChange={onProjectChange}
+                empty="No Systems"
+              />
+            ) : null}
             <ColorChoiceSelect
-              label="System"
-              items={systemItems}
-              value={projectId}
-              onChange={onProjectChange}
-              empty="No Systems"
+              label="Process"
+              items={processItems}
+              value={groupId}
+              onChange={setGroupId}
+              empty="No Processes in this System"
             />
-          ) : null}
-          <ColorChoiceSelect
-            label="Process"
-            items={processItems}
-            value={groupId}
-            onChange={setGroupId}
-            empty="No Processes in this System"
-          />
-          <div className="space-y-1">
-            <Label htmlFor="quick-build-step-name">Name</Label>
-            <Input
-              id="quick-build-step-name"
-              ref={nameRef}
-              size="sm"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Step name"
-              autoComplete="off"
-              autoCorrect="on"
-              autoCapitalize="sentences"
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  add();
-                }
-              }}
-            />
+            <div className="space-y-1">
+              <Label htmlFor="quick-build-step-name">Name</Label>
+              <Input
+                id="quick-build-step-name"
+                ref={nameRef}
+                size="sm"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Step name"
+                autoComplete="off"
+                autoCorrect="on"
+                autoCapitalize="sentences"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    add();
+                  }
+                }}
+              />
+            </div>
           </div>
 
-          <div className="quick-build-more" data-open={more ? "true" : "false"}>
-            <div className="quick-build-more-inner" inert={!more}>
+          <div
+            className="quick-build-more min-h-0 shrink"
+            data-open={more ? "true" : "false"}
+          >
+            <div
+              className="quick-build-more-inner overflow-y-auto overscroll-contain"
+              inert={!more}
+            >
               <div className="space-y-2 pt-1">
                 <Field label="Description">
                   <Textarea
@@ -490,7 +503,7 @@ export function QuickBuildStepPopup({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 pt-1">
+          <div className="flex shrink-0 items-center justify-between gap-2 pt-1">
             <Button
               type="button"
               size="xs"

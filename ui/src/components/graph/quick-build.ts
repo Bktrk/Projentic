@@ -49,6 +49,29 @@ export function clampPopupPos(
   };
 }
 
+/**
+ * Place a popup beside the cursor at (x, y). It opens down and to the right
+ * of the cursor, but flips above / left of the cursor when it would not fit
+ * below / right. The result is always clamped so every edge keeps `pad`
+ * inside the viewport.
+ */
+export function placePopupAtCursor(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  pad = 16,
+  gap = 8,
+): { left: number; top: number } {
+  const vw = typeof window === "undefined" ? width : window.innerWidth;
+  const vh = typeof window === "undefined" ? height : window.innerHeight;
+  let left = x + gap;
+  if (left + width > vw - pad && x - gap - width >= pad) left = x - gap - width;
+  let top = y + gap;
+  if (top + height > vh - pad && y - gap - height >= pad) top = y - gap - height;
+  return clampPopupPos(left, top, width, height, pad);
+}
+
 export function isSpaceKey(e: KeyboardEvent): boolean {
   return e.code === "Space" || e.key === " " || e.key === "Spacebar";
 }

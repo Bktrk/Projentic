@@ -294,7 +294,9 @@
 
 .quick-build-more > .quick-build-more-inner {
   min-height: 0;
-  overflow: hidden;
+  /* scrolls when the popup hits its viewport cap */
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 ::view-transition-old(root),

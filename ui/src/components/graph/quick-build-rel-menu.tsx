@@ -8,7 +8,7 @@ import {
 } from "react";
 import { cn } from "@/lib/utils";
 import {
-  clampPopupPos,
+  placePopupAtCursor,
   eventInQuickBuild,
   QUICK_BUILD_RELS,
   type QuickBuildRel,
@@ -36,22 +36,32 @@ export function QuickBuildRelMenu({
     boxRef.current = el;
     setBox(el);
   }, []);
-  const [pos, setPos] = useState(() => clampPopupPos(x + 8, y + 8, 200, 168));
+  const [pos, setPos] = useState(() => placePopupAtCursor(x, y, 200, 168));
   const [hi, setHi] = useState(0);
 
   useLayoutEffect(() => {
     if (!open) return;
     setHi(0);
-    setPos(clampPopupPos(x + 8, y + 8, 200, 168));
+    setPos(placePopupAtCursor(x, y, 200, 168));
   }, [open, x, y]);
 
   useLayoutEffect(() => {
     if (!open) return;
     const el = boxRef.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
-    setPos(clampPopupPos(x + 8, y + 8, r.width, r.height));
+    setPos(placePopupAtCursor(x, y, el.offsetWidth, el.offsetHeight));
   }, [open, box, x, y]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onResize = () => {
+      const el = boxRef.current;
+      if (!el) return;
+      setPos(placePopupAtCursor(x, y, el.offsetWidth, el.offsetHeight));
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [open, x, y]);
 
   useEffect(() => {
     if (!open) return;
