@@ -9,8 +9,7 @@ import {
 import { KANBAN_COLUMNS, groupColor, type KanbanColumnId, type Task } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ColorDot } from "@/components/ui/color-dot";
-import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import { SectionHeader } from "@/components/ui/section-header";
 import { formatRelative, cn } from "@/lib/utils";
 import { isBlockedByDeps, isLockedTask } from "@/lib/deps";
 import { flattenGroupTree } from "@/lib/group-tree";
@@ -428,15 +427,13 @@ export function KanbanView({ search = "" }: { search?: string }) {
                 )}
                 {sections.map((section) => (
                   <div key={`${col.id}-${section.groupId}`} className="space-y-1.5">
-                    <div className="flex items-center gap-1.5 px-0.5">
-                      <ColorDot color={section.color} />
-                      <MiddleTruncate className="min-w-0 flex-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                        {section.name}
-                      </MiddleTruncate>
-                      <span className="text-[10px] tabular text-muted-foreground/70">
-                        {section.tasks.length}
-                      </span>
-                    </div>
+                    <SectionHeader
+                      name={section.name}
+                      count={section.tasks.length}
+                      color={section.color}
+                      className="px-0.5"
+                      nameClassName="text-[10px]"
+                    />
                     <div className="flex flex-col gap-2">
                       {section.tasks.map((task) => {
                         const taskTags = tags.filter((t) =>

@@ -23,6 +23,7 @@ export function MiddleTruncate({
   title?: string;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
+  const sizerRef = useRef<HTMLSpanElement>(null);
   const [shown, setShown] = useState(children);
   const [pending, setPending] = useState(true);
 
@@ -33,10 +34,18 @@ export function MiddleTruncate({
 
     const update = () => {
       if (cancelled) return;
-      const width = el.clientWidth;
-      if (!(width > 0)) {
+      // Fractional width (clientWidth rounds down and would clip a name that fits).
+      const width = el.getBoundingClientRect().width + 0.5;
+      if (!(width > 0.5)) {
         setShown(children);
         setPending(true);
+        return;
+      }
+      // Real rendered width of the full name: if it fits, never cut it.
+      const full = sizerRef.current?.scrollWidth ?? Infinity;
+      if (full <= width) {
+        setShown(children);
+        setPending(false);
         return;
       }
       const font = getComputedStyle(el).font;
@@ -62,17 +71,29 @@ export function MiddleTruncate({
     };
   }, [children]);
 
+  // Outer grid: the hidden full-text copy gives this box its natural width,
+  // so it only shrinks when there's truly no room (e.g. when a "(n)" count
+  // sits right after it instead of the name filling the row).
   return (
     <span
-      ref={ref}
-      className={cn(
-        "block w-full min-w-0 overflow-hidden whitespace-nowrap",
-        pending && "text-ellipsis",
-        className,
-      )}
+      className={cn("grid min-w-0 grid-cols-[minmax(0,1fr)]", className)}
       title={title ?? children}
     >
-      {shown}
+      <span
+        ref={sizerRef}
+        aria-hidden
+        data-full={children}
+        className="invisible block h-0 overflow-hidden whitespace-nowrap [grid-area:1/1] before:content-[attr(data-full)]"
+      />
+      <span
+        ref={ref}
+        className={cn(
+          "block w-full min-w-0 overflow-hidden whitespace-nowrap [grid-area:1/1]",
+          pending && "text-ellipsis",
+        )}
+      >
+        {shown}
+      </span>
     </span>
   );
 }

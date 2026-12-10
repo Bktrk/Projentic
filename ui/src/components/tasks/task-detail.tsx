@@ -50,6 +50,7 @@ import {
 } from "@/lib/types";
 import { formatDate, readFileAsDataUrl, cn, safeImageSrc } from "@/lib/utils";
 import { GroupSelect } from "@/components/groups/group-select";
+import { SectionHeader } from "@/components/ui/section-header";
 import { TagsEditorDialog } from "@/components/tags/tags-editor";
 import { MultiTaskDetail } from "@/components/tasks/multi-task-detail";
 import {
@@ -612,20 +613,14 @@ function SingleTaskDetail() {  const task = useSelectedTask();
                     key={groupId}
                     className="rounded-lg border border-border bg-card/60 p-2"
                   >
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 text-left text-xs font-medium hover:text-primary"
-                      onClick={() => openEgoGraph(task.id)}
-                    >
-                      <span
-                        className="inline-block h-2 w-2 rounded-full"
-                        style={{ background: groupColor(groupId, groups) }}
-                      />
-                      {groupName(groupId)}
-                      <span className="ml-auto text-[10px] text-muted-foreground tabular">
-                        {tasks.length}
-                      </span>
-                    </button>
+                    <SectionHeader
+                      name={groupName(groupId)}
+                      count={tasks.length}
+                      color={groupColor(groupId, groups)}
+                      onSelect={() => openEgoGraph(task.id)}
+                      className="px-0"
+                      nameClassName="text-xs font-medium normal-case tracking-normal text-foreground hover:text-primary"
+                    />
                     <ul className="mt-1 space-y-0.5 pl-4">
                       {tasks.map((t) => (
                         <li key={t.id}>
@@ -661,20 +656,14 @@ function SingleTaskDetail() {  const task = useSelectedTask();
                     key={groupId}
                     className="rounded-lg border border-border bg-card/60 p-2"
                   >
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 text-left text-xs font-medium hover:text-primary"
-                      onClick={() => openEgoGraph(task.id)}
-                    >
-                      <span
-                        className="inline-block h-2 w-2 rounded-full"
-                        style={{ background: groupColor(groupId, groups) }}
-                      />
-                      {groupName(groupId)}
-                      <span className="ml-auto text-[10px] text-muted-foreground tabular">
-                        {tasks.length}
-                      </span>
-                    </button>
+                    <SectionHeader
+                      name={groupName(groupId)}
+                      count={tasks.length}
+                      color={groupColor(groupId, groups)}
+                      onSelect={() => openEgoGraph(task.id)}
+                      className="px-0"
+                      nameClassName="text-xs font-medium normal-case tracking-normal text-foreground hover:text-primary"
+                    />
                     <ul className="mt-1 space-y-0.5 pl-4">
                       {tasks.map((t) => (
                         <li key={t.id}>

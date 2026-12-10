@@ -21,9 +21,9 @@ import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import {
   projectChoiceClass,
   projectChoiceStyle,
-  ProjectChoiceLabel,
   useProjectPaint,
 } from "@/components/ui/project-choice";
+import { SectionHeader } from "@/components/ui/section-header";
 import { projectColor } from "@/lib/types";
 import { requestOutlineReveal } from "@/components/tasks/outline-reveal";
 
@@ -248,12 +248,18 @@ export function GlobalSearch() {
               {projectBlocks.map((block) => (
                 <div key={block.project.id} className="py-0.5">
                   {block.label ? (
-                    <p className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wide">
-                      <ProjectChoiceLabel
-                        name={block.label}
-                        color={projectColor(block.project, layerFolders)}
-                      />
-                    </p>
+                    <SectionHeader
+                      name={block.label}
+                      count={
+                        block.tasks.length +
+                        block.groups.length +
+                        block.notes.length +
+                        block.tags.length
+                      }
+                      systemColor={projectColor(block.project, layerFolders)}
+                      className="px-3 py-1"
+                      nameClassName="text-[10px] font-semibold"
+                    />
                   ) : null}
                   <ResultSection
                     label="Steps"

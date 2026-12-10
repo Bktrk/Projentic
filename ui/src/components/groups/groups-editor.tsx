@@ -4,12 +4,10 @@ import {
   Trash2,
   CornerDownRight,
   GripVertical,
-  ChevronRight,
-  ChevronDown,
   X,
 } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { useProjectGroups } from "@/lib/selectors";
+import { useProjectGroups, useProjectTasks } from "@/lib/selectors";
 import { groupColor, MAX_GROUPS_PER_PROJECT } from "@/lib/types";
 import {
   canAddSubgroup,
@@ -25,6 +23,7 @@ import { Panel } from "@/components/ui/panel";
 import { HslColorControl } from "@/components/ui/hsl-color-control";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { ColorDot } from "@/components/ui/color-dot";
+import { SectionHeader } from "@/components/ui/section-header";
 import { cn } from "@/lib/utils";
 
 import {
@@ -55,6 +54,7 @@ export function GroupsEditor({
   focusId = null,
 }: GroupsEditorProps) {
   const groups = useProjectGroups(projectId);
+  const tasks = useProjectTasks(projectId);
   const createGroup = useStore((s) => s.createGroup);
   const updateGroup = useStore((s) => s.updateGroup);
   const deleteGroup = useStore((s) => s.deleteGroup);
@@ -358,73 +358,75 @@ export function GroupsEditor({
                   >
                     <GripVertical className="h-3.5 w-3.5" />
                   </span>
-                  {hasKids ? (
-                    <button
-                      type="button"
-                      className="flex h-6 w-5 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground"
-                      onClick={() => toggleCollapse(g.id)}
-                      aria-label={isCollapsed ? "Expand" : "Collapse"}
-                    >
-                      {isCollapsed ? (
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                  ) : (
-                    <span className="inline-block w-5 shrink-0" />
-                  )}
-                  {g.parentId ? (
-                    <span className="flex h-7 w-8 shrink-0 items-center justify-center">
-                      <ColorDot
-                        color={groupColor(g.id, groups)}
-                        className="h-3.5 w-3.5"
-                        title="Follows parent color"
+                  <SectionHeader
+                    name={
+                      <Input
+                        size="sm"
+                        value={g.name}
+                        onChange={(e) =>
+                          updateGroup(g.id, { name: e.target.value })
+                        }
+                        className="min-w-0 flex-1"
+                        aria-label={`Rename ${g.name}`}
                       />
-                    </span>
-                  ) : (
-                    <HslColorControl
-                      value={groupColor(g.id, groups)}
-                      onChange={(hex) => updateGroup(g.id, { color: hex })}
-                      title={`Color for ${g.name}`}
-                    />
-                  )}
-                  <Input
-                    size="sm"
-                    value={g.name}
-                    onChange={(e) => updateGroup(g.id, { name: e.target.value })}
-                    className="min-w-0 flex-1"
-                    aria-label={`Rename ${g.name}`}
-                  />
-                  <IconButton
-                    type="button"
-                    variant={isAddRoot ? "secondary" : "ghost"}
-                    title={
-                      childOk.ok
-                        ? isAddRoot
-                          ? `Adding under ${g.name} — type names above`
-                          : `Start adding nested processes under ${g.name}`
-                        : childOk.reason
                     }
-                    disabled={!childOk.ok}
-                    onClick={() => setRoot(isAddRoot ? null : g.id)}
+                    count={tasks.filter((t) => t.groupId === g.id).length}
+                    collapsed={isCollapsed}
+                    canCollapse={hasKids}
+                    onToggle={
+                      hasKids ? () => toggleCollapse(g.id) : undefined
+                    }
+                    foldLabel=""
+                    leading={
+                      g.parentId ? (
+                        <span className="flex h-7 w-8 shrink-0 items-center justify-center">
+                          <ColorDot
+                            color={groupColor(g.id, groups)}
+                            className="h-3.5 w-3.5"
+                            title="Follows parent color"
+                          />
+                        </span>
+                      ) : (
+                        <HslColorControl
+                          value={groupColor(g.id, groups)}
+                          onChange={(hex) => updateGroup(g.id, { color: hex })}
+                          title={`Color for ${g.name}`}
+                        />
+                      )
+                    }
+                    className="min-w-0 flex-1 px-0"
+                    nameClassName="normal-case tracking-normal"
                   >
-                    <CornerDownRight
-                      className={cn(
-                        isAddRoot ? "text-primary" : "text-muted-foreground",
-                      )}
-                    />
-                  </IconButton>
-                  <IconButton
-                    type="button"
-                    title={`Delete ${g.name} (and its nested processes)`}
-                    onClick={() => {
-                      if (addParentId === g.id) setAddParentId(null);
-                      deleteGroup(g.id);
-                    }}
-                  >
-                    <Trash2 className="text-muted-foreground" />
-                  </IconButton>
+                    <IconButton
+                      type="button"
+                      variant={isAddRoot ? "secondary" : "ghost"}
+                      title={
+                        childOk.ok
+                          ? isAddRoot
+                            ? `Adding under ${g.name} — type names above`
+                            : `Start adding nested processes under ${g.name}`
+                          : childOk.reason
+                      }
+                      disabled={!childOk.ok}
+                      onClick={() => setRoot(isAddRoot ? null : g.id)}
+                    >
+                      <CornerDownRight
+                        className={cn(
+                          isAddRoot ? "text-primary" : "text-muted-foreground",
+                        )}
+                      />
+                    </IconButton>
+                    <IconButton
+                      type="button"
+                      title={`Delete ${g.name} (and its nested processes)`}
+                      onClick={() => {
+                        if (addParentId === g.id) setAddParentId(null);
+                        deleteGroup(g.id);
+                      }}
+                    >
+                      <Trash2 className="text-muted-foreground" />
+                    </IconButton>
+                  </SectionHeader>
                 </div>
                 {isDropAfter && (
                   <div className={cn(dropIndicatorClassName(), "mt-0.5")} />

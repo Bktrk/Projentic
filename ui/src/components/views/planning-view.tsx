@@ -78,6 +78,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ColorDot } from "@/components/ui/color-dot";
+import {
+  SectionCount,
+  SectionHeader as ProcessSectionHeader,
+} from "@/components/ui/section-header";
 import { EmptyState } from "@/components/ui/empty-state";
 import {
   PROJECT_CHOICE_EASE,
@@ -1014,13 +1018,13 @@ const BoardColumn = memo(function BoardColumn({
         )}
         {sections.map((section) => (
           <div key={`${id}-${section.groupId}`} className="space-y-1.5">
-            <div className="flex items-center gap-1.5 px-0.5">
-              <ColorDot color={section.color} />
-              <MiddleTruncate className="min-w-0 flex-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                {section.name}
-              </MiddleTruncate>
-              <span className="text-[10px] text-muted-foreground/70 tabular">{section.tasks.length}</span>
-            </div>
+            <ProcessSectionHeader
+              name={section.name}
+              count={section.tasks.length}
+              color={section.color}
+              className="px-0.5"
+              nameClassName="text-[10px]"
+            />
             <div className="flex flex-col gap-2">
               {section.tasks.map((task) => (
                 <PlanningCard
@@ -1170,6 +1174,7 @@ function ChecklistMenuRow({
   active,
   label,
   hint,
+  count,
   chevron,
   color,
   dot,
@@ -1178,6 +1183,7 @@ function ChecklistMenuRow({
   active?: boolean;
   label: string;
   hint?: string;
+  count?: number;
   chevron?: boolean;
   color?: string;
   dot?: boolean;
@@ -1202,7 +1208,8 @@ function ChecklistMenuRow({
           style={active && painted ? { color: painted } : undefined}
         />
       )}
-      <MiddleTruncate className="min-w-0 flex-1">{label}</MiddleTruncate>
+      <MiddleTruncate className="min-w-0">{label}</MiddleTruncate>
+      {typeof count === "number" ? <SectionCount count={count} /> : null}
       {hint ? (
         <span
           className={cn("shrink-0 text-[10px]", painted ? "" : "text-muted-foreground")}
@@ -1211,6 +1218,7 @@ function ChecklistMenuRow({
           {hint}
         </span>
       ) : null}
+      <span className="flex-1" />
       {chevron ? (
         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
       ) : null}
@@ -1340,7 +1348,7 @@ function ChecklistPicker({
                   <ChecklistMenuRow
                     key={project.id}
                     label={project.name}
-                    hint={String(projectLists(project.id).length)}
+                    count={projectLists(project.id).length}
                     chevron
                     dot
                     color={project.color}

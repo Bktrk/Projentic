@@ -35,8 +35,7 @@ import { useStore } from "@/lib/store";
 import { useLayerTasks } from "@/lib/selectors";
 import { progressStats } from "@/lib/ai-helpers";
 import { Progress } from "@/components/ui/progress";
-import type { ViewType } from "@/lib/types";
-import { mergeNavOrder } from "@/lib/types";
+import { mergeNavOrder, type Task, type ViewType } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { preloadView } from "@/components/layout/view-preload";
 
@@ -50,13 +49,21 @@ const NAV: { id: ViewType; label: string; icon: React.ElementType }[] = [
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
-function mapGraphTreeItems(nodes: SidebarTreeNode[]): SidebarTreeItem[] {
+function mapGraphTreeItems(
+  nodes: SidebarTreeNode[],
+  tasks: Task[],
+): SidebarTreeItem[] {
   return nodes.map((n) => ({
     id: n.id,
     label: n.label,
     icon: n.kind === "project" ? FolderKanban : Layers,
     color: n.color,
-    children: mapGraphTreeItems(n.children),
+    system: n.kind === "project",
+    count:
+      n.kind === "project"
+        ? tasks.filter((t) => t.projectId === n.id).length
+        : tasks.filter((t) => t.groupId === n.id).length,
+    children: mapGraphTreeItems(n.children, tasks),
   }));
 }
 
@@ -76,6 +83,7 @@ function GraphNavTree({ onNavigate }: { onNavigate: () => void }) {
   const projects = useStore((s) => s.projects);
   const groups = useStore((s) => s.groups);
   const folders = useStore((s) => s.layerFolders ?? []);
+  const tasks = useStore((s) => s.tasks);
   const setView = useStore((s) => s.setView);
   const setSidebarOpen = useStore((s) => s.setSidebarOpen);
   const clearTaskSelection = useStore((s) => s.clearTaskSelection);
@@ -104,7 +112,7 @@ function GraphNavTree({ onNavigate }: { onNavigate: () => void }) {
   return (
     <SidebarTree
       root={{ id: "graph", label: "Graph", icon: GitBranch }}
-      items={mapGraphTreeItems(nodes)}
+      items={mapGraphTreeItems(nodes, tasks)}
       expanded={expanded}
       onToggle={toggle}
       activeId={view === "graph" ? (groupFocusId ?? focusId) : null}

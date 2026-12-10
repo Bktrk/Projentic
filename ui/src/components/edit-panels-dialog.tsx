@@ -29,6 +29,7 @@ import {
   useProjectPaint,
 } from "@/components/ui/project-choice";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import { SectionCount } from "@/components/ui/section-header";
 import { flattenGroupTree } from "@/lib/group-tree";
 import {
   useProjectGroups,
@@ -58,11 +59,13 @@ function EditProjectButton({
   name,
   color,
   selected,
+  count,
   onSelect,
 }: {
   name: string;
   color: string;
   selected: boolean;
+  count: number;
   onSelect: () => void;
 }) {
   const painted = useProjectPaint(color);
@@ -78,7 +81,9 @@ function EditProjectButton({
       )}
       style={projectChoiceStyle(painted)}
     >
-      <MiddleTruncate className="min-w-0 flex-1">{name}</MiddleTruncate>
+      <MiddleTruncate className="min-w-0">{name}</MiddleTruncate>
+      <SectionCount count={count} />
+      <span className="flex-1" />
       {selected && <Check className="h-3.5 w-3.5 shrink-0" style={{ color: painted }} />}
     </button>
   );
@@ -101,6 +106,7 @@ function ProjectPickRail({
 }) {
   const updateProject = useStore((s) => s.updateProject);
   const layerFolders = useStore((s) => s.layerFolders ?? []);
+  const tasks = useStore((s) => s.tasks);
   const editing = projects.find((p) => p.id === projectId);
 
   if (collapsed) {
@@ -193,6 +199,7 @@ function ProjectPickRail({
                 name={p.name}
                 color={color}
                 selected={selected}
+                count={tasks.filter((t) => t.projectId === p.id).length}
                 onSelect={() => onSelect(p.id)}
               />
             </div>
@@ -333,6 +340,7 @@ export function EditPanelsDialog({
                         ...groupTree.map((g) => ({
                           id: g.id,
                           label: `${"· ".repeat(g.depth)}${g.name}`,
+                          count: tasks.filter((t) => t.groupId === g.id).length,
                         })),
                       ]}
                     />
@@ -370,6 +378,7 @@ export function EditPanelsDialog({
                         ...groupTree.map((g) => ({
                           id: g.id,
                           label: `${"· ".repeat(g.depth)}${g.name}`,
+                          count: tasks.filter((t) => t.groupId === g.id).length,
                         })),
                       ]}
                     />
@@ -463,10 +472,15 @@ export function useEditOutlineHotkey() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!isEscape(e)) return;
 
-      // Notes image lightbox is open: it closes itself and must win over Edit outline.
-      if (document.querySelector("[data-notes-lightbox]")) return;
-      // Graph quick build popup or menu is open: Esc closes that, not Edit outline.
-      if (document.querySelector("[data-quick-build]")) return;
+      // Anything open that closes on Esc (lightbox, quick build, dropdowns marked
+      // data-owns-escape, Radix menus/popovers) wins over Edit outline.
+      if (
+        document.querySelector(
+          "[data-notes-lightbox],[data-quick-build],[data-owns-escape],[data-radix-popper-content-wrapper]",
+        )
+      ) {
+        return;
+      }
 
       if (blockUntilKeyup.current) {
         e.preventDefault();

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ImageIcon, NotebookPen, Plus, Sparkles, Trash2, ChevronDown, Download, Upload } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import { SectionCount, SectionHeader } from "@/components/ui/section-header";
 import { Segmented } from "@/components/ui/segmented";
 import {
   ProjectChoiceLabel,
@@ -721,6 +722,12 @@ export function NotesView({ search = "" }: { search?: string }) {
                                     <MiddleTruncate className="min-w-0">
                                       {g.name}
                                     </MiddleTruncate>
+                                    <SectionCount
+                                      count={
+                                        tasks.filter((t) => t.groupId === g.id)
+                                          .length
+                                      }
+                                    />
                                   </button>
                                 </li>
                               );
@@ -841,15 +848,13 @@ export function NotesView({ search = "" }: { search?: string }) {
 
                         return sections.map((sec) => (
                           <div key={sec.id} className="mb-2 last:mb-0">
-                            <div className="sticky top-0 z-[1] flex items-center gap-1.5 bg-popover px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                              <span
-                                className="h-1.5 w-1.5 rounded-full"
-                                style={{
-                                  background: groupColor(sec.id, groups),
-                                }}
-                              />
-                              {sec.name}
-                            </div>
+                            <SectionHeader
+                              name={sec.name}
+                              count={sec.list.length}
+                              color={groupColor(sec.id, groups)}
+                              className="sticky top-0 z-[1] bg-popover px-1.5 py-1"
+                              nameClassName="text-[10px]"
+                            />
                             <ul className="space-y-0.5">
                               {sec.list.map((t) => {
                                 const on = note.taskIds.includes(t.id);

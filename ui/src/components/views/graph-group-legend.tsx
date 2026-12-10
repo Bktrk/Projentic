@@ -1,10 +1,12 @@
 import { useCallback, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { ChevronDown, ChevronUp, GripVertical } from "lucide-react";
+import { GripVertical } from "lucide-react";
 import type { TaskGroup } from "@/lib/types";
 import { groupColor } from "@/lib/types";
 import { groupAncestors, groupChildren } from "@/lib/group-tree";
 import { cn } from "@/lib/utils";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import { SectionCount, SectionHeader } from "@/components/ui/section-header";
+import { useStore } from "@/lib/store";
 
 export type LegendGroupRow = TaskGroup & { depth: number };
 
@@ -56,6 +58,7 @@ export function GraphGroupLegend({
 }: Props) {
   const [collapsed, setCollapsed] = useState(true);
   const [query, setQuery] = useState("");
+  const tasks = useStore((s) => s.tasks);
   const [pos, setPos] = useState({ left: 12, bottom: 12 });
   const rootRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{
@@ -140,32 +143,26 @@ export function GraphGroupLegend({
       onWheel={(e) => e.stopPropagation()}
     >
       <div
-        className="flex cursor-grab items-center gap-1 border-b border-[color-mix(in_oklab,var(--app-border,#2a2e38)_var(--app-glass-border,28%),transparent)] px-1.5 py-1 active:cursor-grabbing"
+        className="cursor-grab border-b border-[color-mix(in_oklab,var(--app-border,#2a2e38)_var(--app-glass-border,28%),transparent)] active:cursor-grabbing"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
       >
-        <GripVertical className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-foreground/90">
-          Groups
-        </span>
-        <button
-          type="button"
-          className="rounded p-0.5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
-          aria-label={collapsed ? "Expand legend" : "Collapse legend"}
-          onClick={(e) => {
-            e.stopPropagation();
-            setCollapsed((v) => !v);
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          {collapsed ? (
-            <ChevronUp className="h-3.5 w-3.5" />
-          ) : (
-            <ChevronDown className="h-3.5 w-3.5" />
-          )}
-        </button>
+        <SectionHeader
+          name="Groups"
+          count={rows.length}
+          collapsed={collapsed}
+          canCollapse
+          onToggle={() => setCollapsed((v) => !v)}
+          nameFolds={false}
+          foldLabel="legend"
+          leading={
+            <GripVertical className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          }
+          className="px-1.5 py-1"
+          nameClassName="text-[11px] font-medium normal-case tracking-normal text-foreground/90"
+        />
       </div>
 
       {!collapsed && (
@@ -221,11 +218,14 @@ export function GraphGroupLegend({
                       type="button"
                       title={g.name}
                       onClick={() => (onSelect ? onSelect(g.id) : onToggle(g.id))}
-                      className="min-w-0 flex-1 rounded-sm text-left outline-none hover:text-foreground focus-visible:bg-foreground/10"
+                      className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-left outline-none hover:text-foreground focus-visible:bg-foreground/10"
                     >
                       <MiddleTruncate className="min-w-0 text-foreground/90">
                         {g.name}
                       </MiddleTruncate>
+                      <SectionCount
+                        count={tasks.filter((t) => t.groupId === g.id).length}
+                      />
                     </button>
                   </div>
                 );

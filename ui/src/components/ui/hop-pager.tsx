@@ -14,6 +14,7 @@ import {
   useProjectPaint,
 } from "@/components/ui/project-choice";
 import { cn } from "@/lib/utils";
+import { SectionCount } from "@/components/ui/section-header";
 
 const HOP_PAGER_MS = 180;
 
@@ -22,6 +23,8 @@ export type HopPagerItem = {
   label: string;
   /** System color. Omit in Step mode. */
   color?: string | null;
+  /** Steps in this System/Process. Omit in Step mode. */
+  count?: number;
 };
 
 /** Top-center fade + slide from above. Keeps the pill mounted through exit. */
@@ -71,19 +74,22 @@ function HopPagerPresence({
 function HopPagerName({
   color,
   label,
+  count,
 }: {
   color?: string | null;
   label: string;
+  count?: number;
 }) {
   return (
     <>
       {color ? <ColorDot color={color} className="h-2 w-2" /> : null}
       <MiddleTruncate
-        className="min-w-0 flex-1 text-center text-[12px] font-medium text-foreground"
+        className="min-w-0 text-center text-[12px] font-medium text-foreground"
         title={label}
       >
         {label}
       </MiddleTruncate>
+      {typeof count === "number" ? <SectionCount count={count} /> : null}
     </>
   );
 }
@@ -93,16 +99,19 @@ function HopPagerLabelSwap({
   swapKey,
   color,
   label,
+  count,
 }: {
   swapKey: string;
   color?: string | null;
   label: string;
+  count?: number;
 }) {
-  const [live, setLive] = useState({ swapKey, color, label });
+  const [live, setLive] = useState({ swapKey, color, label, count });
   const [leaving, setLeaving] = useState<{
     swapKey: string;
     color?: string | null;
     label: string;
+    count?: number;
   } | null>(null);
   const liveRef = useRef(live);
   liveRef.current = live;
@@ -112,20 +121,21 @@ function HopPagerLabelSwap({
     if (
       swapKey === prev.swapKey &&
       label === prev.label &&
-      (color ?? null) === (prev.color ?? null)
+      (color ?? null) === (prev.color ?? null) &&
+      count === prev.count
     ) {
       return;
     }
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setLive({ swapKey, color, label });
+      setLive({ swapKey, color, label, count });
       setLeaving(null);
       return;
     }
     setLeaving(prev);
-    setLive({ swapKey, color, label });
+    setLive({ swapKey, color, label, count });
     const t = window.setTimeout(() => setLeaving(null), HOP_PAGER_MS);
     return () => window.clearTimeout(t);
-  }, [swapKey, color, label]);
+  }, [swapKey, color, label, count]);
 
   const fade = (name: "in" | "out") =>
     ({
@@ -140,14 +150,18 @@ function HopPagerLabelSwap({
           style={fade("out")}
           aria-hidden
         >
-          <HopPagerName color={leaving.color} label={leaving.label} />
+          <HopPagerName
+            color={leaving.color}
+            label={leaving.label}
+            count={leaving.count}
+          />
         </div>
       ) : null}
       <div
         className="flex min-w-0 flex-1 items-center justify-center gap-1.5"
         style={leaving ? fade("in") : undefined}
       >
-        <HopPagerName color={live.color} label={live.label} />
+        <HopPagerName color={live.color} label={live.label} count={live.count} />
       </div>
     </div>
   );
@@ -169,11 +183,13 @@ function focusMenuItem(root: HTMLElement, dir: 1 | -1) {
 function HopPagerMenuItem({
   label,
   color,
+  count,
   current,
   onSelect,
 }: {
   label: string;
   color?: string | null;
+  count?: number;
   current: boolean;
   onSelect: () => void;
 }) {
@@ -199,7 +215,8 @@ function HopPagerMenuItem({
       onClick={onSelect}
     >
       {color ? <ColorDot color={color} className="h-2.5 w-2.5" /> : null}
-      <MiddleTruncate className="min-w-0 flex-1">{label}</MiddleTruncate>
+      <MiddleTruncate className="min-w-0">{label}</MiddleTruncate>
+      {typeof count === "number" ? <SectionCount count={count} /> : null}
     </button>
   );
 }
@@ -240,11 +257,13 @@ export function HopPager({
 
   const labelClass =
     "flex min-w-0 flex-1 items-center justify-center gap-1.5 px-1.5";
+  const currentCount = list.find((item) => item.id === currentId)?.count;
   const name = (
     <HopPagerLabelSwap
       swapKey={`${currentId ?? ""}:${label}:${color ?? ""}`}
       color={color}
       label={label}
+      count={currentCount}
     />
   );
 
@@ -311,6 +330,7 @@ export function HopPager({
             key={item.id}
             label={item.label}
             color={item.color}
+            count={item.count}
             current={item.id === currentId}
             onSelect={() => pick(item.id)}
           />

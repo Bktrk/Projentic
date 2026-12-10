@@ -9,8 +9,8 @@ import {
   groupSubtreeIds,
 } from "@/lib/group-tree";
 import { groupColor, projectColor, type Task } from "@/lib/types";
-import { ProjectChoiceLabel } from "@/components/ui/project-choice";
 import { Button, IconButton } from "@/components/ui/button";
+import { SectionHeader } from "@/components/ui/section-header";
 import { Input } from "@/components/ui/input";
 import { GroupHeader } from "@/components/ui/group-header";
 import { ListRow, ListRowTitle } from "@/components/ui/list-row";
@@ -373,12 +373,13 @@ export function TaskSidePanel({
         return (
           <div key={sec.project.id} className="mb-1">
             {sec.label ? (
-              <h2 className="mb-2 px-1 text-[11px] font-semibold tracking-tight">
-                <ProjectChoiceLabel
-                  name={sec.label}
-                  color={projectColor(sec.project, layerFolders)}
-                />
-              </h2>
+              <SectionHeader
+                name={sec.label}
+                count={sec.pool.length}
+                systemColor={projectColor(sec.project, layerFolders)}
+                className="mb-2"
+                nameClassName="text-[11px] font-semibold tracking-tight normal-case"
+              />
             ) : null}
 
             {groupBlocks.map(({ g, list }) => {
@@ -475,12 +476,11 @@ export function TaskSidePanel({
 
             {sec.visibleUngrouped.length > 0 && (
               <div className="mb-3">
-                <h3 className="mb-1 px-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  Ungrouped{" "}
-                  <span className="tabular text-muted-foreground/70">
-                    ({sec.visibleUngrouped.length})
-                  </span>
-                </h3>
+                <SectionHeader
+                  name="Ungrouped"
+                  count={sec.visibleUngrouped.length}
+                  className="mb-1"
+                />
                 <div className="space-y-1">
                   {sec.visibleUngrouped.map(renderRow)}
                 </div>

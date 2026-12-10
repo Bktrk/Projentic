@@ -6,12 +6,12 @@ import {
   applyDependsOnKeepUtilize,
 } from "@/lib/deps";
 import { projectColor, type Project, type Task } from "@/lib/types";
-import { ProjectChoiceLabel } from "@/components/ui/project-choice";
 import { partitionByProject } from "@/lib/selectors";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import { SectionHeader } from "@/components/ui/section-header";
 
 export type RelationshipKind =
   | "dependsOn"
@@ -311,12 +311,13 @@ function RelationshipBox({
             {sections.map((sec) => (
               <li key={sec.label || "all"}>
                 {sec.label && sec.color ? (
-                  <p className="flex min-w-0 items-center gap-1.5 px-1.5 py-1 text-[10px] font-medium uppercase tracking-wide">
-                    <ProjectChoiceLabel name={sec.label} color={sec.color} />
-                    <span className="shrink-0 tabular text-muted-foreground/70">
-                      ({sec.tasks.length})
-                    </span>
-                  </p>
+                  <SectionHeader
+                    name={sec.label}
+                    count={sec.tasks.length}
+                    systemColor={sec.color}
+                    className="px-1.5 py-1"
+                    nameClassName="text-[10px] font-medium"
+                  />
                 ) : null}
                 <ul className="space-y-0.5">
                   {sec.tasks.map((t) => {

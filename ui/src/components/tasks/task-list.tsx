@@ -732,11 +732,13 @@ export function TaskList({ search = "" }: { search?: string }) {
                         id: g.id,
                         label: g.name,
                         color: groupColor(g.id, groups),
+                        count: tasks.filter((t) => t.groupId === g.id).length,
                       }))
                     : layerProjects.map((p) => ({
                         id: p.id,
                         label: p.name,
                         color: projectColor(p, layerFolders),
+                        count: tasks.filter((t) => t.projectId === p.id).length,
                       }))
               }
               currentId={

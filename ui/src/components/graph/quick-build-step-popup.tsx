@@ -10,6 +10,7 @@ import { flattenGroupTree } from "@/lib/group-tree";
 import { groupColor, projectColor, type TaskStatus } from "@/lib/types";
 import { ColorDot } from "@/components/ui/color-dot";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import { SectionCount } from "@/components/ui/section-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -43,6 +44,7 @@ type ColorItem = {
   name: string;
   color: string;
   depth?: number;
+  count?: number;
 };
 
 function ColorChoiceSelect({
@@ -104,9 +106,12 @@ function ColorChoiceSelect({
         {current ? (
           <ColorDot color={current.color} className="h-2.5 w-2.5" />
         ) : null}
-        <MiddleTruncate className="min-w-0 flex-1">
+        <MiddleTruncate className="min-w-0">
           {current?.name ?? empty}
         </MiddleTruncate>
+        {typeof current?.count === "number" ? (
+          <SectionCount count={current.count} />
+        ) : null}
         <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-50" />
       </button>
       {open ? (
@@ -165,7 +170,10 @@ function ColorChoiceRow({
       onClick={onPick}
     >
       <ColorDot color={item.color} className="h-2.5 w-2.5" />
-      <MiddleTruncate className="min-w-0 flex-1">{item.name}</MiddleTruncate>
+      <MiddleTruncate className="min-w-0">{item.name}</MiddleTruncate>
+      {typeof item.count === "number" ? (
+        <SectionCount count={item.count} />
+      ) : null}
     </button>
   );
 }
@@ -192,6 +200,7 @@ export function QuickBuildStepPopup({
   const layerProjects = useOnLayerProjects();
   const layerFolders = useStore((s) => s.layerFolders ?? []);
   const groups = useLayerGroups();
+  const tasks = useStore((s) => s.tasks);
   const createTask = useStore((s) => s.createTask);
   const createTag = useStore((s) => s.createTag);
 
@@ -225,8 +234,9 @@ export function QuickBuildStepPopup({
         id: p.id,
         name: p.name,
         color: projectColor(p, layerFolders),
+        count: tasks.filter((t) => t.projectId === p.id).length,
       })),
-    [layerProjects, layerFolders],
+    [layerProjects, layerFolders, tasks],
   );
 
   const processItems = useMemo<ColorItem[]>(() => {
@@ -236,8 +246,9 @@ export function QuickBuildStepPopup({
       name: g.name,
       color: groupColor(g.id, groups),
       depth: g.depth,
+      count: tasks.filter((t) => t.groupId === g.id).length,
     }));
-  }, [groups, projectId]);
+  }, [groups, projectId, tasks]);
 
   useLayoutEffect(() => {
     if (!open) {

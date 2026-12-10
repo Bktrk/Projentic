@@ -7,8 +7,8 @@ import {
 import { flattenGroupTree } from "@/lib/group-tree";
 import { groupColor, projectColor } from "@/lib/types";
 import { useStore } from "@/lib/store";
-import { ProjectChoiceLabel } from "@/components/ui/project-choice";
 import { cn } from "@/lib/utils";
+import { SectionCount, SectionHeader } from "@/components/ui/section-header";
 import {
   Popover,
   PopoverContent,
@@ -34,6 +34,7 @@ export function GroupSelect({
   const layerProjects = useOnLayerProjects();
   const layerFolders = useStore((s) => s.layerFolders ?? []);
   const groups = useLayerGroups();
+  const tasks = useStore((s) => s.tasks);
   const sections = useMemo(() => {
     const showLabels = layerProjects.length > 1;
     return layerProjects
@@ -65,9 +66,14 @@ export function GroupSelect({
               {current && (
                 <ColorDot color={groupColor(current.id, groups)} />
               )}
-              <MiddleTruncate className="min-w-0 flex-1">
+              <MiddleTruncate className="min-w-0">
                 {current?.name ?? "Select process"}
               </MiddleTruncate>
+              {current ? (
+                <SectionCount
+                  count={tasks.filter((t) => t.groupId === current.id).length}
+                />
+              ) : null}
             </span>
             <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
           </button>
@@ -77,12 +83,13 @@ export function GroupSelect({
             {sections.map((sec) => (
               <div key={sec.project.id}>
                 {sec.label ? (
-                  <p className="px-2 py-1 text-[10px] font-medium uppercase tracking-wide">
-                    <ProjectChoiceLabel
-                      name={sec.label}
-                      color={projectColor(sec.project, layerFolders)}
-                    />
-                  </p>
+                  <SectionHeader
+                    name={sec.label}
+                    count={sec.flat.length}
+                    systemColor={projectColor(sec.project, layerFolders)}
+                    className="px-2 py-1"
+                    nameClassName="text-[10px] font-medium"
+                  />
                 ) : null}
                 {sec.flat.map((g) => {
                   const selected = g.id === value;
@@ -101,7 +108,11 @@ export function GroupSelect({
                       style={{ paddingLeft: 8 + g.depth * 12 }}
                     >
                       <ColorDot color={groupColor(g.id, groups)} />
-                      <MiddleTruncate className="min-w-0 flex-1">{g.name}</MiddleTruncate>
+                      <MiddleTruncate className="min-w-0">{g.name}</MiddleTruncate>
+                      <SectionCount
+                        count={tasks.filter((t) => t.groupId === g.id).length}
+                      />
+                      <span className="flex-1" />
                       {selected && (
                         <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
                       )}
